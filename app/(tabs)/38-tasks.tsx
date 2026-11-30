@@ -204,7 +204,7 @@ export default function TasksScreen() {
           </AppText>
           <Chip label={t('showAll')} onPress={clearIds} />
         </Card>
-      ) : moreActive ? (
+      ) : person ? null : moreActive ? (
         // a filter from "⋯" is on: say which, with one tap back to the tabs
         <Card tone="primary" padding={spacing.md} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
           <AppText variant="small" weight="bold" color="primary" style={{ flex: 1 }}>

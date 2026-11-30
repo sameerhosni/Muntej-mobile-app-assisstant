@@ -187,43 +187,43 @@ function ObjectiveDetail({ id, waiting }: { id: string | undefined; waiting: boo
             <HealthChip label={health.label} />
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <AppText variant="caption" color="textMuted">
+            <AppText variant="cardTitle" weight="regular" color="textMuted">
               {t('owner')}
             </AppText>
             {owner ? (
               <>
                 <Avatar name={owner} size={22} />
-                <AppText variant="small" weight="semibold" numberOfLines={1} style={{ flexShrink: 1 }}>
+                <AppText variant="lead" weight="semibold" numberOfLines={1} style={{ flexShrink: 1 }}>
                   {owner}
                 </AppText>
               </>
             ) : (
-              <AppText variant="small" weight="bold" color="amberText">
+              <AppText variant="lead" weight="bold" color="amberText">
                 {t('noOwner')}
               </AppText>
             )}
           </View>
           <DualBar health={health} height={12} />
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm }}>
-            <AppText variant="caption" weight="bold" color="text">
+            <AppText variant="cardTitle" weight="bold" color="text">
               {t('progressLabel', { n: n(health.progress) })}
             </AppText>
-            <AppText variant="caption" color="textMuted">
+            <AppText variant="cardTitle" weight="regular" color="textMuted">
               {t('timeLabel', { n: n(health.timeUsed) })}
             </AppText>
           </View>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm }}>
-            <AppText variant="caption" color="textMuted">
+            <AppText variant="cardTitle" weight="regular" color="textMuted">
               {t('window', { start: shortDate(o.start_at, lang), end: shortDate(o.due_at, lang) })}
             </AppText>
             {active && (
-              <AppText variant="caption" weight="bold" color={health.daysLeft < 0 ? 'red' : 'textSoft'}>
+              <AppText variant="cardTitle" weight="bold" color={health.daysLeft < 0 ? 'red' : 'textSoft'}>
                 {daysLeftText(t, health.daysLeft, lang)}
               </AppText>
             )}
           </View>
           {!!o.description && (
-            <AppText variant="small" color="textSoft">
+            <AppText variant="lead" color="textSoft">
               {o.description}
             </AppText>
           )}
@@ -231,7 +231,7 @@ function ObjectiveDetail({ id, waiting }: { id: string | undefined; waiting: boo
 
         {notice && (
           <Card tone={notice.tone} padding={spacing.lg}>
-            <AppText variant="small" weight="semibold" color={notice.tone === 'green' ? 'greenText' : 'red'}>
+            <AppText variant="lead" weight="semibold" color={notice.tone === 'green' ? 'greenText' : 'red'}>
               {notice.text}
             </AppText>
           </Card>
@@ -240,7 +240,7 @@ function ObjectiveDetail({ id, waiting }: { id: string | undefined; waiting: boo
         {/* gaps */}
         {showGaps && (
           <View style={{ gap: spacing.sm }}>
-            <AppText variant="cardTitle">{t('gapsHeader')}</AppText>
+            <AppText variant="section">{t('gapsHeader')}</AppText>
             {g.noTasks && (
               <GapCard Icon={FileQuestion} color="amberText" bg="amberTint" title={t('gap_noTasks')} sub={t('gap_noTasksSub')}>
                 <View style={{ flexDirection: 'row', gap: spacing.sm }}>
@@ -325,7 +325,7 @@ function ObjectiveDetail({ id, waiting }: { id: string | undefined; waiting: boo
 
         {/* timeline */}
         <Card padding={spacing.xxl} style={{ gap: spacing.md }}>
-          <AppText variant="cardTitle">{t('timelineHeader')}</AppText>
+          <AppText variant="section">{t('timelineHeader')}</AppText>
           <ObjectiveTimeline objective={o} tasks={health.tasks} />
           {/* the full plan of every project, with Saree3's forecast and one-tap fixes */}
           <TourTarget id="objective.plan">
@@ -335,7 +335,7 @@ function ObjectiveDetail({ id, waiting }: { id: string | undefined; waiting: boo
 
         {/* tasks */}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-          <AppText variant="cardTitle" style={{ flex: 1 }}>
+          <AppText variant="section" style={{ flex: 1 }}>
             {t('tasksHeader', { n: n(health.total) })}
           </AppText>
           {o.status !== 'cancelled' && (
@@ -349,13 +349,13 @@ function ObjectiveDetail({ id, waiting }: { id: string | undefined; waiting: boo
           )}
         </View>
         {sortedTasks.length === 0 ? (
-          <AppText variant="small" color="textMuted">
+          <AppText variant="lead" color="textMuted">
             {t('noTasksYet')}
           </AppText>
         ) : (
           [...sortedTasks, ...cancelledTasks].map((x) => (
             <View key={x.id} style={{ gap: 2 }}>
-              <TaskRow task={x} hideObjective />
+              <TaskRow task={x} hideObjective large />
               <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
                 <Pressable
                   onPress={() => unlink(x)}
@@ -369,7 +369,7 @@ function ObjectiveDetail({ id, waiting }: { id: string | undefined; waiting: boo
                     opacity: pressed || link.isPending ? 0.6 : 1,
                   })}
                 >
-                  <AppText variant="caption" weight="bold" color="textMuted">
+                  <AppText variant="cardTitle" weight="bold" color="textMuted">
                     {t('unlink')}
                   </AppText>
                 </Pressable>
@@ -383,7 +383,7 @@ function ObjectiveDetail({ id, waiting }: { id: string | undefined; waiting: boo
           <View style={{ marginTop: spacing.lg, gap: spacing.sm }}>
             {confirmCancel ? (
               <Card tone="red" padding={spacing.lg} style={{ gap: spacing.md }}>
-                <AppText variant="small" weight="semibold" color="red">
+                <AppText variant="lead" weight="semibold" color="red">
                   {t('cancelConfirm')}
                 </AppText>
                 <View style={{ flexDirection: 'row', gap: spacing.sm }}>
@@ -397,7 +397,7 @@ function ObjectiveDetail({ id, waiting }: { id: string | undefined; waiting: boo
                 accessibilityRole="button"
                 style={({ pressed }) => ({ minHeight: sizes.touch, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
               >
-                <AppText variant="small" weight="bold" color="red">
+                <AppText variant="lead" weight="bold" color="red">
                   {t('cancelObjective')}
                 </AppText>
               </Pressable>
@@ -451,11 +451,11 @@ function GapCard({
           <Icon color={colors[color]} size={16} strokeWidth={2.2} />
         </IconBadge>
         <View style={{ flex: 1, gap: 2 }}>
-          <AppText variant="small" weight="bold">
+          <AppText variant="lead" weight="bold">
             {title}
           </AppText>
           {!!sub && (
-            <AppText variant="caption" color="textMuted">
+            <AppText variant="cardTitle" weight="regular" color="textMuted">
               {sub}
             </AppText>
           )}
@@ -485,10 +485,10 @@ function TaskLinks({ tasks, label }: { tasks: TaskWithPeople[]; label: string })
             opacity: pressed ? 0.6 : 1,
           })}
         >
-          <AppText variant="small" numberOfLines={1} style={{ flex: 1 }}>
+          <AppText variant="lead" numberOfLines={2} style={{ flex: 1 }}>
             {x.title}
           </AppText>
-          <AppText variant="caption" weight="bold" color="primary">
+          <AppText variant="cardTitle" weight="bold" color="primary">
             {label}
           </AppText>
           <ChevronRight color={colors.primary} size={14} strokeWidth={2.2} style={{ transform: [{ scaleX: isRTL ? -1 : 1 }] }} />

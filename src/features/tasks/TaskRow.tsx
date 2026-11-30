@@ -25,12 +25,15 @@ export function TaskRow({
   task,
   onCancel,
   cancelLabel,
+  large,
 }: {
   task: TaskWithPeople;
   hideObjective?: boolean;
   /** the list's quick ✕ (owner, 10 Nov): shown only where the server would let you cancel it (R15) */
   onCancel?: (task: TaskWithPeople) => void;
   cancelLabel?: string;
+  /** bigger text, title on 2 lines (the objective page, owner 30 Nov 2026: "very small to be read easily") */
+  large?: boolean;
 }) {
   const { t } = useScreenT(NS);
   const { t: tf } = useScreenT(FROM_TO_NS);
@@ -142,8 +145,9 @@ export function TaskRow({
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             {hot && <View accessibilityLabel={t(`p_${task.priority}`)} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.red }} />}
             <AppText
+              variant={large ? 'lead' : undefined}
               weight="bold"
-              numberOfLines={1}
+              numberOfLines={large ? 2 : 1}
               color={finished || cancelled ? 'textMuted' : 'text'}
               style={{ flexShrink: 1, textDecorationLine: cancelled || finished ? 'line-through' : 'none', writingDirection: contentDirection(task.title) }}
             >
@@ -159,13 +163,13 @@ export function TaskRow({
             )}
           </View>
           {fromTo ? (
-            <AppText variant="caption" weight="bold" color="purple" numberOfLines={1}>
+            <AppText variant={large ? 'body' : 'caption'} weight="bold" color="purple" numberOfLines={1}>
               {fromTo}
             </AppText>
           ) : (
             fromName !== undefined && <FromTag name={fromName} you={fromYou} />
           )}
-          <AppText variant="caption" weight={late || mineWaiting ? 'semibold' : 'regular'} color={lineColor} numberOfLines={1}>
+          <AppText variant={large ? 'body' : 'caption'} weight={late || mineWaiting ? 'semibold' : 'regular'} color={lineColor} numberOfLines={1}>
             {line}
           </AppText>
         </View>
