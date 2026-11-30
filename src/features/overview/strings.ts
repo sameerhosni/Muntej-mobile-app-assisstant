@@ -64,7 +64,7 @@ const en = {
   s_submitted: 'For review',
   s_returned: 'Sent back',
   s_done: 'Done',
-  openDecisions: 'Open decisions',
+  openDecisions: 'Open Needs you',
 };
 const ar: typeof en & Record<string, string> = {
   title: 'لمحة أعمالك',
@@ -132,7 +132,7 @@ const ar: typeof en & Record<string, string> = {
   s_submitted: 'للمراجعة',
   s_returned: 'راجعة',
   s_done: 'خلصت',
-  openDecisions: 'افتح القرارات',
+  openDecisions: 'افتح يحتاجك',
 };
 
 export const OV_NS = registerStrings('overview', { en, ar });

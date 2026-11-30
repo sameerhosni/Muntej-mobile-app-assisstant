@@ -99,11 +99,9 @@ export default function ManagerHome() {
           {/* notifications off on this phone: say so, with one tap to turn them on (30 Nov 2026) */}
           <PushOffLine />
           {/* «ابدأ من هنا»: one next step until the team runs on Muntej (replaces the setup card and the journey card) */}
-          {show('journey') && (
-            <TourTarget id="home.journey">
-              <StartHere />
-            </TourTarget>
-          )}
+          <TourTarget id="home.journey">
+            <StartHere discover={show('journey')} />
+          </TourTarget>
           {/* 1. today at a glance: the 4 numbers, Saree3's line on what matters most, the busiest teams */}
           {show('glance') && (
             <Spotlight id="home.pulse">

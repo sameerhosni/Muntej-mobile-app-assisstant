@@ -39,7 +39,7 @@
     const FN = 'https://katwiedukkvssuxbjbqf.supabase.co/functions/v1/phone-auth';
     const $ = (id) => document.getElementById(id);
     // an iPhone or iPad gets the App Store (owner, 30 Nov 2026)
-    if (/iPhone|iPad|iPod|Macintosh.*Mobile/i.test(navigator.userAgent)) $('get').href = $('get').dataset.ios;
+    if (/iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) $('get').href = $('get').dataset.ios;
     const token = new URLSearchParams(location.search).get('t') || '';
     $('open').href = 'muntej://join?t=' + encodeURIComponent(token);
     if (!token) {

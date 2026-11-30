@@ -90,7 +90,8 @@ export const START_NS = registerStrings('startHere', { en, ar });
 
 type Step = { key: string; done: boolean; href: Href; chat?: boolean };
 
-export function StartHere() {
+/** `discover`: once every step is done, show «اكتشف منتج» (off when hidden in Customize Home); the steps always show */
+export function StartHere({ discover = true }: { discover?: boolean }) {
   const { t } = useScreenT(START_NS);
   const { lang } = useDirection();
   const qc = useQueryClient();
@@ -114,7 +115,7 @@ export function StartHere() {
         ...MANAGER_RUNGS.filter((id) => id !== 'M1').map((id) => ({ key: id, done: reached.has(id), href: NEXT[id] })),
       ];
   const next = steps.find((s) => !s.done);
-  if (!next) return <DiscoverCard />;
+  if (!next) return discover ? <DiscoverCard /> : null;
   if (hidden) return null;
   const done = steps.filter((s) => s.done).length;
 

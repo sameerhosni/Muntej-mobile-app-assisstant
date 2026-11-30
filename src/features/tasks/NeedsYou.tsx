@@ -212,6 +212,13 @@ export function useNeedsYou() {
     counting: tasks.isLoading || decisions.isLoading || asks.isLoading || (oneOn && !shared.data),
     // couldn't load what waits: never «ما فيه شي ينتظرك»
     error: oneOn && (shared.isError || tasks.isError || decisions.isError),
+    errorValue: shared.error ?? tasks.error ?? decisions.error,
+    /** load the shared list and its sources again (Home's «حاول مرة ثانية») */
+    retry: () => {
+      void shared.refetch();
+      void tasks.refetch();
+      void decisions.refetch();
+    },
     meId,
   };
 }

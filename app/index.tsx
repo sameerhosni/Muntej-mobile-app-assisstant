@@ -28,7 +28,7 @@ export default function Index() {
   if (me.isError && !me.data)
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg, justifyContent: 'center', padding: 24 }}>
-        <LoadFailed onRetry={() => void me.refetch()} />
+        <LoadFailed error={me.error} onRetry={() => void me.refetch()} />
       </View>
     );
   // nothing of theirs goes to the AI before they answer

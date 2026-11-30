@@ -47,7 +47,7 @@ type Task = {
   estimate_hours: number | null;
 };
 type Rule = { enabled?: boolean; channels?: string[]; time?: string };
-type Section = { key: 'risks' | 'wins' | 'needs' | 'support' | 'yours' | 'handled' | 'waiting' | 'new' | 'since'; title: string; items: string[] };
+type Section = { key: 'risks' | 'wins' | 'needs' | 'support' | 'yours' | 'handled' | 'waiting' | 'new' | 'since' | 'unreached'; title: string; items: string[] };
 type Summary = {
   subject: string;
   hello: string;
@@ -106,6 +106,7 @@ const W = {
     review: '{name} finished "{title}" · waiting for your review',
     tools: '{n} tasks from your tools waiting for your OK',
     notReached: '{n} tasks you gave haven’t reached their person (no notifications, no WhatsApp): open one and send them a link',
+    unreached: '📭 Didn’t reach anyone',
     late: '"{title}" · {name} · was due {when}',
     blocked: '"{title}" · {name} · stuck, needs help',
     dueToday: '"{title}" · {name} · due today, not started',
@@ -162,6 +163,7 @@ const W = {
     review: '{name} خلّص «{title}» · تنتظر مراجعتك',
     tools: '{n} مهام من أدواتك تنتظر موافقتك',
     notReached: '{n} مهام عطيتها ما وصلت لأصحابها (ما عندهم تنبيهات ولا واتساب): افتح وحدة وأرسل لهم رابط',
+    unreached: '📭 ما وصلت لأحد',
     late: '«{title}» · {name} · كانت {when}',
     blocked: '«{title}» · {name} · واقفة ويحتاج مساعدة',
     dueToday: '«{title}» · {name} · مطلوبة اليوم وما بدأ فيها',
@@ -277,8 +279,6 @@ function managerReport(me: Person, w: World, now: Date, lang: Lang, kind: Kind, 
     ...decisions.map((d) => say(lang, 'decision', { title: (lang === 'ar' && d.title_ar) || d.title })),
     ...reviews.map((x) => say(lang, 'review', { name: name(x.owner_id), title: titleIn(x, lang) })),
     ...(tools ? [say(lang, 'tools', { n: num(tools, lang) })] : []),
-    // given tasks that reached nobody (owner, 30 Nov 2026): the giver hears it here
-    ...(kind === 'daily' && (w.notReached.get(me.id) ?? 0) ? [say(lang, 'notReached', { n: num(w.notReached.get(me.id)!, lang) })] : []),
   ];
   const wins = won.map((x) => (x.owner_id === me.id ? say(lang, 'wonMine', { title: titleIn(x, lang) }) : say(lang, 'won', { title: titleIn(x, lang), name: name(x.owner_id) })));
 
@@ -319,13 +319,14 @@ function managerReport(me: Person, w: World, now: Date, lang: Lang, kind: Kind, 
   // quiet Saree3: midday / end of day only when there's something worth saying
   // waiting things count as the WhatsApp list counts them (questions too), so a quiet report never hides them (R106)
   const needsNow = needsCount ?? needs.length;
+  const unreached = unreachedLine(me, w, lang, kind);
   if (kind !== 'daily' && !risks.length && !needsNow && !wins.length && !mine.length) return null;
-  if (kind === 'daily' && !risks.length && !needsNow && !support.length && !mine.length && !working.length && !wins.length) return null;
+  if (kind === 'daily' && !risks.length && !needsNow && !support.length && !mine.length && !working.length && !wins.length && !unreached.length) return null;
 
   const date = when(now.toISOString(), lang);
   const base = { subject: say(lang, `subject_${kind}`, { date }), hello: say(lang, `hello_${kind}`, { name: firstName(me, lang) }) };
   // nothing needs them in the morning: one line, counted not listed (BRD v1.2 FR-BRF-04)
-  if (kind === 'daily' && !risks.length && !needsNow && !support.length && !mine.length)
+  if (kind === 'daily' && !risks.length && !needsNow && !support.length && !mine.length && !unreached.length)
     return {
       ...base,
       headline: say(lang, 'allClear', { n: num(working.length, lang) }),
@@ -352,6 +353,8 @@ function managerReport(me: Person, w: World, now: Date, lang: Lang, kind: Kind, 
       [
         // two parts for a manager with work of their own too (owner, 10 Nov): the team's, then theirs
         { key: 'needs', title: say(lang, 'teamNeeds'), items: top(needs, lang, 5) },
+        // given tasks that reached nobody (owner, 30 Nov 2026): its own part, outside the «needs you» count
+        { key: 'unreached', title: say(lang, 'unreached'), items: unreached },
         { key: 'risks', title: say(lang, 'risks'), items: top(risks, lang, 5) },
         { key: 'wins', title: say(lang, 'wins'), items: top(wins, lang, kind === 'evening' ? 6 : 3) },
         { key: 'support', title: say(lang, 'support'), items: top(support, lang) },
@@ -397,7 +400,8 @@ function employeeReport(me: Person, w: World, now: Date, lang: Lang, kind: Kind)
 
   const work = ownWork(me, w, now, lang, kind);
   const wins = won.map((x) => say(lang, 'wonMine', { title: titleIn(x, lang) }));
-  if (kind === 'daily' ? !work.length && !waiting : !work.length && !wins.length) return null;
+  const unreached = unreachedLine(me, w, lang, kind);
+  if (kind === 'daily' ? !work.length && !waiting && !unreached.length : !work.length && !wins.length) return null;
   const v = { today: num(today, lang), late: num(late, lang), back: num(back, lang), done: num(won.length, lang), tomorrow: num(tomorrow, lang) };
   return {
     subject: say(lang, `subject_${kind}`, { date: when(now.toISOString(), lang) }),
@@ -408,10 +412,17 @@ function employeeReport(me: Person, w: World, now: Date, lang: Lang, kind: Kind)
         { key: 'yours', title: say(lang, 'yours'), items: top(work, lang, 5) },
         { key: 'wins', title: say(lang, 'wins'), items: kind === 'daily' ? (week ? [say(lang, 'winsWeek', { n: num(week, lang) })] : []) : top(wins, lang, 5) },
         { key: 'waiting', title: say(lang, 'waiting'), items: waiting ? [say(lang, 'waitingN', { n: num(waiting, lang) })] : [] },
+        { key: 'unreached', title: say(lang, 'unreached'), items: unreached },
       ] as Section[]
     ).filter((s) => s.items.length),
     short: say(lang, kind === 'daily' ? 'emp_daily' : kind === 'midday' ? 'emp_midday' : 'emp_evening', v),
   };
+}
+
+/** the morning line for tasks this person gave that reached nobody (none when the check couldn't run) */
+function unreachedLine(me: Person, w: World, lang: Lang, kind: Kind): string[] {
+  const n = kind === 'daily' ? (w.notReached.get(me.id) ?? 0) : 0;
+  return n ? [say(lang, 'notReached', { n: num(n, lang) })] : [];
 }
 
 function isManager(p: Person, w: World) {
@@ -506,7 +517,7 @@ async function sendWhatsAppReport(me: Person, lang: Lang, s: Summary, kind: Kind
 async function loadWorld(admin: SupabaseClient): Promise<World> {
   const since = new Date(Date.now() - 14 * DAY).toISOString();
   const dayAgo = new Date(Date.now() - DAY).toISOString();
-  const [peopleRes, tasksRes, decRes, revRes, movedRes, nudgedRes, itemsRes, unseenRes, tokensRes, waRes] = await Promise.all([
+  const [peopleRes, tasksRes, decRes, revRes, movedRes, nudgedRes, itemsRes, unseenRes] = await Promise.all([
     // hidden = the super admin's viewing seat in an account: never part of the work
     admin.from('profiles').select(PERSON_COLS).neq('status', 'deleted').eq('hidden', false),
     admin
@@ -519,24 +530,12 @@ async function loadWorld(admin: SupabaseClient): Promise<World> {
     admin.from('followups').select('task:tasks(assigner_id, owner_id)').in('status', ['sent', 'replied']).gte('sent_at', dayAgo),
     admin.from('incoming_items').select('owner_id, suggestions').eq('status', 'new').gte('received_at', since),
     admin.from('tasks').select('owner_id, assigner_id').in('status', OPEN).is('seen_at', null).not('owner_id', 'is', null).not('assigner_id', 'is', null).lt('created_at', dayAgo),
-    admin.from('push_tokens').select('profile:profiles(user_id), profile_id'),
-    admin.from('profiles').select('id, user_id, whatsapp_connected').neq('status', 'deleted'),
   ]);
-  // who can be reached: a push token on any seat of their login, or WhatsApp linked
-  const tokenUsers = new Set<string>();
-  const tokenSeats = new Set<string>();
-  for (const k of (tokensRes.data ?? []) as unknown as { profile_id: string; profile: { user_id: string | null } | null }[]) {
-    tokenSeats.add(k.profile_id);
-    if (k.profile?.user_id) tokenUsers.add(k.profile.user_id);
-  }
-  const seat = new Map(((waRes.data ?? []) as { id: string; user_id: string | null; whatsapp_connected: boolean | null }[]).map((x) => [x.id, x]));
-  const reachable = (id: string) => {
-    const x = seat.get(id);
-    return tokenSeats.has(id) || (!!x?.user_id && tokenUsers.has(x.user_id)) || !!x?.whatsapp_connected;
-  };
-  const notReached = count(
-    ((unseenRes.data ?? []) as { owner_id: string; assigner_id: string }[]).filter((x) => x.owner_id !== x.assigner_id && !reachable(x.owner_id)).map((x) => x.assigner_id),
-  );
+  const notReached = await unreachedByGiver(admin, unseenRes).catch((e) => {
+    // a failed read never claims a task "didn't reach" someone (reviewer, 30 Nov 2026): the line is left out
+    console.error('notReached skipped', String(e));
+    return new Map<string, number>();
+  });
   for (const r of [peopleRes, tasksRes, decRes, revRes]) if (r.error) throw r.error;
   const toolsWaiting = new Map<string, number>();
   for (const it of (itemsRes.data ?? []) as { owner_id: string; suggestions: { state: string }[] | null }[]) {
@@ -560,6 +559,32 @@ async function loadWorld(admin: SupabaseClient): Promise<World> {
       ),
     },
   };
+}
+
+/** open tasks each giver handed out that the doer hasn't opened and can't be reached (no push token on any seat of
+ *  their login, no WhatsApp). Reads only those doers; any failed read throws, so nothing is claimed on half the data. */
+async function unreachedByGiver(admin: SupabaseClient, unseenRes: { data: unknown; error: unknown }): Promise<Map<string, number>> {
+  if (unseenRes.error) throw unseenRes.error;
+  const unseen = ((unseenRes.data ?? []) as { owner_id: string; assigner_id: string }[]).filter((x) => x.owner_id !== x.assigner_id);
+  if (!unseen.length) return new Map();
+  const owners = [...new Set(unseen.map((x) => x.owner_id))];
+  const { data: who, error: e1 } = await admin.from('profiles').select('id, user_id, whatsapp_connected').in('id', owners);
+  if (e1) throw e1;
+  const logins = [...new Set((who ?? []).map((x) => x.user_id as string | null).filter((x): x is string => !!x))];
+  const { data: seats, error: e2 } = logins.length ? await admin.from('profiles').select('id, user_id').in('user_id', logins) : { data: [], error: null };
+  if (e2) throw e2;
+  const allSeats = [...new Set([...owners, ...(seats ?? []).map((x) => x.id as string)])];
+  const { data: tokens, error: e3 } = await admin.from('push_tokens').select('profile_id').in('profile_id', allSeats);
+  if (e3) throw e3;
+  const withToken = new Set((tokens ?? []).map((x) => x.profile_id as string));
+  const loginOf = new Map((seats ?? []).map((x) => [x.id as string, x.user_id as string]));
+  const loginsWithToken = new Set([...withToken].map((id) => loginOf.get(id)).filter((x): x is string => !!x));
+  const person = new Map((who ?? []).map((x) => [x.id as string, x as { id: string; user_id: string | null; whatsapp_connected: boolean | null }]));
+  const reachable = (id: string) => {
+    const x = person.get(id);
+    return withToken.has(id) || (!!x?.user_id && loginsWithToken.has(x.user_id)) || !!x?.whatsapp_connected;
+  };
+  return count(unseen.filter((x) => !reachable(x.owner_id)).map((x) => x.assigner_id));
 }
 
 function count(ids: (string | null)[]) {

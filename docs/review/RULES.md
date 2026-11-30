@@ -661,6 +661,12 @@ Last updated: 2026-11-09.
 ### R155 · Saree3 looks formal: the Muntej mark, calm motion, status never by colour alone
 - **Why:** 19 Nov, owner: "Change Saree3 to be more formal to fit with big clients" (picked option 2: the mark, no face). The cartoon robot hopped, waved, cried and threw confetti on every screen.
 - **Check:** `Munti.tsx` draws only the orb, the bolt (R157), ring and status sign; no face, arms, tears or confetti; the only motion is a slow breathe or one glow, and none with reduce motion. Each status has its own sign as well as its colour. Nothing drawn on top of the mark (like the floating button's count badge) may cover the sign. QA: «Saree3 is the formal Muntej mark».
+### R167 · "Nothing here" is said only after a load that worked; "check your internet" only when it is the internet
+- **Why:** 30 Nov 2026, owner: "simple, easy, understood and reliable with no need for human interaction". Employee Home said «ما عندك شي مفتوح» and the manager Home «ما فيه شغل مفتوح» when the load had failed; a slow database query (500) lit «النت مقطوع».
+- **Check:** every empty state checks `isError` first and shows `LoadFailed` with Try again; `LoadFailed`, `NetBar` and `errorText` say «تأكد من النت» only when the request never reached us (`isOffline`). Every shown error goes through `errorText` (plain words + ref, reported to client-error).
+### R166 · A client timeout on a call the server keeps running never says "not sent" and never offers a blind resend
+- **Why:** 30 Nov 2026, reviewer: Saree3's chat gave up after 45 s and offered resend, but the server usually still saved and acted, so a resend did it twice.
+- **Check:** after a client timeout, look for the stored result (poll) and clear the pending state when it appears; offer resend only if nothing was saved.
 ### R165 · An action you tap shows its result on the same frame
 - **Why:** 30 Nov 2026, owner's screenshots: «أضف» on found tasks spun for a long time on several cards at once, and a ticked task waited for the server and a reload of every task before its row changed ("it takes time loading to update tasks status").
 - **Check:** done / add / ignore change the cached rows before the server call (`setQueriesData`), refresh quietly after (never `await` a reload before the row changes), and put the row back with the reason on failure. Server steps that don't depend on each other run in `Promise.all`.

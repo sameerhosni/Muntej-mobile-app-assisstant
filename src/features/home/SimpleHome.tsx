@@ -1,7 +1,7 @@
 // The simple Home building blocks (manager + employee): one Saree3 status line, "Needs you" (max 3), a shortcuts row.
 // Principle: Home answers "what needs me now?" — everything else is one tap away, not on the screen.
 import type { ComponentType, ReactNode } from 'react';
-import { Pressable, View } from 'react-native';
+import { ActivityIndicator, Pressable, View } from 'react-native';
 import { router, type Href } from 'expo-router';
 import { Ban, ChevronRight, ClipboardCheck, Gavel, Inbox, MessageCircle, type LucideProps } from 'lucide-react-native';
 import { useNeedsYou } from '@/features/tasks/NeedsYou';
@@ -26,6 +26,7 @@ import { NS as INCOMING_NS } from '@/features/incoming/strings';
 import { AutoApproveTag } from '@/features/review/ReviewBar';
 import { useProofGaps, useReviewDeadlines } from '@/features/review/countdown';
 import { useResolveDecision } from '@/features/decisions/useResolveDecision';
+import { LoadFailed } from '@/components/LoadFailed';
 
 /** Saree3's one-sentence status, in his colour, for the Home header. Tap → the tasks it names. */
 export function SareeLine({ onDark = true }: { onDark?: boolean }) {
@@ -209,7 +210,14 @@ export function NeedsYou({ children, hasMore = false }: { children?: ReactNode; 
         </AppText>
         {/* the way into Incoming (paste a message) is a shortcut now: this block is decisions only */}
       </View>
-      {shownNeeds.length === 0 && !hasMore ? (
+      {oneOn && ny.error && !ny.rows.length ? (
+        // couldn't load what waits: say so, never «ما فيه شي ينتظرك» (owner, 30 Nov 2026)
+        <LoadFailed error={ny.errorValue} onRetry={ny.retry} />
+      ) : oneOn && ny.counting ? (
+        <Card padding={spacing.lg}>
+          <ActivityIndicator color={colors.primary} />
+        </Card>
+      ) : shownNeeds.length === 0 && !hasMore ? (
         <Card padding={spacing.lg}>
           <AppText color="greenText" weight="semibold">{t('nothingNeeds')}</AppText>
           {children}

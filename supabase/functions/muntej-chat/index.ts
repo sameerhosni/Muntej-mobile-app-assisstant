@@ -1666,7 +1666,7 @@ serve(async (req) => {
     const name = to ? (displayName(to as string) ?? '').split(' ')[0] : null;
     parsed.reply = name
       ? ar0
-        ? `وصلت لـ${name} ✓ يشوفها في القرارات والواتساب، وأبلغك برده.`
+        ? `وصلت لـ${name} ✓ يشوفها في «يحتاجك» والواتساب، وأبلغك برده.`
         : `Sent to ${name} ✓ They'll see it in Decisions and on WhatsApp, and I'll tell you their answer.`
       : ar0
         ? 'ما لقيت لك مدير يوافق عليها. الموافقة لك أنت 👍'

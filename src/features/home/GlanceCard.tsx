@@ -89,7 +89,7 @@ export function GlanceCard() {
     [tasks.data, org.data, meId, decisions.data],
   );
   // a failed load says so; «ما فيه شغل مفتوح» only after one that worked (owner, 30 Nov 2026)
-  if (tasks.isError && !tasks.data) return <LoadFailed onRetry={() => void tasks.refetch()} />;
+  if (tasks.isError && !tasks.data) return <LoadFailed error={tasks.error} onRetry={() => void tasks.refetch()} />;
   if (!tasks.data) return null;
   const L = ov.lists;
   // one «يحتاجك» (owner, 11 Nov): the same number as the tab and the card above it

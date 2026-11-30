@@ -50,6 +50,8 @@ import {
   orgProposal,
   sendChat,
   ChatTimeoutError,
+  fetchChat,
+  type ChatData,
   cancelTask,
   setClosesItself,
   undoNewTask,
@@ -218,9 +220,26 @@ function MuntejChatScreen() {
         // a clear sentence in the person's language, never the server's English error (owner, 2 Nov: «Muntej could not»)
         const m = (e as Error)?.message ?? '';
         // no answer in 45 s: offer to send again (the text stays), and pick up a reply that lands late
+        // no answer in 45 s: the server usually still saves and acts, so never "not sent" and never a blind resend
+        // (reviewer, 30 Nov 2026). Look for the stored message every 10 s for 2 minutes; offer resend only if it never came
         if (e instanceof ChatTimeoutError) {
+          const since = Date.parse(p.at) - 10_000;
+          for (let i = 0; i < 12; i++) {
+            await new Promise((ok) => setTimeout(ok, 10_000));
+            const data = await qc.fetchQuery({ queryKey: chatKey, queryFn: fetchChat, staleTime: 0 }).catch(() => null);
+            const msgs = (data as ChatData | null)?.messages ?? [];
+            const mine = msgs.findIndex((m) => m.role === 'user' && m.content.trim() === content && Date.parse(m.created_at) >= since);
+            if (mine >= 0) {
+              const reply = msgs.slice(mine + 1).find((m) => m.role === 'assistant');
+              if (reply) {
+                markFresh([reply]);
+                setPending(null);
+                invalidateTaskData(qc);
+                return;
+              }
+            }
+          }
           setPending({ ...p, status: 'error', error: t('noReply') });
-          setTimeout(() => void qc.invalidateQueries({ queryKey: chatKey }), 20_000);
           return;
         }
         const error = /busy|429/i.test(m) ? t('busy') : /failed to send|fetch|network|timeout/i.test(m) ? t('failed') : t('didntGetIt');

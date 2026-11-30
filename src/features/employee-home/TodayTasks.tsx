@@ -62,7 +62,7 @@ export function TodayTasks() {
 
       {(tasks.isLoading || me.isLoading) && <ActivityIndicator color={colors.purple} style={{ alignSelf: 'flex-start' }} />}
       {/* «nothing open» only after a load that worked (owner, 30 Nov 2026) */}
-      {tasks.isError && !tasks.data && <LoadFailed onRetry={() => void tasks.refetch()} />}
+      {tasks.isError && !tasks.data && <LoadFailed error={tasks.error} onRetry={() => void tasks.refetch()} />}
       {!tasks.isLoading && !me.isLoading && !!tasks.data && rows.length === 0 && (
         <AppText color="textMuted">{t('tt_empty')}</AppText>
       )}

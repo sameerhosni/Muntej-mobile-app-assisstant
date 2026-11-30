@@ -7,16 +7,21 @@ import { colors, radius, sizes, spacing } from '@/theme/tokens';
 import { registerStrings, useScreenT } from '@/lib/i18n/register';
 
 const NS = registerStrings('loadFailed', {
-  en: { text: 'I couldn’t load this. Check your internet', retry: 'Try again' },
-  ar: { text: 'ما قدرت أجيبها. تأكد من النت', retry: 'حاول مرة ثانية' },
+  en: { text: 'I couldn’t load this. Try again', offline: 'I couldn’t load this. Check your internet', retry: 'Try again' },
+  ar: { text: 'ما قدرت أجيبها. جرّب مرة ثانية', offline: 'ما قدرت أجيبها. تأكد من النت', retry: 'حاول مرة ثانية' },
 });
 
-export function LoadFailed({ onRetry, text }: { onRetry: () => void; text?: string }) {
+/** a request that never reached the server (the same test as NetBar) */
+export const isOffline = (e: unknown) =>
+  /FunctionsFetchError/.test(String((e as { name?: unknown } | null)?.name ?? '')) ||
+  /failed to fetch|network request failed|load failed|networkerror/i.test(String((e as { message?: unknown } | null)?.message ?? ''));
+
+export function LoadFailed({ onRetry, text, error }: { onRetry: () => void; text?: string; error?: unknown }) {
   const { t } = useScreenT(NS);
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.amberTint }}>
       <AppText weight="semibold" color="amberStrong" style={{ flex: 1 }}>
-        {text ?? t('text')}
+        {text ?? t(isOffline(error) ? 'offline' : 'text')}
       </AppText>
       <Pressable
         onPress={onRetry}

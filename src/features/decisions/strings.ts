@@ -2,7 +2,7 @@ import { registerStrings } from '@/lib/i18n/register';
 
 const en = {
   headlineNone: 'All decided ☕',
-  heroTitle: 'Decisions · {{n}}',
+  heroTitle: 'Needs you · {{n}}',
   heroPlain: 'Needs you',
   heroTag: 'You decide here, I do the rest of the follow-up for you',
   // (Arabic has six plural forms; English uses one / other, the rest are here so both share one shape)
@@ -90,7 +90,7 @@ const en = {
 
 const ar: typeof en = {
   headlineNone: 'ولا قرار باقي ☕',
-  heroTitle: 'القرارات · {{n}}',
+  heroTitle: 'يحتاجك · {{n}}',
   heroPlain: 'يحتاجك',
   heroTag: 'تقرّر هنا، وأنا أكمّل الباقي من المتابعة عنك',
   heroSub_zero: 'تقرّر هنا وأنا أكمّل الباقي',
@@ -141,7 +141,7 @@ const ar: typeof en = {
   allClear: 'كل شي تمام · خلّها عليّ',
   emptyTitle: 'ما فيه شي ينتظرك',
   emptyBody: 'الباقي عليّ. إذا احتجت قرارك بيوصلك هنا.',
-  error: 'ما ضبط معي أجيب القرارات. اسحب لتحت وجرّب.',
+  error: 'ما ضبط معي أجيب اللي يحتاجك. اسحب لتحت وجرّب.',
   failed: 'ما مشت. جرّب مرة ثانية.',
   sample: 'مثال',
   showSample: 'وريني مثال',

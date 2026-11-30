@@ -39,11 +39,8 @@ import { NEEDS_TAB_NS } from '@/features/decisions/needsStrings';
 import { StartHere } from '@/features/onboarding/StartHere';
 import { PushOffLine } from '@/features/notifications/PushOffLine';
 
-const HOME_STEPS = [
-  { target: 'mic', key: 'homeMic', demo: 'say' as const },
-  { target: 'home.needs', key: 'homeNeeds' },
-  { target: 'home.panel', key: 'homePanel' },
-];
+// the first visit lights only the mic; «ابدأ من هنا» does the rest (owner, 30 Nov 2026)
+const HOME_STEPS = [{ target: 'mic', key: 'homeMic', demo: 'say' as const }];
 
 export default function EmployeeHome() {
   const { t } = useScreenT(NS);
@@ -117,7 +114,9 @@ export default function EmployeeHome() {
 
         <View style={{ paddingHorizontal: spacing.screen, gap: spacing.xxl + 4, marginTop: spacing.lg }}>
           {/* «ابدأ من هنا»: one next step (owner, 30 Nov 2026), then Discover Muntej */}
-          <StartHere />
+          <TourTarget id="home.journey">
+            <StartHere />
+          </TourTarget>
           {/* everything new in Muntej, while some of it is still new to you */}
           <WhatsNewStrip />
           <BiometricOffer />

@@ -558,9 +558,25 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
   // Owner, 30 Nov 2026: one name for each thing, so nobody needs it explained («يحتاجك» not «القرارات», «سريع» not
   // «المساعد», no «الطيار الآلي»)
   await check('invites', 'One name for each thing in the app’s words', async () => {
-    const arText = readFileSync(new URL('../../src/lib/i18n/ar.ts', import.meta.url), 'utf8');
-    for (const old of ['الطيار الآلي', "'القرارات'", "'المساعد'"]) expect(!arText.includes(old), `ar.ts still says ${old}`);
-    return 'يحتاجك · سريع';
+    // every screen's words and every server message (reviewer, 30 Nov: «القرارات · 4» was still on the tab)
+    const { readdirSync, statSync } = await import('node:fs');
+    const files = [];
+    const walk = (d) => {
+      for (const n of readdirSync(d)) {
+        const f = d + '/' + n;
+        if (statSync(f).isDirectory()) walk(f);
+        else if (/(strings|ar).ts$|index.ts$/.test(n)) files.push(f);
+      }
+    };
+    const root = new URL('../../', import.meta.url).pathname.replace(/^/([A-Z]:)/, '$1');
+    walk(root + 'src');
+    walk(root + 'supabase/functions');
+    const OLD = [/الطيار الآلي/, /'القرارات( · [^']*)?'/, /«القرارات»/, /افتح القرارات/, /في القرارات/, /'المساعد'/];
+    for (const f of files) {
+      const text = readFileSync(f, 'utf8');
+      for (const re of OLD) expect(!re.test(text), `${f.slice(root.length)} still says ${re.source}`);
+    }
+    return `يحتاجك · سريع (${files.length} files)`;
   });
   // The owner's screenshot, 5 Nov: "whatsapp stopped working", "no longer on WhatsApp". The dry WhatsApp checks all
   // passed for two days, because they never touch Meta. This asks Meta about the number itself.

@@ -345,7 +345,7 @@ export type ChatData = { messages: ChatMessage[]; tasks: Record<string, LiveTask
 
 export const chatKey = ['chat'] as const;
 
-async function fetchChat(): Promise<ChatData> {
+export async function fetchChat(): Promise<ChatData> {
   const { data, error } = await untyped
     .from('chat_messages')
     .select('*')

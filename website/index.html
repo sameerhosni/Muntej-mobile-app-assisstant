@@ -94,7 +94,8 @@
     // Google Play, and the App Store for iPhone / iPad (approved 21 Nov; owner, 30 Nov 2026)
     var ANDROID_URL = 'https://play.google.com/store/apps/details?id=sa.muntej.app';
     var IOS_URL = 'https://apps.apple.com/sa/app/id6829699020';
-    var IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+    // (iPadOS Safari says "Macintosh": a touch screen tells it apart)
+    var IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
     var T = {
       ar: {
         h1: 'قولها لمنتج… <span class="g">وانساها</span>',
@@ -140,7 +141,7 @@
     apply(start === 'en' ? 'en' : 'ar');
     document.getElementById('lang').onclick = function () { apply(document.documentElement.lang === 'ar' ? 'en' : 'ar'); };
     document.getElementById('dl').href = IS_IOS ? IOS_URL : ANDROID_URL;
-    try { new QRCode(document.getElementById('qr'), { text: ANDROID_URL, width: 96, height: 96 }); } catch (e) {}
+    try { new QRCode(document.getElementById('qr'), { text: location.href.split('#')[0], width: 96, height: 96 }); } catch (e) {}
   </script>
 </body>
 </html>

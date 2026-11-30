@@ -3,7 +3,7 @@
 // owner"). The task came from Google Chat, so it looked self-given and the autopilot moved it instead of chasing.
 // Judged in the database: Saree3 never moves a date by himself, he reminds; an objective's new dates tell each person;
 // an old move can be put back with one tap; your own task's date can be set by you.
-export async function dateCases({ check, expect, fn, sql, jwt, ids, rpc }) {
+export async function dateCases({ check, expect, fn, sql, jwt, jwtFor, ids, rpc }) {
   const { QA_BOSS } = ids;
   const [them] = await sql(`select id from public.profiles where account_id = '${ids.QA_ACCOUNT}' and id <> '${QA_BOSS}' and status = 'active' and manager_id = '${QA_BOSS}' limit 1`);
   const made = [];
@@ -99,6 +99,31 @@ export async function dateCases({ check, expect, fn, sql, jwt, ids, rpc }) {
       expect(log?.actor_id === QA_BOSS, `logged as ${log?.actor_id}`);
       return 'asked, set as you';
     });
+    // Owner, 30 Nov 2026: "no need for human interaction" — a task given to someone Muntej can't reach (no push on any
+    // seat of their login, no WhatsApp) tells its giver on the task, and in the morning report; nobody else sees it
+    const [ghost] = await sql(`insert into public.profiles (account_id, full_name, role, status, manager_id)
+      values ('${ids.QA_ACCOUNT}', 'QA Unreachable', 'employee', 'pending', '${QA_BOSS}') returning id`);
+    try {
+      const t = await task({ title: `QA not reached ${Date.now()}`, owner_id: ghost.id, assigner_id: QA_BOSS, status: 'assigned', due_at: new Date(Date.now() + 3 * 86_400_000).toISOString() });
+      await sql(`update public.tasks set created_at = now() - interval '2 days', seen_at = null where id = '${t.id}'`);
+      await check('dates', 'The giver sees a task reached nobody; the doer and others get nothing', async () => {
+        const r = await rpc('task_reach', { p_task: t.id }, jwt);
+        expect(r && r.push === false && r.whatsapp === false && r.seen === false, `the giver got ${JSON.stringify(r)}`);
+        const other = await jwtFor('a0000000-0000-4000-b000-000000000014', ids.QA_ACCOUNT);
+        const theirs = await rpc('task_reach', { p_task: t.id }, other);
+        expect(theirs === null, `an unrelated teammate got ${JSON.stringify(theirs)}`);
+        return 'giver only';
+      });
+      await check('dates', 'The morning report tells the giver how many tasks reached nobody', async () => {
+        const r = await fn('daily-summary', { test: true, kind: 'daily', dry: true }, jwt);
+        const text = String(r?.preview ?? '');
+        expect(/ما وصلت لأصحابها|haven’t reached their person/.test(text), `the report: ${text.slice(0, 400)}`);
+        return 'in the report';
+      });
+    } finally {
+      await sql(`delete from public.tasks where owner_id = '${ghost.id}'`);
+      await sql(`delete from public.profiles where id = '${ghost.id}'`);
+    }
   } finally {
     if (made.length) await sql(`delete from public.tasks where id in (${made.map((x) => `'${x}'`).join(',')})`);
     if (objective) await sql(`delete from public.objectives where id = '${objective}'`);

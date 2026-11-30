@@ -11,8 +11,8 @@ import { useMyProfile } from '@/lib/api';
 import { usePushStatus } from './push';
 
 const NS = registerStrings('pushOff', {
-  en: { text: 'Notifications are off: you’ll miss your tasks', on: 'Turn on', wa: 'Or link WhatsApp' },
-  ar: { text: 'التنبيهات مقفلة: بتفوتك مهامك', on: 'شغّلها', wa: 'أو اربط واتساب' },
+  en: { text: 'Notifications are off: you’ll miss your tasks', textWa: 'Notifications are off: your tasks reach you on WhatsApp only', on: 'Turn on', wa: 'Or link WhatsApp' },
+  ar: { text: 'التنبيهات مقفلة: بتفوتك مهامك', textWa: 'التنبيهات مقفلة: مهامك توصلك على الواتساب بس', on: 'شغّلها', wa: 'أو اربط واتساب' },
 });
 
 export function PushOffLine() {
@@ -26,7 +26,7 @@ export function PushOffLine() {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
         <BellOff color={colors.amberStrong} size={20} strokeWidth={2.2} />
         <AppText weight="bold" color="amberStrong" style={{ flex: 1 }}>
-          {t('text')}
+          {t(noWa ? 'text' : 'textWa')}
         </AppText>
         <Pressable
           onPress={() => void Linking.openSettings()}
