@@ -105,6 +105,7 @@ const W = {
     decision: 'Decision: {title}',
     review: '{name} finished "{title}" · waiting for your review',
     tools: '{n} tasks from your tools waiting for your OK',
+    notReached: '{n} tasks you gave haven’t reached their person (no notifications, no WhatsApp): open one and send them a link',
     late: '"{title}" · {name} · was due {when}',
     blocked: '"{title}" · {name} · stuck, needs help',
     dueToday: '"{title}" · {name} · due today, not started',
@@ -160,6 +161,7 @@ const W = {
     decision: 'قرار: {title}',
     review: '{name} خلّص «{title}» · تنتظر مراجعتك',
     tools: '{n} مهام من أدواتك تنتظر موافقتك',
+    notReached: '{n} مهام عطيتها ما وصلت لأصحابها (ما عندهم تنبيهات ولا واتساب): افتح وحدة وأرسل لهم رابط',
     late: '«{title}» · {name} · كانت {when}',
     blocked: '«{title}» · {name} · واقفة ويحتاج مساعدة',
     dueToday: '«{title}» · {name} · مطلوبة اليوم وما بدأ فيها',
@@ -228,6 +230,8 @@ type World = {
   toolsWaiting: Map<string, number>;
   /** what Saree3 did quietly in the last day (quiet Saree3: it shows here instead of as pushes) */
   quiet: { movedFor: Map<string, number>; nudgedFor: Map<string, number> };
+  /** open tasks each person gave that their doer hasn't opened and can't be reached (no push, no WhatsApp) */
+  notReached: Map<string, number>;
 };
 
 const top = (items: string[], lang: Lang, max = 3) =>
@@ -273,6 +277,8 @@ function managerReport(me: Person, w: World, now: Date, lang: Lang, kind: Kind, 
     ...decisions.map((d) => say(lang, 'decision', { title: (lang === 'ar' && d.title_ar) || d.title })),
     ...reviews.map((x) => say(lang, 'review', { name: name(x.owner_id), title: titleIn(x, lang) })),
     ...(tools ? [say(lang, 'tools', { n: num(tools, lang) })] : []),
+    // given tasks that reached nobody (owner, 30 Nov 2026): the giver hears it here
+    ...(kind === 'daily' && (w.notReached.get(me.id) ?? 0) ? [say(lang, 'notReached', { n: num(w.notReached.get(me.id)!, lang) })] : []),
   ];
   const wins = won.map((x) => (x.owner_id === me.id ? say(lang, 'wonMine', { title: titleIn(x, lang) }) : say(lang, 'won', { title: titleIn(x, lang), name: name(x.owner_id) })));
 
@@ -500,7 +506,7 @@ async function sendWhatsAppReport(me: Person, lang: Lang, s: Summary, kind: Kind
 async function loadWorld(admin: SupabaseClient): Promise<World> {
   const since = new Date(Date.now() - 14 * DAY).toISOString();
   const dayAgo = new Date(Date.now() - DAY).toISOString();
-  const [peopleRes, tasksRes, decRes, revRes, movedRes, nudgedRes, itemsRes] = await Promise.all([
+  const [peopleRes, tasksRes, decRes, revRes, movedRes, nudgedRes, itemsRes, unseenRes, tokensRes, waRes] = await Promise.all([
     // hidden = the super admin's viewing seat in an account: never part of the work
     admin.from('profiles').select(PERSON_COLS).neq('status', 'deleted').eq('hidden', false),
     admin
@@ -512,7 +518,25 @@ async function loadWorld(admin: SupabaseClient): Promise<World> {
     admin.from('activity_log').select('subject_id').eq('action', 'due_moved').gte('created_at', dayAgo),
     admin.from('followups').select('task:tasks(assigner_id, owner_id)').in('status', ['sent', 'replied']).gte('sent_at', dayAgo),
     admin.from('incoming_items').select('owner_id, suggestions').eq('status', 'new').gte('received_at', since),
+    admin.from('tasks').select('owner_id, assigner_id').in('status', OPEN).is('seen_at', null).not('owner_id', 'is', null).not('assigner_id', 'is', null).lt('created_at', dayAgo),
+    admin.from('push_tokens').select('profile:profiles(user_id), profile_id'),
+    admin.from('profiles').select('id, user_id, whatsapp_connected').neq('status', 'deleted'),
   ]);
+  // who can be reached: a push token on any seat of their login, or WhatsApp linked
+  const tokenUsers = new Set<string>();
+  const tokenSeats = new Set<string>();
+  for (const k of (tokensRes.data ?? []) as unknown as { profile_id: string; profile: { user_id: string | null } | null }[]) {
+    tokenSeats.add(k.profile_id);
+    if (k.profile?.user_id) tokenUsers.add(k.profile.user_id);
+  }
+  const seat = new Map(((waRes.data ?? []) as { id: string; user_id: string | null; whatsapp_connected: boolean | null }[]).map((x) => [x.id, x]));
+  const reachable = (id: string) => {
+    const x = seat.get(id);
+    return tokenSeats.has(id) || (!!x?.user_id && tokenUsers.has(x.user_id)) || !!x?.whatsapp_connected;
+  };
+  const notReached = count(
+    ((unseenRes.data ?? []) as { owner_id: string; assigner_id: string }[]).filter((x) => x.owner_id !== x.assigner_id && !reachable(x.owner_id)).map((x) => x.assigner_id),
+  );
   for (const r of [peopleRes, tasksRes, decRes, revRes]) if (r.error) throw r.error;
   const toolsWaiting = new Map<string, number>();
   for (const it of (itemsRes.data ?? []) as { owner_id: string; suggestions: { state: string }[] | null }[]) {
@@ -525,6 +549,7 @@ async function loadWorld(admin: SupabaseClient): Promise<World> {
     decisions: decRes.data ?? [],
     reviews: revRes.data ?? [],
     toolsWaiting,
+    notReached,
     quiet: {
       movedFor: count(((movedRes.data ?? []) as { subject_id: string | null }[]).map((r) => r.subject_id)),
       // reminders Saree3 sent on a manager's behalf (to the people they gave work to)

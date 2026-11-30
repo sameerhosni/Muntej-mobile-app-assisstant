@@ -38,6 +38,7 @@ import { useNeedsYou } from '@/features/tasks/NeedsYou';
 import { NEEDS_TAB_NS } from '@/features/decisions/needsStrings';
 import { GettingStarted } from '@/features/onboarding/GettingStarted';
 import { EmployeeJourneyCard } from '@/features/ladder/Journey';
+import { PushOffLine } from '@/features/notifications/PushOffLine';
 
 const HOME_STEPS = [
   { target: 'mic', key: 'homeMic', demo: 'say' as const },
@@ -148,6 +149,7 @@ export default function EmployeeHome() {
               </AppText>
             </Pressable>
           )}
+          <PushOffLine />
           <TourTarget id="home.needs">
             <TodayTasks />
           </TourTarget>

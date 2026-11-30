@@ -36,6 +36,7 @@ import { useHomeSection } from '@/features/prefs/appPrefs';
 import { HomeSectionsRow } from '@/features/prefs/HomeSectionsRow';
 import { FeatureCards } from '@/features/prefs/featureCards';
 import { SystemDashboard } from '@/features/system/SystemDashboard';
+import { PushOffLine } from '@/features/notifications/PushOffLine';
 function greetingKey(date = new Date()) {
   const h = date.getHours();
   return h < 12 ? 'home.morning' : h < 18 ? 'home.afternoon' : 'home.evening';
@@ -100,6 +101,8 @@ export default function ManagerHome() {
         </Hero>
 
         <View style={{ paddingHorizontal: spacing.screen, gap: spacing.xxl + 4, marginTop: spacing.xxl }}>
+          {/* notifications off on this phone: say so, with one tap to turn them on (30 Nov 2026) */}
+          <PushOffLine />
           {/* a new account: Saree3's getting-started steps until they're done */}
           <GettingStarted />
           {/* 1. today at a glance: the 4 numbers, Saree3's line on what matters most, the busiest teams */}

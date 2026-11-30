@@ -2,7 +2,9 @@
 // required to be in different section and very clear to user to take actions"; design/examples/task-sections.png):
 //   «🔔 مطلوب منك»   only what this person must do now, each with its own button (amber, so it stands out)
 //   «📍 الحالة الآن» where the task stands: status, Muntej's next follow-up, clarity, steps, proof
-import { Pressable, View } from 'react-native';
+import { Linking, Pressable, Share, View } from 'react-native';
+import { useState } from 'react';
+import { DOWNLOAD_URL, joinLink, whatsappUrl } from '@/features/invite/api';
 import { AppText, Card } from '@/components/ui';
 import { colors, radius, sizes, spacing } from '@/theme/tokens';
 import { useDirection } from '@/lib/i18n';
@@ -35,6 +37,10 @@ const en = {
   remindedThem: 'I reminded {{name}} twice: it’s your call now',
   movedByMe: 'I moved it myself without asking you. Its first date was {{when}}',
   restore: 'Put the first date back',
+  notReached: 'This hasn’t reached {{name}} yet: no notifications on their phone and no WhatsApp',
+  sendLink: 'Send a link',
+  linkMsg: 'There’s a task for you on Muntej: «{{title}}». Open this to sign in and see it: {{url}}',
+  openMsg: 'There’s a task for you on Muntej: «{{title}}». Open the app (or get it here: {{url}}) and turn on its notifications',
   noNext: 'Nothing planned',
   clarityLine: '{{pct}}% · missing {{what}}',
   clarityFull: '100% · clear',
@@ -75,6 +81,10 @@ const ar: typeof en = {
   remindedThem: 'ذكّرت {{name}} مرتين: القرار الحين عندك',
   movedByMe: 'أجّلتها أنا بدون ما أسألك. موعدها الأصلي كان {{when}}',
   restore: 'رجّع الموعد الأصلي',
+  notReached: 'ما وصلت لـ{{name}} للحين: ما عنده تنبيهات ولا واتساب',
+  sendLink: 'أرسل له رابط',
+  linkMsg: 'فيه مهمة لك في منتج: «{{title}}». افتح الرابط وتدخل وتشوفها: {{url}}',
+  openMsg: 'فيه مهمة لك في منتج: «{{title}}». افتح التطبيق (أو نزّله من هنا: {{url}}) وشغّل تنبيهاته',
   noNext: 'ما فيه شي مخطط',
   clarityLine: '{{pct}}٪ · ناقص {{what}}',
   clarityFull: '100٪ · واضحة',
@@ -98,6 +108,7 @@ export const SECTIONS_NS = registerStrings('taskSections', { en, ar });
 
 export type DetailKey = 'due' | 'doneDef' | 'budget';
 type Task = {
+  title?: string;
   id: string;
   due_at: string | null;
   status: string;
@@ -196,6 +207,40 @@ export function TaskSections({
       button: t('restore'),
       done: restore.isPending,
       onPress: () => restore.mutate(),
+    });
+
+  // given to someone Muntej can't reach (no notifications, no WhatsApp) and not opened yet: the giver knows, and sends a
+  // sign-in link from here (owner, 30 Nov 2026: "no need for human interaction")
+  const reach = useQuery({
+    queryKey: ['taskReach', task.id],
+    enabled: !finished && !doing && !!me && !!task.owner_id && !task.seen_at,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('task_reach' as never, { p_task: task.id } as never);
+      if (error) throw error;
+      return (data as unknown as { seen: boolean; push: boolean; whatsapp: boolean; phone: string | null } | null) ?? null;
+    },
+  });
+  const [linkSent, setLinkSent] = useState(false);
+  const taskTitle = task.title;
+  if (reach.data && !reach.data.seen && !reach.data.push && !reach.data.whatsapp)
+    actions.push({
+      key: 'reach',
+      text: t('notReached', { name: owner || '…' }),
+      button: t('sendLink'),
+      done: linkSent,
+      onPress: async () => {
+        try {
+          // someone who never signed in gets a one-time join link; anyone else, the task and where to get the app
+          const url = await joinLink(task.owner_id!).catch(() => null);
+          const msg = url ? t('linkMsg', { title: taskTitle ?? '', url }) : t('openMsg', { title: taskTitle ?? '', url: DOWNLOAD_URL });
+          if (reach.data?.phone) await Linking.openURL(whatsappUrl(msg, reach.data.phone));
+          else await Share.share({ message: msg });
+          setLinkSent(true);
+        } catch {
+          // the share sheet was closed: nothing to do
+        }
+      },
     });
 
   // where it stands
