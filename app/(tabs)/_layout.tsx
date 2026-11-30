@@ -34,7 +34,8 @@ export default function TabsLayout() {
             role={screenRole}
             // employees have no «يحتاجك» tab: their count sits on Tasks, where their «يحتاجك» list is
             badges={screenRole === 'employee' && needs.oneOn ? { '38-tasks': pending } : { '04-decisions': pending }}
-            labels={needs.oneOn ? { '04-decisions': 'tabs.needsYou' } : {}}
+            // one name everywhere: «يحتاجك» (owner, 30 Nov 2026)
+            labels={{ '04-decisions': 'tabs.needsYou' }}
           />
         );
       }}

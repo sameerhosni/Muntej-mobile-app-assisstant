@@ -3,7 +3,7 @@ import { registerStrings } from '@/lib/i18n/register';
 const en = {
   headlineNone: 'All decided ☕',
   heroTitle: 'Decisions · {{n}}',
-  heroPlain: 'Decisions',
+  heroPlain: 'Needs you',
   heroTag: 'You decide here, I do the rest of the follow-up for you',
   // (Arabic has six plural forms; English uses one / other, the rest are here so both share one shape)
   heroSub_zero: 'You decide here, I do the rest',
@@ -91,7 +91,7 @@ const en = {
 const ar: typeof en = {
   headlineNone: 'ولا قرار باقي ☕',
   heroTitle: 'القرارات · {{n}}',
-  heroPlain: 'القرارات',
+  heroPlain: 'يحتاجك',
   heroTag: 'تقرّر هنا، وأنا أكمّل الباقي من المتابعة عنك',
   heroSub_zero: 'تقرّر هنا وأنا أكمّل الباقي',
   heroSub_one: 'تقرّر هنا وأنا أكمّل الباقي · يوفّر عليك ~ساعة',

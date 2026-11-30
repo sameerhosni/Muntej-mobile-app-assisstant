@@ -75,7 +75,7 @@ const en = {
   latest: 'Latest tasks',
   seeAll: 'See all',
   homeEmpty: 'No tasks yet. Say one with the mic.',
-  autopilot: 'Autopilot',
+  autopilot: 'Saree3 follows up',
   autopilotSub: 'What Muntej did today',
 };
 
@@ -153,7 +153,7 @@ const ar: typeof en = {
   latest: 'آخر المهام',
   seeAll: 'شوف الكل',
   homeEmpty: 'ما فيه مهام للحين. قلها بالمايك.',
-  autopilot: 'الطيار الآلي',
+  autopilot: 'متابعة سريع',
   autopilotSub: 'وش سوّى منتج اليوم',
 };
 

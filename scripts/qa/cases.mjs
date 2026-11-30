@@ -555,6 +555,13 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
     }
     return 'Google Play and the App Store in all 6';
   });
+  // Owner, 30 Nov 2026: one name for each thing, so nobody needs it explained («يحتاجك» not «القرارات», «سريع» not
+  // «المساعد», no «الطيار الآلي»)
+  await check('invites', 'One name for each thing in the app’s words', async () => {
+    const arText = readFileSync(new URL('../../src/lib/i18n/ar.ts', import.meta.url), 'utf8');
+    for (const old of ['الطيار الآلي', "'القرارات'", "'المساعد'"]) expect(!arText.includes(old), `ar.ts still says ${old}`);
+    return 'يحتاجك · سريع';
+  });
   // The owner's screenshot, 5 Nov: "whatsapp stopped working", "no longer on WhatsApp". The dry WhatsApp checks all
   // passed for two days, because they never touch Meta. This asks Meta about the number itself.
   // The owner's screenshot, 5 Nov: "Why iam receiving this". «هلا Sameer 👋 Nouran عطاك مهمة» was for him, but two English

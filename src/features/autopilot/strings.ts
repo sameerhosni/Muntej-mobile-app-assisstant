@@ -1,7 +1,7 @@
 import { registerStrings } from '@/lib/i18n/register';
 
 const en = {
-  title: 'Autopilot',
+  title: 'Saree3 follows up',
   live: 'Live',
   subtitle: 'Just FYI · nothing on you',
   savedToday: 'min saved today',
@@ -40,7 +40,7 @@ const en = {
 };
 
 const ar: typeof en = {
-  title: 'الطيار الآلي',
+  title: 'متابعة سريع',
   live: 'مباشر',
   subtitle: 'للعلم بس · ما عليك شي',
   savedToday: 'دقيقة وفّرتها لك اليوم',
