@@ -7,7 +7,8 @@ import { HttpError, json, serve } from '../_shared/http.ts';
 import { adminClient } from '../_shared/push.ts';
 import { tooMany } from '../_shared/phone-session.ts';
 
-const STEPS = ['send_code', 'verify', 'quick_login', 'resend', 'whatsapp', 'biometric', 'admin', 'mfa'];
+// 'app': any other action that failed in the app (owner, 30 Nov 2026: every error says what happened, with a ref)
+const STEPS = ['send_code', 'verify', 'quick_login', 'resend', 'whatsapp', 'biometric', 'admin', 'mfa', 'app'];
 const KINDS = ['network', 'wrong_code', 'rate_limited', 'other'];
 const cut = (v: unknown, n: number) => (v == null || v === '' ? null : String(v).slice(0, n));
 /** an error text can carry the address ("Email address x@y.com is invalid") or a code: keep neither */

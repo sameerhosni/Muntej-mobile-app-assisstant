@@ -12,6 +12,7 @@ import { formatDue } from '@/features/capture/format';
 import { matchesTask } from '@/features/tasks/model';
 import { useLinkTask } from './api';
 import { NS } from './strings';
+import { errorText } from '@/lib/errors';
 
 const isOpen = (t: TaskWithPeople) => t.status !== 'done' && t.status !== 'cancelled';
 
@@ -41,7 +42,7 @@ export function LinkTasksSheet({ objectiveId, visible, onClose }: { objectiveId:
     try {
       await link.mutateAsync({ taskId: x.id, objectiveId: x.objective_id === objectiveId ? null : objectiveId });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setBusy(null);
     }

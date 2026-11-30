@@ -12,6 +12,7 @@ import { useDirection } from '@/lib/i18n';
 import { registerStrings, useScreenT } from '@/lib/i18n/register';
 import { readSince } from '@/features/incoming/api';
 import { useConnectionActions, type Connection } from '@/features/sources/connections';
+import { errorText } from '@/lib/errors';
 
 const en = {
   readNow: 'Read now',
@@ -118,7 +119,7 @@ export function ReadBar({ conns, onRead }: { conns: Connection[]; onRead?: () =>
       );
       onRead?.();
     } catch (e) {
-      setResult({ ok: false, text: t('failed', { reason: (e as Error).message }) });
+      setResult({ ok: false, text: t('failed', { reason: errorText(e) }) });
     } finally {
       clearInterval(timer);
       setBusy(false);

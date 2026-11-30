@@ -16,6 +16,7 @@ import { FromTag } from '@/features/tasks/FromTag';
 import { FoundFromTo } from '@/features/tasks/FromTo';
 import { useFoundChoicesOn, useIncomingActions, type IncomingItem, type Suggestion, type SuggestionEdit } from './api';
 import { NS } from './strings';
+import { errorText } from '@/lib/errors';
 
 export function ItemCard({ item }: { item: IncomingItem }) {
   const { t } = useScreenT(NS);
@@ -33,7 +34,7 @@ export function ItemCard({ item }: { item: IncomingItem }) {
       console.error('your tools action failed:', e instanceof Error ? e.message : String(e));
       // never the server's raw two-language rule text (owner, 11 Nov): what it means, in your language
       const m = (e as Error).message ?? '';
-      setError(m === 'moved_on' ? t('movedOn') : /You can give tasks|تقدر تعطي مهام/.test(m) ? t('cantGive') : m || t('actionError'));
+      setError(m === 'moved_on' ? t('movedOn') : /You can give tasks|تقدر تعطي مهام/.test(m) ? t('cantGive') : m ? errorText(e, 'incoming') : t('actionError'));
     } finally {
       setBusy(null);
     }

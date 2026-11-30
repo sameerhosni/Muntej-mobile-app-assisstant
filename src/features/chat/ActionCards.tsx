@@ -18,6 +18,7 @@ import type { BulkDone, BulkProposal, CreatedItem, Duplicate, PeopleChoice, Recu
 import { contentDirection } from './Bubbles';
 import { CardButton } from './TaskCard';
 import { NS } from './strings';
+import { errorText } from '@/lib/errors';
 
 /** open = can act now; done = acted; rejected = "Not now"; stale = never acted on */
 export type AskState = 'open' | 'done' | 'rejected' | 'stale';
@@ -111,7 +112,7 @@ export function BulkCard({
     try {
       await onApply(picked.map((i) => i.id));
     } catch (e) {
-      setError(t('bulkFailed', { reason: (e as Error).message || t('confirmFailed') }));
+      setError(t('bulkFailed', { reason: errorText(e) || t('confirmFailed') }));
     } finally {
       setWorking(false);
     }
@@ -219,7 +220,7 @@ export function UndoRow({ until, undone, onUndo }: { until: number; undone: bool
     try {
       await onUndo();
     } catch (e) {
-      setError(t('undoFailed', { reason: (e as Error).message }));
+      setError(t('undoFailed', { reason: errorText(e) }));
     } finally {
       setWorking(false);
     }
@@ -277,7 +278,7 @@ export function PeopleCard({
     try {
       await onPick(mode, owners);
     } catch (e) {
-      setError(t('confirmFailed') + ' ' + (e as Error).message);
+      setError(t('confirmFailed') + ' ' + errorText(e));
     } finally {
       setWorking(null);
     }
@@ -340,7 +341,7 @@ export function DuplicateCard({
     try {
       await fn();
     } catch (e) {
-      setError(t('confirmFailed') + ' ' + (e as Error).message);
+      setError(t('confirmFailed') + ' ' + errorText(e));
     } finally {
       setWorking(null);
     }
@@ -399,7 +400,7 @@ export function RecurringCard({
     try {
       await onConfirm();
     } catch (e) {
-      setError(t('recFailed', { reason: (e as Error).message || t('confirmFailed') }));
+      setError(t('recFailed', { reason: errorText(e) || t('confirmFailed') }));
     } finally {
       setWorking(false);
     }

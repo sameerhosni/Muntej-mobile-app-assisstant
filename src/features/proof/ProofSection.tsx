@@ -14,6 +14,7 @@ import type { Evidence, Profile, Review } from '@/lib/api';
 import { contentDirection } from '@/features/chat/Bubbles';
 import { addFile, addLink, addPhoto, canPickFile, canPickPhoto, latestCheck, openProof, proofMet, proofRequired, refreshTask, setProofRequired } from './api';
 import { PROOF_NS } from './strings';
+import { errorText } from '@/lib/errors';
 
 type TaskLike = { id: string; owner_id: string | null; helper_id?: string | null; assigner_id: string | null; status: string; evidence?: Evidence[]; reviews?: Review[] };
 
@@ -51,7 +52,7 @@ export function ProofSection({ task, me }: { task: TaskLike; me: Profile | undef
       await refreshTask(qc, task.id);
     } catch (e) {
       const m = (e as Error).message;
-      setError(m === 'permission' ? t('noPermission') : t('failed', { reason: m }));
+      setError(m === 'permission' ? t('noPermission') : t('failed', { reason: errorText(e, 'proof') }));
     } finally {
       setBusy(null);
     }

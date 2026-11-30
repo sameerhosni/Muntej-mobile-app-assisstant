@@ -13,6 +13,7 @@ import { useDirection } from '@/lib/i18n';
 import { registerStrings, useScreenT } from '@/lib/i18n/register';
 import { useConnectionActions, useConnections, type Connection } from '@/features/sources/connections';
 import { CONN_NS } from '@/features/sources/connStrings';
+import { errorText } from '@/lib/errors';
 
 const EVERY = [10, 30, 60, 180, 1440, 0] as const;
 
@@ -126,7 +127,7 @@ export function ToolCard({ c, hideRead }: { c: Connection; hideRead?: boolean })
       const r = await actions.syncNow(c.provider, c.id);
       setNote(r.error ? { ok: false, text: t('readFail', { reason: r.error }) } : { ok: true, text: t('readDone', { count: r.tasks, read: r.read }) });
     } catch (e) {
-      setNote({ ok: false, text: t('readFail', { reason: (e as Error).message }) });
+      setNote({ ok: false, text: t('readFail', { reason: errorText(e) }) });
     } finally {
       setBusy(null);
     }
@@ -136,7 +137,7 @@ export function ToolCard({ c, hideRead }: { c: Connection; hideRead?: boolean })
     try {
       await actions.settings(c.provider, { read_every_min: m }, c.id);
     } catch (e) {
-      setNote({ ok: false, text: (e as Error).message });
+      setNote({ ok: false, text: errorText(e) });
     } finally {
       setBusy(null);
     }

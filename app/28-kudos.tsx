@@ -30,6 +30,7 @@ import {
   type KudosValue,
 } from '@/features/kudos/model';
 import { NS } from '@/features/kudos/strings';
+import { errorText } from '@/lib/errors';
 
 type Sent = { id: string; from: string; to: string; valueKey: KudosValue; msg: string; pts: number };
 
@@ -114,7 +115,7 @@ export default function KudosScreen() {
       setJustSent(true);
       void qc.invalidateQueries({ queryKey: ['kudosWall'] });
     } catch (e) {
-      setSendError((e as Error).message);
+      setSendError(errorText(e));
     } finally {
       setSending(false);
     }

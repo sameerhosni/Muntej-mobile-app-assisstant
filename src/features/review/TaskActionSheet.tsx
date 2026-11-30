@@ -13,6 +13,7 @@ import { supabase } from '@/lib/supabase';
 import { formatDue } from '@/features/capture/format';
 import { REVIEW_BAR_NS } from './barStrings';
 import { askToCancel } from '@/features/chat/api';
+import { errorText } from '@/lib/errors';
 
 const DAY = 86_400_000;
 const untyped = supabase as unknown as { rpc: (fn: string, args: object) => Promise<{ data: unknown; error: { message: string } | null }> };
@@ -77,7 +78,7 @@ export function TaskActionSheet({
       }
       setText('');
     } catch (e) {
-      setError(t('failed', { reason: (e as Error).message }));
+      setError(t('failed', { reason: errorText(e) }));
     } finally {
       setBusy(false);
     }

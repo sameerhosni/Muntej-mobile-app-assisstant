@@ -11,6 +11,7 @@ import { useDirection } from '@/lib/i18n';
 import { registerStrings, useScreenT } from '@/lib/i18n/register';
 import { formatNumber } from '@/features/home/value';
 import { sendInvites, useInviteStates, type InviteState } from './api';
+import { errorText } from '@/lib/errors';
 
 type Reachable = { user_id: string | null; phone: string | null; email: string | null };
 
@@ -71,7 +72,7 @@ export function NotToldCard({ people, meId, onShow }: { people: (Reachable & { i
       setNote(t('sent'));
       await qc.invalidateQueries({ queryKey: ['invites'] });
     } catch (e) {
-      setNote((e as Error).message);
+      setNote(errorText(e));
     } finally {
       setBusy(false);
     }

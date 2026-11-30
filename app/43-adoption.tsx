@@ -19,6 +19,7 @@ import { formatNumber } from '@/features/home/value';
 import { canSwitchView } from '@/features/view-as/store';
 import { useFeatures, type Feature, type FeatureState } from '@/features/launch/launch';
 import { LAUNCH_NS } from '@/features/launch/strings';
+import { errorText } from '@/lib/errors';
 
 type Bucket = 'new' | FeatureState;
 const BUCKETS: Bucket[] = ['adopted', 'tried', 'seen', 'later', 'new', 'not_interested'];
@@ -129,7 +130,7 @@ function FeatureCard({ f, team, events }: { f: Feature; team: Profile[]; events:
     setNote(null);
     const { data, error } = await untyped.rpc('reannounce_feature', { p_key: f.key, p_profiles: list.map((p) => p.id) });
     setBusy(null);
-    if (error) return setNote(error.message);
+    if (error) return setNote(errorText(error, 'adoption'));
     setNote(t('reannounced', { n: n(Number(data ?? list.length)) }));
     qc.invalidateQueries({ queryKey: ['featureStates'] });
   };

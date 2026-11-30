@@ -31,6 +31,7 @@ import { LinkTasksSheet } from '@/features/objectives/LinkTasksSheet';
 import { ownerName, shortDate } from '@/features/objectives/ObjectiveCard';
 import { DualBar, HealthChip, daysLeftText } from '@/features/objectives/visuals';
 import { NS } from '@/features/objectives/strings';
+import { errorText } from '@/lib/errors';
 
 const URGENCY = { atRisk: 0, behind: 1, onTrack: 2, achieved: 3, missed: 4, cancelled: 5 } as const;
 
@@ -137,7 +138,7 @@ function ObjectiveDetail({ id, waiting }: { id: string | undefined; waiting: boo
       const moved = await distribute.mutateAsync(o.id);
       setNotice({ tone: 'green', text: t('fitDone', { count: moved, n: n(moved) }) });
     } catch (e) {
-      setNotice({ tone: 'red', text: e instanceof Error ? e.message : String(e) });
+      setNotice({ tone: 'red', text: errorText(e) });
     }
   };
 
@@ -146,7 +147,7 @@ function ObjectiveDetail({ id, waiting }: { id: string | undefined; waiting: boo
     try {
       await link.mutateAsync({ taskId: x.id, objectiveId: null });
     } catch (e) {
-      setNotice({ tone: 'red', text: e instanceof Error ? e.message : String(e) });
+      setNotice({ tone: 'red', text: errorText(e) });
     }
   };
 
@@ -155,7 +156,7 @@ function ObjectiveDetail({ id, waiting }: { id: string | undefined; waiting: boo
       await cancel.mutateAsync(o.id);
       setConfirmCancel(false);
     } catch (e) {
-      setNotice({ tone: 'red', text: e instanceof Error ? e.message : String(e) });
+      setNotice({ tone: 'red', text: errorText(e) });
     }
   };
 

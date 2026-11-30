@@ -23,6 +23,7 @@ import { useCancelFlow, useQuickCancelOn } from '@/features/tasks/CancelFlow';
 import { TaskActionSheet, type SheetMode } from './TaskActionSheet';
 import { autoApproveAt, countdown, leftText, openReview, useNow } from './countdown';
 import { REVIEW_BAR_NS } from './barStrings';
+import { errorText } from '@/lib/errors';
 
 const WORKING = ['draft', 'assigned', 'in_progress', 'blocked', 'returned'];
 
@@ -85,7 +86,7 @@ export function ReviewBar({ task, me, team }: { task: TaskLike; me: Profile | un
       // saved: the button is free now, the lists catch up behind it
       void refresh();
     } catch (e) {
-      setError(t('failed', { reason: (e as Error).message }));
+      setError(t('failed', { reason: errorText(e) }));
     } finally {
       setBusy(null);
     }

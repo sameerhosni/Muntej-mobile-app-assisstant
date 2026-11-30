@@ -16,6 +16,7 @@ import { canFile, canPhoto, readFile, readMail, readPhoto, readText, type Draft 
 import { TEAM_IMPORT_NS } from '@/features/teamImport/strings';
 import { useConnections } from '@/features/sources/connections';
 import { TourTarget } from '@/features/walkthrough/TourTarget';
+import { errorText } from '@/lib/errors';
 
 export default function BuildTeamScreen() {
   const { t } = useScreenT(TEAM_IMPORT_NS);
@@ -48,7 +49,7 @@ export default function BuildTeamScreen() {
       if (draft) router.push(`/62-team-review?id=${draft.id}` as Href);
     } catch (e) {
       const msg = (e as Error).message;
-      setError(msg === 'permission' ? t('permission') : t('readFailed', { why: msg }));
+      setError(msg === 'permission' ? t('permission') : t('readFailed', { why: errorText(e, 'build-team') }));
     } finally {
       setBusy(false);
     }

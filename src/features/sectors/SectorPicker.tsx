@@ -9,6 +9,7 @@ import { colors, radius, sizes, spacing } from '@/theme/tokens';
 import { registerStrings, useScreenT } from '@/lib/i18n/register';
 import { useMyProfile } from '@/lib/api';
 import { SECTORS, useMySector, useSetSector, type Sector } from './sectors';
+import { errorText } from '@/lib/errors';
 
 const en = {
   ask: 'What’s your field? I’ll put your tools first',
@@ -93,7 +94,7 @@ export function SectorPicker({ onPicked, showAsk = true }: { onPicked?: (s: Sect
           setNote({ ok: true, text: t('saved') });
           onPicked?.(s);
         },
-        onError: (e) => setNote({ ok: false, text: t('failed', { reason: (e as Error).message }) }),
+        onError: (e) => setNote({ ok: false, text: t('failed', { reason: errorText(e) }) }),
       },
     );
   };

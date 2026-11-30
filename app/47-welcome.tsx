@@ -47,6 +47,7 @@ import { markOnboarding, setAccountName, setMyName } from '@/features/onboarding
 import { useSetup, type SetupKey } from '@/features/onboarding/setup';
 import { TOUR_NS } from '@/features/onboarding/tourStrings';
 import { BuildTeamCard } from '@/features/teamImport/BuildTeamCard';
+import { errorText } from '@/lib/errors';
 
 type T = (k: string, o?: Record<string, unknown>) => string;
 const ICON: Record<SetupKey, ComponentType<LucideProps>> = {
@@ -483,7 +484,7 @@ function TaskStep({ t, onDone }: { t: T; onDone: () => Promise<unknown> }) {
         await rec.start();
         setState('rec');
       } catch (e) {
-        setErr(e instanceof MicDeniedError ? '🎤 ✗' : (e as Error).message);
+        setErr(e instanceof MicDeniedError ? '🎤 ✗' : errorText(e));
       }
       return;
     }
@@ -497,7 +498,7 @@ function TaskStep({ t, onDone }: { t: T; onDone: () => Promise<unknown> }) {
         await send(said, 'voice');
       } catch (e) {
         setState('idle');
-        setErr((e as Error).message);
+        setErr(errorText(e));
       }
     }
   };

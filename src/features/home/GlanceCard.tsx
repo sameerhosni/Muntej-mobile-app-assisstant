@@ -17,6 +17,7 @@ import { computeOverview, DIRECT, type Overview } from '@/features/overview/mode
 import { tasksLink } from './TodayHome';
 import { BarRow } from '@/features/overview/Bars';
 import { useNeedsYou } from '@/features/tasks/NeedsYou';
+import { LoadFailed } from '@/components/LoadFailed';
 
 const en = {
   title: 'Today at a glance',
@@ -87,6 +88,8 @@ export function GlanceCard() {
       }),
     [tasks.data, org.data, meId, decisions.data],
   );
+  // a failed load says so; «ما فيه شغل مفتوح» only after one that worked (owner, 30 Nov 2026)
+  if (tasks.isError && !tasks.data) return <LoadFailed onRetry={() => void tasks.refetch()} />;
   if (!tasks.data) return null;
   const L = ov.lists;
   // one «يحتاجك» (owner, 11 Nov): the same number as the tab and the card above it

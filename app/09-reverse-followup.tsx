@@ -25,6 +25,7 @@ const WAIT_FILTERS: WaitFilter[] = ['all', 'decisions', 'blocked'];
 const FILTER_KIND: Record<Exclude<WaitFilter, 'all'>, WaitKind> = { decisions: 'decision', blocked: 'blocked' };
 const matchesWaitFilter = (i: WaitItem, f: WaitFilter) => f === 'all' || i.kind === FILTER_KIND[f];
 import { NS } from '@/features/reverse-followup/strings';
+import { errorText } from '@/lib/errors';
 
 /** Design value for the sample: hours of waiting Muntej's nudges cut this week. */
 const DEMO_WAITING_CUT_H = 31;
@@ -52,7 +53,7 @@ export default function ReverseFollowupScreen() {
     if (!it.sample && it.toId) {
       const rpc = supabase.rpc.bind(supabase) as unknown as (fn: string, a: object) => Promise<{ error: { message: string } | null }>;
       const { error } = await rpc('nudge_waiting', { p_to: it.toId, p_task: it.taskId ?? null, p_decision: it.decisionId ?? null, p_message: it.msg });
-      if (error) return setNudgeError(error.message);
+      if (error) return setNudgeError(errorText(error, 'nudge'));
     }
     setNudged((n) => ({ ...n, [it.id]: true }));
   };

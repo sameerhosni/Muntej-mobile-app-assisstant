@@ -18,6 +18,7 @@ import { homeRouteFor } from '@/features/screens/registry';
 import { track } from '@/lib/analytics';
 import { AI_NS } from '@/features/ai-consent/strings';
 import { useAssignable } from '@/features/tasks/assignable';
+import { errorText } from '@/lib/errors';
 
 const DAY = 86_400_000;
 type When = 'none' | 'today' | 'tomorrow' | 'in3' | 'week';
@@ -93,7 +94,7 @@ export default function NewTaskScreen() {
       await invalidateTaskData(qc);
       router.replace({ pathname: '/14-task-detail', params: { id } } as Href);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
       setBusy(false);
     }
   };

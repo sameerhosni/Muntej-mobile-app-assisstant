@@ -8,6 +8,7 @@ import { useScreenT } from '@/lib/i18n/register';
 import { useConnectionActions, useConnections, type Connection, type ProviderId, type Target } from '@/features/sources/connections';
 import { CONN_NS } from '@/features/sources/connStrings';
 import { useFeatureOn } from '@/lib/useFeatureOn';
+import { errorText } from '@/lib/errors';
 
 export const GOOGLE_PARTS = ['gmail', 'calendar', 'meet', 'chat'] as const;
 export type GooglePart = (typeof GOOGLE_PARTS)[number];
@@ -36,7 +37,7 @@ export function Directions({
     try {
       await actions.settings(id, patch);
     } catch (e) {
-      onNote({ tone: 'red', text: (e as Error).message || t('error') });
+      onNote({ tone: 'red', text: errorText(e) || t('error') });
     } finally {
       setSaving(false);
     }
@@ -48,7 +49,7 @@ export function Directions({
       setTargets(await actions.targets(id));
     } catch (e) {
       setPicking(false);
-      onNote({ tone: 'red', text: (e as Error).message || t('error') });
+      onNote({ tone: 'red', text: errorText(e) || t('error') });
     }
   };
   const toggleOut = (on: boolean) => {
@@ -194,7 +195,7 @@ export function GoogleParts({ onNote, part: only }: { onNote: (n: { tone: 'green
     try {
       await actions.settings('google', { features: { [part]: on } }, c.id);
     } catch (e) {
-      onNote({ tone: 'red', text: (e as Error).message || t('error') });
+      onNote({ tone: 'red', text: errorText(e) || t('error') });
     } finally {
       setSaving(null);
     }

@@ -17,6 +17,7 @@ import { SHOW_REWARDS } from '@/features/rewards/visibility';
 import { TASK_POINTS as PTS, useCompleteTask } from '@/features/tasks/useCompleteTask';
 import { contentDirection } from '@/features/chat/Bubbles';
 import { NS } from './strings';
+import { LoadFailed } from '@/components/LoadFailed';
 
 const DAY = 86_400_000;
 const MAX = 3;
@@ -60,7 +61,9 @@ export function TodayTasks() {
       </View>
 
       {(tasks.isLoading || me.isLoading) && <ActivityIndicator color={colors.purple} style={{ alignSelf: 'flex-start' }} />}
-      {!tasks.isLoading && !me.isLoading && rows.length === 0 && (
+      {/* «nothing open» only after a load that worked (owner, 30 Nov 2026) */}
+      {tasks.isError && !tasks.data && <LoadFailed onRetry={() => void tasks.refetch()} />}
+      {!tasks.isLoading && !me.isLoading && !!tasks.data && rows.length === 0 && (
         <AppText color="textMuted">{t('tt_empty')}</AppText>
       )}
 

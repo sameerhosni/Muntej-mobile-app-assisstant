@@ -19,6 +19,7 @@ import { munti } from '@/features/munti/store';
 import { useCompleteTask, isFinished } from '@/features/tasks/useCompleteTask';
 import { dueIn, useStepActions, useStepSuggestion, type ParsedStep, type Step } from './api';
 import { STEPS_NS } from './strings';
+import { errorText } from '@/lib/errors';
 
 type Props = { task: TaskWithPeople & { subtasks?: Step[]; definition_of_done?: string | null; estimate_hours?: number | null } };
 
@@ -70,7 +71,7 @@ export function StepsSection({ task }: Props) {
     try {
       await fn();
     } catch (e) {
-      setError((e as Error).message || t('error'));
+      setError(errorText(e) || t('error'));
     } finally {
       setBusy(null);
     }
@@ -113,7 +114,7 @@ export function StepsSection({ task }: Props) {
         if (!parsed.length) throw new Error(t('saidNone'));
         setHeard({ text, steps: parsed });
       } catch (e) {
-        setError((e as Error).message || t('error'));
+        setError(errorText(e) || t('error'));
       } finally {
         setVoice('idle');
       }
@@ -125,7 +126,7 @@ export function StepsSection({ task }: Props) {
       await recorder.start();
       setVoice('rec');
     } catch (e) {
-      setError(e instanceof MicDeniedError ? t('error') : (e as Error).message);
+      setError(e instanceof MicDeniedError ? t('error') : errorText(e));
     }
   };
 

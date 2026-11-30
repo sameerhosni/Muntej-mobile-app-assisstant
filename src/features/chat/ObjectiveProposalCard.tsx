@@ -8,6 +8,7 @@ import type { ObjectiveProposal } from './api';
 import { contentDirection } from './Bubbles';
 import { CardButton } from './TaskCard';
 import { NS } from './strings';
+import { errorText } from '@/lib/errors';
 
 /** open = can be confirmed now; done = saved; rejected = "Not now"; stale = never confirmed */
 export type ObjectiveProposalState = 'open' | 'done' | 'rejected' | 'stale';
@@ -37,7 +38,7 @@ export function ObjectiveProposalCard({
     try {
       await onConfirm();
     } catch (e) {
-      setError(t('objFailed', { reason: (e as Error).message || t('confirmFailed') }));
+      setError(t('objFailed', { reason: errorText(e) || t('confirmFailed') }));
     } finally {
       setWorking(false);
     }

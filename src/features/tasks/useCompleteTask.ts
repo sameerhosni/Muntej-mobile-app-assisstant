@@ -11,6 +11,7 @@ import { MIN_PER_FOLLOWUP, formatNumber } from '@/features/home/value';
 import { wallet } from '@/features/rewards/wallet';
 import { munti } from '@/features/munti/store';
 import { MUNTI_NS } from '@/features/munti/tips';
+import { errorText } from '@/lib/errors';
 
 export const TASK_POINTS: Record<TaskPriority, number> = { urgent: 70, high: 40, medium: 15, low: 5 };
 
@@ -73,7 +74,7 @@ export function useCompleteTask() {
       return true;
     } catch (e) {
       for (const [key, rows] of before) qc.setQueryData(key, rows);
-      munti.say(tm('complete_failed', { reason: (e as Error).message }), 'oops');
+      munti.say(tm('complete_failed', { reason: errorText(e) }), 'oops');
       return false;
     }
   };

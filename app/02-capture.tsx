@@ -49,6 +49,7 @@ import {
   orgDone,
   orgProposal,
   sendChat,
+  ChatTimeoutError,
   cancelTask,
   setClosesItself,
   undoNewTask,
@@ -92,6 +93,7 @@ import { MUNTI_NS } from '@/features/munti/tips';
 import { useAiConsent } from '@/features/ai-consent/api';
 import { AiOffCard } from '@/features/ai-consent/AiDisclosure';
 import { AI_NS } from '@/features/ai-consent/strings';
+import { errorText } from '@/lib/errors';
 
 type Pending = {
   content: string;
@@ -215,6 +217,12 @@ function MuntejChatScreen() {
       } catch (e) {
         // a clear sentence in the person's language, never the server's English error (owner, 2 Nov: «Muntej could not»)
         const m = (e as Error)?.message ?? '';
+        // no answer in 45 s: offer to send again (the text stays), and pick up a reply that lands late
+        if (e instanceof ChatTimeoutError) {
+          setPending({ ...p, status: 'error', error: t('noReply') });
+          setTimeout(() => void qc.invalidateQueries({ queryKey: chatKey }), 20_000);
+          return;
+        }
         const error = /busy|429/i.test(m) ? t('busy') : /failed to send|fetch|network|timeout/i.test(m) ? t('failed') : t('didntGetIt');
         setPending({ ...p, status: 'error', error });
       }
@@ -223,6 +231,14 @@ function MuntejChatScreen() {
   );
 
   const busy = pending?.status === 'sending';
+  // past 15 s Saree3 says it's taking longer (owner, 30 Nov 2026: "reliable")
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!busy) return;
+    const id = setTimeout(() => setSlow(true), 15_000);
+    return () => clearTimeout(id);
+  }, [busy, pending?.at]);
 
   // opened by Saree3 with something to say (once per distinct message) or a draft for the box
   const said = useRef<string | null>(null);
@@ -305,7 +321,7 @@ function MuntejChatScreen() {
           ? tg('capture.slow')
           : msg === 'No speech detected'
             ? tg('capture.noSpeech')
-            : msg || tg('capture.failed'),
+            : msg ? errorText(e, 'capture') : tg('capture.failed'),
       );
     }
   };
@@ -812,7 +828,7 @@ function MuntejChatScreen() {
             failed={pending.status === 'error' ? t('notSent') : undefined}
           />
         )}
-        {pending?.status === 'sending' && <TypingBubble label={t('thinking')} />}
+        {pending?.status === 'sending' && <TypingBubble label={slow ? t('slow') : t('thinking')} />}
         {pending?.status === 'error' && (
           <NoticeBubble
             text={pending.error ?? t('failed')}

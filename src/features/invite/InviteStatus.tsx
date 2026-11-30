@@ -11,6 +11,7 @@ import { colors, spacing } from '@/theme/tokens';
 import { useDirection } from '@/lib/i18n';
 import { registerStrings, useScreenT } from '@/lib/i18n/register';
 import { joinLink, sendInvites, useInviteStates, type InviteState } from './api';
+import { errorText } from '@/lib/errors';
 
 const en = {
   title: 'Invitation',
@@ -74,7 +75,7 @@ export function InviteStatus({ person }: { person: { id: string; user_id: string
       setNote(t('done', { count: 1 }));
       await qc.invalidateQueries({ queryKey: ['invites'] });
     } catch (e) {
-      setNote((e as Error).message);
+      setNote(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -89,7 +90,7 @@ export function InviteStatus({ person }: { person: { id: string; user_id: string
       await Share.share({ message: t('shareMsg', { name, url }) });
       await qc.invalidateQueries({ queryKey: ['invites'] });
     } catch (e) {
-      setNote((e as Error).message);
+      setNote(errorText(e));
     } finally {
       setBusy(false);
     }

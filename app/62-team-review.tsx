@@ -20,6 +20,7 @@ import { MailReview } from '@/features/teamImport/MailReview';
 import { useMyProfile } from '@/lib/api/hooks';
 import { applyDraft, draftPhoto, saveDraft, undecided, useDraft, type ApplyResult, type DraftPerson } from '@/features/teamImport/api';
 import { TEAM_IMPORT_NS } from '@/features/teamImport/strings';
+import { errorText } from '@/lib/errors';
 
 export default function TeamReviewScreen() {
   const { t } = useScreenT(TEAM_IMPORT_NS);
@@ -105,7 +106,7 @@ export default function TeamReviewScreen() {
       // from your mail: the people you added are invited right away (owner, 8 Nov: "send invitation after adding")
       if (isMail) await inviteAll(r);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

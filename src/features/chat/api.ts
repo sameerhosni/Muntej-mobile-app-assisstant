@@ -379,10 +379,25 @@ export function useChat() {
 
 /** Sends one message; returns the stored [user, assistant] rows.
  *  focusTaskId: the chat is locked on that task, so the server changes it directly. */
+/** no answer from Saree3 in time: the screen offers to send it again (owner, 30 Nov 2026: "reliable") */
+export class ChatTimeoutError extends Error {
+  constructor() {
+    super('timeout');
+  }
+}
+export const CHAT_TIMEOUT_MS = 45_000;
+
 export async function sendChat(message: string, source: ChatSource, focusTaskId?: string | null): Promise<ChatMessage[]> {
-  const { data, error } = await supabase.functions.invoke<{ messages: ChatMessage[] }>('muntej-chat', {
-    body: focusTaskId ? { message, source, focus_task_id: focusTaskId } : { message, source },
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, no) => {
+    timer = setTimeout(() => no(new ChatTimeoutError()), CHAT_TIMEOUT_MS);
   });
+  const { data, error } = await Promise.race([
+    supabase.functions.invoke<{ messages: ChatMessage[] }>('muntej-chat', {
+      body: focusTaskId ? { message, source, focus_task_id: focusTaskId } : { message, source },
+    }),
+    late,
+  ]).finally(() => clearTimeout(timer));
   if (error) throw await toError(error);
   return data?.messages ?? [];
 }

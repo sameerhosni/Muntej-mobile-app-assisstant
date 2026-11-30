@@ -10,6 +10,7 @@ import { featureUsed } from '@/features/launch/launch';
 import { Spotlight } from '@/features/launch/Spotlight';
 import { useIncomingActions } from './api';
 import { NS } from './strings';
+import { errorText } from '@/lib/errors';
 
 export function PasteBox({ initial }: { initial?: string }) {
   const { t } = useScreenT(NS);
@@ -33,7 +34,7 @@ export function PasteBox({ initial }: { initial?: string }) {
       else if (!item.suggestions.length) setNote(t('foundNone'));
       else if (auto) setNote(t('autoAdded', { count: auto, n: auto }));
     } catch (e) {
-      setNote((e as Error).message || t('error'));
+      setNote(errorText(e) || t('error'));
     } finally {
       setBusy(false);
     }

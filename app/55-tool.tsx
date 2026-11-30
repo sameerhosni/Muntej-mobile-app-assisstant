@@ -27,6 +27,7 @@ import { ReadBar } from '@/features/tools/ReadBar';
 import { connectionsFor, problemOf, toolOf, useToolItems, useToolTasks } from '@/features/tools/tools';
 import { TOOL_NS } from '@/features/tools/strings';
 import { TourTarget } from '@/features/walkthrough/TourTarget';
+import { errorText } from '@/lib/errors';
 
 const SHOWN = 5;
 
@@ -132,7 +133,7 @@ export default function ToolScreen() {
         await connActions.disconnect(c.provider, c.id);
         if (mine.length <= 1) back();
       } catch (e) {
-        setNote({ tone: 'red', text: (e as Error).message });
+        setNote({ tone: 'red', text: errorText(e) });
       }
     };
     if (Platform.OS === 'web') {

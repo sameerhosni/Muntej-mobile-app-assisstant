@@ -14,6 +14,7 @@ import { useScreenT } from '@/lib/i18n/register';
 import type { Brief, BriefRow, BriefStatus } from './api';
 import { contentDirection } from './Bubbles';
 import { BRIEF_NS } from './briefStrings';
+import { errorText } from '@/lib/errors';
 
 const TONE: Record<BriefStatus, { fg: ColorToken; bg: ColorToken }> = {
   late: { fg: 'red', bg: 'redTint' },
@@ -49,7 +50,7 @@ export function BriefCard({
     try {
       await onApply(rows);
     } catch (e) {
-      setError(t('failed', { reason: (e as Error).message }));
+      setError(t('failed', { reason: errorText(e) }));
     } finally {
       setBusy(null);
     }

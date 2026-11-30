@@ -8,7 +8,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
 
-export type SignInStep = 'send_code' | 'verify' | 'quick_login' | 'resend' | 'whatsapp' | 'biometric' | 'admin' | 'mfa';
+export type SignInStep = 'send_code' | 'verify' | 'quick_login' | 'resend' | 'whatsapp' | 'biometric' | 'admin' | 'mfa' | 'app';
 export type FailureKind = 'network' | 'wrong_code' | 'rate_limited' | 'other';
 
 type Translate = (key: string, opts?: Record<string, unknown>) => string;
@@ -43,7 +43,7 @@ function causeOf(err: unknown) {
 }
 
 /** what the device and build are. An iPad running the iPhone app reports a phone screen, so the model name decides. */
-function deviceInfo(): Report {
+export function deviceInfo(): Report {
   const info: Report = { platform: Platform.OS, os_version: String(Platform.Version ?? '') };
   try {
     const Device = require('expo-device') as typeof import('expo-device');
@@ -132,7 +132,7 @@ export async function sendWaitingReports() {
 }
 
 /** keep the report first, then try to send everything kept */
-async function report(body: Report) {
+export async function report(body: Report) {
   await serial(async () => keep([...(await waiting()), body]));
   await sendWaitingReports();
 }

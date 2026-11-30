@@ -31,6 +31,7 @@ import {
   type Skill,
 } from './model';
 import { NS } from './strings';
+import { errorText } from '@/lib/errors';
 
 const num = (max: number, msg: string) =>
   z.string().refine((v) => v.trim() === '' || (/^\d+(\.\d+)?$/.test(v.trim()) && Number(v) <= max), { message: msg });
@@ -194,7 +195,7 @@ export function PersonForm({ mode, me, people, index, onDone }: Props) {
       if (added.length) setAiNames((prev) => new Set([...prev, ...added]));
       setAiNote({ text: added.length || updated ? t('aiResult', { added: added.length, updated }) : t('aiNothing') });
     } catch (e) {
-      setAiNote({ text: t('aiFailed', { msg: e instanceof Error ? e.message : String(e) }), error: true });
+      setAiNote({ text: t('aiFailed', { msg: errorText(e) }), error: true });
     } finally {
       setAiBusy(false);
     }
@@ -226,7 +227,7 @@ export function PersonForm({ mode, me, people, index, onDone }: Props) {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       const key = serverErrorKey(msg);
-      setServerError(key ? t(key) : t('err_generic', { msg }));
+      setServerError(key ? t(key) : t('err_generic', { msg: errorText(e, 'person-form') }));
     }
   });
 

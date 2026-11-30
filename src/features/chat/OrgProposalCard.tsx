@@ -8,6 +8,7 @@ import type { OrgProposal } from './api';
 import { contentDirection } from './Bubbles';
 import { CardButton } from './TaskCard';
 import { NS } from './strings';
+import { errorText } from '@/lib/errors';
 
 /** open = can be confirmed now; done = saved; rejected = "Not now"; stale = never confirmed */
 export type OrgProposalState = 'open' | 'done' | 'rejected' | 'stale';
@@ -37,7 +38,7 @@ export function OrgProposalCard({
     try {
       await onConfirm();
     } catch (e) {
-      setError(t('orgFailed', { reason: (e as Error).message || t('confirmFailed') }));
+      setError(t('orgFailed', { reason: errorText(e) || t('confirmFailed') }));
     } finally {
       setWorking(false);
     }

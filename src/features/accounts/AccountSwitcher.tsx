@@ -12,6 +12,7 @@ import { useDirection } from '@/lib/i18n';
 import { useScreenT } from '@/lib/i18n/register';
 import { accountName, switchAccount, useMyAccounts, type MyAccount } from './api';
 import { ACCOUNTS_NS } from './strings';
+import { errorText } from '@/lib/errors';
 
 export function AccountSwitcher() {
   const { t } = useScreenT(ACCOUNTS_NS);
@@ -46,7 +47,7 @@ export function AccountSwitcher() {
       await switchAccount(qc, a.id);
       router.replace('/');
     } catch (e) {
-      setError(t('switchFailed', { reason: (e as Error).message }));
+      setError(t('switchFailed', { reason: errorText(e) }));
     } finally {
       setBusy(null);
     }

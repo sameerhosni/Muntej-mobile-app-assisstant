@@ -10,6 +10,7 @@ import { useScreenT } from '@/lib/i18n/register';
 import { formatNumber } from '@/features/home/value';
 import { useConnectionActions, type ProviderId, type ProviderInfo } from '@/features/sources/connections';
 import { CONN_NS } from '@/features/sources/connStrings';
+import { errorText } from '@/lib/errors';
 
 /** letter badge per tool (brand logos aren't in the app; colours from the theme) */
 const BADGE: Record<ProviderId, { letter: string; bg: ColorToken; fg: string }> = {
@@ -42,7 +43,7 @@ export function ConnectRow({ info, onNote }: { info: ProviderInfo; onNote: (n: {
     try {
       await fn();
     } catch (e) {
-      onNote({ tone: 'red', text: (e as Error).message || t('error') });
+      onNote({ tone: 'red', text: errorText(e) || t('error') });
     } finally {
       setBusy(null);
     }

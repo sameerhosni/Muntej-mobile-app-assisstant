@@ -29,6 +29,7 @@ import { ShareIntentProvider } from 'expo-share-intent';
 import { ShareIntake } from '@/features/incoming/ShareIntake';
 import { LaunchCard } from '@/features/launch/LaunchCard';
 import '@/features/prototype/strings';
+import { NetBar } from '@/components/NetBar';
 
 // non-tab numbered screens, e.g. "14-task-detail"
 const STACK_SCREENS = SCREENS.filter((s) => !s.tab).map((s) => s.route.slice(1));
@@ -159,6 +160,11 @@ function RootNavigator() {
       </Stack>
       <ShareIntake signedIn={signedIn} />
       {/* floating overlays: a crash in one hides it, never the whole app */}
+      {signedIn && (
+        <QuietBoundary name="net">
+          <NetBar />
+        </QuietBoundary>
+      )}
       {signedIn && (
         <QuietBoundary name="helper">
           <HelperButton />
