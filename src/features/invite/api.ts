@@ -1,10 +1,14 @@
 // Bringing people in by email: the invitation email for someone just added (Team screen, Invite screen), and the
 // ready-to-send WhatsApp / any-app message that goes with it. No codes: the email decides the team.
 import { useQuery } from '@tanstack/react-query';
+import { Platform } from 'react-native';
 import { supabase } from '@/lib/supabase';
 
-/** where people download the app (same link as website/index.html). Add the App Store once the iPhone app is live. */
-export const DOWNLOAD_URL = 'https://play.google.com/store/apps/details?id=sa.muntej.app';
+/** where people download the app: Google Play and the App Store (approved 21 Nov). On a phone, its own store
+ *  (owner, 30 Nov 2026: iPhone invitees were sent to Google Play and couldn't install). Same links as website/index.html. */
+export const PLAY_URL = 'https://play.google.com/store/apps/details?id=sa.muntej.app';
+export const APP_STORE_URL = 'https://apps.apple.com/sa/app/id6829699020';
+export const DOWNLOAD_URL = Platform.OS === 'ios' ? APP_STORE_URL : PLAY_URL;
 
 export type InviteResult = { id: string; whatsapp?: string; email?: string; app?: 'told' | 'already' };
 
@@ -39,7 +43,7 @@ export async function sendInvites(personIds: string[], channel: 'auto' | 'whatsa
 
 /** the WhatsApp / any-app message for someone invited by email: download, then sign in with that email */
 export function emailInviteMessage(t: (k: string, o?: Record<string, unknown>) => string, o: { company: string; inviter: string; email: string }) {
-  return t('messageEmail', { ...o, link: DOWNLOAD_URL });
+  return t('messageEmail', { ...o, link: PLAY_URL, ios: APP_STORE_URL });
 }
 
 export const whatsappUrl = (text: string, phone?: string) => `https://wa.me/${phone ? saudiPhone(phone) : ''}?text=${encodeURIComponent(text)}`;

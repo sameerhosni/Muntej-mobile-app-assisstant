@@ -2694,8 +2694,9 @@ async function undoMany(db: Caller['db'], profileId: string, raw: string[], ar: 
 
 // ─── accounts by conversation ───────────────────────────────────────────────────
 
-// where people download the app until muntej.app hosts the download page (same as src/features/invite/api.ts)
+// where people download the app: both stores (same as src/features/invite/api.ts; owner, 30 Nov 2026)
 const DOWNLOAD_URL = 'https://play.google.com/store/apps/details?id=sa.muntej.app';
+const APP_STORE_URL = 'https://apps.apple.com/sa/app/id6829699020';
 
 type MyAccount = { id: string; name: string; name_ar: string | null; status: string; people: number; member: boolean; active: boolean };
 
@@ -2746,8 +2747,8 @@ async function runAccount(
     if (!already && personId) await invitePerson(adminClient(), personId as string, meId as string, 'email');
     const inviter = ((ar ? me.full_name_ar : null) ?? me.full_name ?? '').split(' ')[0];
     const message = ar
-      ? `هلا${name ? ` ${name}` : ''}! 👋 أضافك ${inviter} لفريق ${company} على منتج، المساعد اللي يتابع الشغل بدال الفريق.\n١) حمّل التطبيق: ${DOWNLOAD_URL}\n٢) سجّل دخول بإيميلك: ${email}\nوخلاص، أنت معنا 🚀`
-      : `Hi${name ? ` ${name}` : ''}! 👋 ${inviter} added you to ${company} on Muntej, the assistant that follows up on work for the team.\n1) Download the app: ${DOWNLOAD_URL}\n2) Sign in with your email: ${email}\nThat’s it, you’re in 🚀`;
+      ? `هلا${name ? ` ${name}` : ''}! 👋 أضافك ${inviter} لفريق ${company} على منتج، المساعد اللي يتابع الشغل بدال الفريق.\n١) حمّل التطبيق: آيفون ${APP_STORE_URL} · أندرويد ${DOWNLOAD_URL}\n٢) سجّل دخول بإيميلك: ${email}\nوخلاص، أنت معنا 🚀`
+      : `Hi${name ? ` ${name}` : ''}! 👋 ${inviter} added you to ${company} on Muntej, the assistant that follows up on work for the team.\n1) Download the app: iPhone ${APP_STORE_URL} · Android ${DOWNLOAD_URL}\n2) Sign in with your email: ${email}\nThat’s it, you’re in 🚀`;
     const who = name || email;
     return {
       reply: say(

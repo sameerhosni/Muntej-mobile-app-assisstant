@@ -4,7 +4,7 @@
 //   «📍 الحالة الآن» where the task stands: status, Muntej's next follow-up, clarity, steps, proof
 import { Linking, Pressable, Share, View } from 'react-native';
 import { useState } from 'react';
-import { DOWNLOAD_URL, joinLink, whatsappUrl } from '@/features/invite/api';
+import { APP_STORE_URL, PLAY_URL, joinLink, whatsappUrl } from '@/features/invite/api';
 import { AppText, Card } from '@/components/ui';
 import { colors, radius, sizes, spacing } from '@/theme/tokens';
 import { useDirection } from '@/lib/i18n';
@@ -233,7 +233,7 @@ export function TaskSections({
         try {
           // someone who never signed in gets a one-time join link; anyone else, the task and where to get the app
           const url = await joinLink(task.owner_id!).catch(() => null);
-          const msg = url ? t('linkMsg', { title: taskTitle ?? '', url }) : t('openMsg', { title: taskTitle ?? '', url: DOWNLOAD_URL });
+          const msg = url ? t('linkMsg', { title: taskTitle ?? '', url }) : t('openMsg', { title: taskTitle ?? '', url: `${APP_STORE_URL} · ${PLAY_URL}` });
           if (reach.data?.phone) await Linking.openURL(whatsappUrl(msg, reach.data.phone));
           else await Share.share({ message: msg });
           setLinkSent(true);

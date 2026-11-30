@@ -91,13 +91,15 @@
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script>
-    // the Android app on Google Play. Add the App Store once the iPhone app is live.
+    // Google Play, and the App Store for iPhone / iPad (approved 21 Nov; owner, 30 Nov 2026)
     var ANDROID_URL = 'https://play.google.com/store/apps/details?id=sa.muntej.app';
+    var IOS_URL = 'https://apps.apple.com/sa/app/id6829699020';
+    var IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
     var T = {
       ar: {
         h1: 'قولها لمنتج… <span class="g">وانساها</span>',
         lead: 'تقول المهمة مرة وحدة، بصوتك أو بكلمة. منتج يختار الشخص، ويتابع، ويذكّر، ويجمع الإثبات. أنت ما تلاحق أحد.',
-        download: 'حمّل التطبيق لأندرويد',
+        download: 'حمّل التطبيق',
         scan: 'امسح من جوالك',
         demoMe: 'خل سارة ترسل تقرير الربع الثالث قبل الخميس',
         demoBot: 'تم ✓ سجلتها لسارة. بتابع معها الثلاثاء، وأذكّرها لو تأخرت.',
@@ -112,7 +114,7 @@
       en: {
         h1: 'Say it once. <span class="g">Muntej handles the rest.</span>',
         lead: 'Say a task once, by voice or text. Muntej picks the right person, follows up, reminds and collects the proof. You never chase anyone.',
-        download: 'Download for Android',
+        download: 'Download the app',
         scan: 'Scan with your phone',
         demoMe: 'Ask Sara to send the Q3 report by Thursday',
         demoBot: 'Done ✓ Added for Sara. I’ll check in on Tuesday and remind her if it slips.',
@@ -137,7 +139,7 @@
     try { start = localStorage.getItem('muntej.lang') || (navigator.language || '').slice(0, 2) === 'en' && 'en' || 'ar'; } catch (e) {}
     apply(start === 'en' ? 'en' : 'ar');
     document.getElementById('lang').onclick = function () { apply(document.documentElement.lang === 'ar' ? 'en' : 'ar'); };
-    document.getElementById('dl').href = ANDROID_URL;
+    document.getElementById('dl').href = IS_IOS ? IOS_URL : ANDROID_URL;
     try { new QRCode(document.getElementById('qr'), { text: ANDROID_URL, width: 96, height: 96 }); } catch (e) {}
   </script>
 </body>

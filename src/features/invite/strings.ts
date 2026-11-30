@@ -14,7 +14,7 @@ const en = {
   whatsapp: 'WhatsApp',
   share: 'Other apps',
   messageEmail:
-    'Hi! 👋 {{inviter}} added you to {{company}} on Muntej, the assistant that follows up on work for the team.\n1) Download the app: {{link}}\n2) Sign in with your email: {{email}}\nThat’s it, you’re in 🚀',
+    'Hi! 👋 {{inviter}} added you to {{company}} on Muntej, the assistant that follows up on work for the team.\n1) Download the app: iPhone {{ios}} · Android {{link}}\n2) Sign in with your email: {{email}}\nThat’s it, you’re in 🚀',
   failed: 'That didn’t work on my side. Try again?',
 };
 
@@ -30,7 +30,7 @@ const ar: typeof en & Record<string, string> = {
   whatsapp: 'واتساب',
   share: 'تطبيق ثاني',
   messageEmail:
-    'هلا! 👋 {{inviter}} أضافك لفريق {{company}} على منتج، المساعد اللي يتابع شغل الفريق عنكم.\n١) حمّل التطبيق: {{link}}\n٢) سجّل دخول بإيميلك: {{email}}\nوخلاص، أنت معنا 🚀',
+    'هلا! 👋 {{inviter}} أضافك لفريق {{company}} على منتج، المساعد اللي يتابع شغل الفريق عنكم.\n١) حمّل التطبيق: آيفون {{ios}} · أندرويد {{link}}\n٢) سجّل دخول بإيميلك: {{email}}\nوخلاص، أنت معنا 🚀',
   failed: 'ما ضبطت معي. جرّب مرة ثانية.',
 };
 

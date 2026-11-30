@@ -32,12 +32,14 @@
     <h1 id="title">هلا! فريقك ينتظرك في منتج</h1>
     <p id="sub">منتج يوصلك مهامك ويتابعها معك، وأنت بس تشتغل.</p>
     <a id="open" class="btn primary" href="#">افتح منتج وادخل</a>
-    <a id="get" class="btn ghost" href="https://play.google.com/store/apps/details?id=sa.muntej.app">ما عندي التطبيق: حمّله</a>
+    <a id="get" class="btn ghost" href="https://play.google.com/store/apps/details?id=sa.muntej.app" data-ios="https://apps.apple.com/sa/app/id6829699020">ما عندي التطبيق: حمّله</a>
     <div class="small" id="hint">بعد ما تحمّله، ارجع هنا واضغط «افتح منتج». الرابط لك أنت بس، ويشتغل مرة وحدة.</div>
   </div>
   <script>
     const FN = 'https://katwiedukkvssuxbjbqf.supabase.co/functions/v1/phone-auth';
     const $ = (id) => document.getElementById(id);
+    // an iPhone or iPad gets the App Store (owner, 30 Nov 2026)
+    if (/iPhone|iPad|iPod|Macintosh.*Mobile/i.test(navigator.userAgent)) $('get').href = $('get').dataset.ios;
     const token = new URLSearchParams(location.search).get('t') || '';
     $('open').href = 'muntej://join?t=' + encodeURIComponent(token);
     if (!token) {

@@ -550,8 +550,10 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
     for (const [where, text] of Object.entries(places)) {
       expect(!/expo\.dev\/(accounts|artifacts)/.test(text), `${where} still links to an Expo build`);
       expect(text.includes(PLAY), `${where} has no store link`);
+      // iPhone invitees couldn't install (owner, 30 Nov 2026): the App Store is there too
+      expect(text.includes('apps.apple.com/sa/app/id6829699020'), `${where} has no App Store link`);
     }
-    return 'Google Play in all 6';
+    return 'Google Play and the App Store in all 6';
   });
   // The owner's screenshot, 5 Nov: "whatsapp stopped working", "no longer on WhatsApp". The dry WhatsApp checks all
   // passed for two days, because they never touch Meta. This asks Meta about the number itself.
