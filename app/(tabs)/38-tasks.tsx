@@ -16,7 +16,8 @@ import { colors, radius, shadows, sizes, spacing } from '@/theme/tokens';
 import { useDirection } from '@/lib/i18n';
 import { useScreenT } from '@/lib/i18n/register';
 import { formatNumber } from '@/features/home/value';
-import { FILTERS, MORE_FILTERS, TABS, useTaskList, type SortMode, type TaskListFilter } from '@/features/tasks/model';
+import { FILTERS, MORE_FILTERS, TABS, useTaskList, type PersonFilter, type SortMode, type TaskListFilter } from '@/features/tasks/model';
+import { useTeam } from '@/lib/api';
 import { NEEDS_NS, NeedsYouList, useNeedsYou } from '@/features/tasks/NeedsYou';
 import { SortToggle } from '@/features/tasks/SortToggle';
 import { TaskRow } from '@/features/tasks/TaskRow';
@@ -51,7 +52,11 @@ export default function TasksScreen() {
   }, [wanted]);
   const [search, setSearch] = useState('');
   const [sheet, setSheet] = useState(false);
-  const list = useTaskList(onlyIds ? 'all' : filter, sort, search);
+  // «حسب الشخص» in "⋯": whose hands it's in (عنده) or who asked for it (منه) (owner, 30 Nov 2026)
+  const [person, setPerson] = useState<PersonFilter | null>(null);
+  const [personSide, setPersonSide] = useState<'owner' | 'giver'>('owner');
+  const team = useTeam();
+  const list = useTaskList(onlyIds ? 'all' : filter, sort, search, onlyIds ? null : person);
   const { query, counts, role } = list;
   const rows = onlyIds ? list.rows.filter((x) => onlyIds.has(x.id)) : list.rows;
   const clearIds = () => router.setParams({ ids: undefined });
@@ -60,6 +65,27 @@ export default function TasksScreen() {
   // "Team" only for managers and people who give tasks to others
   const tabs = TABS.filter((x) => x !== 'team' || role === 'manager' || counts.team > 0);
   const moreActive = !TABS.includes(filter);
+  // the people in the list (open work first), each with how many tasks
+  const people = (() => {
+    const nameOf = (id: string) => {
+      const p = (team.data ?? []).find((x) => x.id === id);
+      return p ? ((lang === 'ar' && p.full_name_ar) || p.full_name).split(' ')[0] : null;
+    };
+    const m = new Map<string, PersonFilter & { n: number }>();
+    for (const x of query.data ?? []) {
+      if (x.status === 'cancelled') continue;
+      const ext = (x as typeof x & { external_from?: string | null }).external_from ?? null;
+      const key = personSide === 'owner' ? x.owner_id : ext ? `from:${ext}` : x.assigner_id;
+      if (!key) continue;
+      const cur = m.get(key);
+      if (cur) cur.n++;
+      else {
+        const name = personSide === 'giver' && ext ? ext : nameOf(key);
+        if (name) m.set(key, { side: personSide, ...(personSide === 'giver' && ext ? { from: ext } : { id: key }), name, n: 1 });
+      }
+    }
+    return [...m.values()].sort((a, b) => b.n - a.n).slice(0, 24);
+  })();
   // nothing of your own but work for others (typical manager): open on "Team" — once, on first load
   const [autoPicked, setAutoPicked] = useState(false);
   // another account signed in on this phone: start again from "Mine"
@@ -152,6 +178,15 @@ export default function TasksScreen() {
           <SlidersHorizontal color={accent} size={19} strokeWidth={2} />
         </Pressable>
       </View>
+
+      {!onlyIds && person && (
+        <Card tone="primary" padding={spacing.md} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+          <AppText weight="bold" color="primary" style={{ flex: 1 }} numberOfLines={1}>
+            {t(person.side === 'owner' ? 'personOn' : 'personFromOn', { name: person.name, n: formatNumber(rows.length, lang) })}
+          </AppText>
+          <Chip label={t('personClear')} onPress={() => setPerson(null)} />
+        </Card>
+      )}
 
       {onlyIds ? (
         <Card tone="primary" padding={spacing.md} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
@@ -362,6 +397,36 @@ export default function TasksScreen() {
                   selected={filter === f}
                   onPress={() => {
                     setFilter(f);
+                    setSheet(false);
+                  }}
+                />
+              ))}
+            </View>
+          </View>
+          <View style={{ gap: spacing.sm }}>
+            <AppText variant="small" weight="semibold" color="textMuted">
+              {t('personLabel')}
+            </AppText>
+            <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+              <Chip label={t('personOwner')} selected={personSide === 'owner'} onPress={() => setPersonSide('owner')} />
+              <Chip label={t('personGiver')} selected={personSide === 'giver'} onPress={() => setPersonSide('giver')} />
+            </View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+              <Chip
+                label={t('personClear')}
+                selected={!person}
+                onPress={() => {
+                  setPerson(null);
+                  setSheet(false);
+                }}
+              />
+              {people.map((p) => (
+                <Chip
+                  key={p.from ?? p.id}
+                  label={`${p.name} · ${formatNumber(p.n, lang)}`}
+                  selected={!!person && person.side === p.side && (person.from ?? person.id) === (p.from ?? p.id)}
+                  onPress={() => {
+                    setPerson({ side: p.side, id: p.id, from: p.from, name: p.name });
                     setSheet(false);
                   }}
                 />

@@ -6,8 +6,10 @@ import { useCallback } from 'react';
 import { useAppPrefs, useSaveAppPrefs } from '@/features/prefs/appPrefs';
 import { track } from '@/lib/analytics';
 
-/** how big he's drawn: normal → medium → small */
-export const FAMILIAR_SCALE = { normal: 1, medium: 0.82, small: 0.66 } as const;
+/** how big he's drawn. Owner, 30 Nov 2026: "make saree3 icon smaller", picked 38 px (option ب) for everyone from the
+ *  start, so normal → medium → small all draw at 38 of the 56 px tap area; support mode still grows him to 56. */
+const DRAWN = 38 / 56;
+export const FAMILIAR_SCALE = { normal: DRAWN, medium: DRAWN, small: DRAWN } as const;
 
 const today = () => {
   const d = new Date();
@@ -21,12 +23,13 @@ export function useFamiliar() {
   const days = s.days ?? [];
   const used = s.used ?? [];
   // medium: 2 days of use and 3 of his options tried; small: 3+ days and most of them (4+)
-  const scale = days.length >= 3 && used.length >= 4 ? FAMILIAR_SCALE.small : days.length >= 2 && used.length >= 3 ? FAMILIAR_SCALE.medium : FAMILIAR_SCALE.normal;
+  const level = days.length >= 3 && used.length >= 4 ? 'small' : days.length >= 2 && used.length >= 3 ? 'medium' : 'normal';
+  const scale = FAMILIAR_SCALE[level];
 
   /** one of his options was used (a quick ask, talking to him…): saved only when it adds a new day or option */
   const note = useCallback(
     (key: string) => {
-      track('saree3_option', { option: key, size: scale === 1 ? 'normal' : scale === FAMILIAR_SCALE.medium ? 'medium' : 'small' });
+      track('saree3_option', { option: key, size: level });
       if (!prefs.data) return;
       const d = today();
       const newDay = !days.includes(d);
@@ -35,7 +38,7 @@ export function useFamiliar() {
       // keep the rest of saree3 (your shortcuts and how they open, 20 Nov)
       save.mutate({ saree3: { ...s, days: newDay ? [...days, d].slice(-14) : days, used: newKey ? [...used, key] : used } });
     },
-    [prefs.data, days, used, save, scale],
+    [prefs.data, days, used, save, level],
   );
   return { scale, note };
 }

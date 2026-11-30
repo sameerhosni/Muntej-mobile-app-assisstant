@@ -40,6 +40,8 @@ type Task = {
   created_at: string;
   progress: number;
   estimate_hours: number | null;
+  /** who asked for it in a connected tool («محمد · قوقل شات»): the task looks self-given */
+  external_from: string | null;
 };
 type Prefs = { rules: Partial<Record<Rule, boolean>>; chase_reminders: number; auto_approve_days: number };
 
@@ -111,6 +113,21 @@ function chaseText(n: number, title: string, due: string, managerFirst: string, 
   return { message: en[i], message_ar: ar[i] };
 }
 
+/** a late task you gave yourself (or added from a tool): you decide, Saree3 never moves the date (owner, 30 Nov 2026) */
+function selfChaseText(n: number, due: string, from: string | null) {
+  const by = from ? from.trim() : '';
+  const en = [
+    `This was due ${whenText(due, false)}${by ? `, ${by} asked for it` : ''}. Done, or want a new date? Tell me the day and I'll remind you that morning`,
+    `Still open since ${whenText(due, false)} 🙂 done, a new date, or cancel it? Your call, I won't move it myself`,
+  ];
+  const ar = [
+    `كان موعدها ${whenText(due, true)}${by ? `، وطلبها منك ${by}` : ''}. خلصت؟ ولا تبي موعد جديد؟ قل لي اليوم وأذكّرك صباحه`,
+    `للحين مفتوحة من ${whenText(due, true)} 🙂 خلصت، ولا موعد جديد، ولا تلغيها؟ القرار لك، ما أغيّر موعدها بنفسي`,
+  ];
+  const i = Math.min(n - 1, 1);
+  return { message: en[i], message_ar: ar[i] };
+}
+
 // ─── run ──────────────────────────────────────────────────────────────────────
 
 type Action = { kind: string; key: string; detail: string };
@@ -125,7 +142,7 @@ async function run(admin: SupabaseClient, dry: boolean) {
     admin.from('profiles').select('id, full_name, full_name_ar, role, manager_id, status, locale, weekly_capacity_hours, account_id').neq('status', 'deleted').eq('hidden', false),
     admin
       .from('tasks')
-      .select('id, title, owner_id, assigner_id, status, priority, due_at, updated_at, created_at, progress, estimate_hours')
+      .select('id, title, owner_id, assigner_id, status, priority, due_at, updated_at, created_at, progress, estimate_hours, external_from')
       .in('status', [...ACTIVE, 'draft', 'submitted']),
     admin.from('autopilot_prefs').select('profile_id, rules, chase_reminders, auto_approve_days'),
     admin.from('autopilot_marks').select('key, created_at').gte('created_at', new Date(now - 60 * DAY).toISOString()),
@@ -245,30 +262,22 @@ async function run(admin: SupabaseClient, dry: boolean) {
     if (!owner || !ACTIVE.includes(t.status) || !t.due_at) continue;
     const due = Date.parse(t.due_at);
     if (due > now) continue;
-    // your own task (you gave it to yourself): nobody to chase. Saree3 moves it to the next working day by himself and
-    // says so in the morning brief; only high / urgent work gets one push (owner, 26 Oct: "Muntej should do it, and
-    // only notify for critical / high risks")
+    // your own task (you gave it to yourself, or you added it from Google Chat / Gmail): Saree3 NEVER moves the date by
+    // himself (owner, 30 Nov 2026: "you changed the deadline without any approval"). He reminds you like any given
+    // task: the next working morning (high / urgent right away), at most 2 times, and you pick the new date
     if (!t.assigner_id || t.assigner_id === owner.id) {
-      const skey = `selfmove:${t.id}:${t.due_at}`;
-      if (marks.has(skey)) continue;
-      const newDue = workingDaysAhead(now, 1);
-      const high = t.priority === 'high' || t.priority === 'urgent';
-      if (!dry) await admin.from('tasks').update({ due_at: new Date(newDue).toISOString() }).eq('id', t.id);
-      await mark(skey, t.id, owner.id);
-      await log({
-        subject: owner.id,
-        task: t.id,
-        action: 'due_moved',
-        en: `Moved "${t.title}" to ${whenText(newDue, false)}: it was due ${whenText(due, false)}`,
-        ar: `أجّلت «${t.title}» لـ${whenText(newDue, true)}: كان موعدها ${whenText(due, true)}`,
-        why: `Your own task passed its date; moved instead of chasing you (was ${t.due_at})`,
-      });
-      if (high)
-        await followup(t.id, owner.id, {
-          message: `⏰ This was due ${whenText(due, false)}: I moved it to ${whenText(newDue, false)}. Tap to change it.`,
-          message_ar: `⏰ كان موعدها ${whenText(due, true)}، وأجّلتها لـ${whenText(newDue, true)}. اضغط لو تبي تغيّر.`,
-        });
-      actions.push({ kind: 'self_move', key: skey, detail: `${first(owner)} · ${t.title}${high ? ' (pushed)' : ''}` });
+      if (!(t.priority === 'high' || t.priority === 'urgent') && now < nextWorkingMorning(due)) continue;
+      const base = `chase:${t.id}:${t.due_at}`;
+      const sent = [1, 2].map((i) => marks.get(`${base}:${i}`)).filter((x): x is number => x !== undefined);
+      const last = sent.length ? Math.max(...sent) : null;
+      const moved = Date.parse(t.updated_at);
+      const since = last !== null ? Math.max(last, moved > last + 5 * MIN ? moved : last) : null;
+      if (since !== null && now < nextWorkingMorning(since)) continue;
+      if (sent.length >= 2) continue;
+      const n = sent.length + 1;
+      await followup(t.id, owner.id, selfChaseText(n, t.due_at, t.external_from));
+      await mark(`${base}:${n}`, t.id, owner.id);
+      actions.push({ kind: 'self_chase', key: `${base}:${n}`, detail: `${first(owner)} · ${t.title} (${n}/2)` });
       continue;
     }
     const manager = managerOf(owner.id, t.assigner_id);

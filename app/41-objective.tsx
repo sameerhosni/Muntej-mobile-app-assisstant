@@ -70,6 +70,8 @@ function ObjectiveDetail({ id, waiting }: { id: string | undefined; waiting: boo
   const cancel = useCancelObjective();
   const link = useLinkTask();
   const [editOpen, setEditOpen] = useState(false);
+  // the dates of other people's tasks never change before you see which ones (owner, 30 Nov 2026)
+  const [fitAsk, setFitAsk] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
@@ -129,6 +131,7 @@ function ObjectiveDetail({ id, waiting }: { id: string | undefined; waiting: boo
   };
 
   const fitThemIn = async () => {
+    setFitAsk(false);
     setNotice(null);
     try {
       const moved = await distribute.mutateAsync(o.id);
@@ -254,7 +257,25 @@ function ObjectiveDetail({ id, waiting }: { id: string | undefined; waiting: boo
                 title={t('gap_outside', { count: g.outsideWindow.length, n: n(g.outsideWindow.length) })}
                 sub={t('gap_outsideSub')}
               >
-                <Button label={t('fitThemIn')} size="md" onPress={fitThemIn} loading={distribute.isPending} />
+                {fitAsk ? (
+                  <View style={{ gap: spacing.sm }}>
+                    <AppText weight="semibold">{t('fitConfirm')}</AppText>
+                    {health.tasks
+                      .filter((x) => x.status !== 'done' && x.status !== 'cancelled')
+                      .slice(0, 8)
+                      .map((x) => (
+                        <AppText key={x.id} numberOfLines={2}>
+                          • {x.title}
+                        </AppText>
+                      ))}
+                    <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+                      <Button label={t('fitYes')} size="md" onPress={fitThemIn} loading={distribute.isPending} style={{ flex: 1 }} />
+                      <Button label={t('fitNo')} size="md" variant="outline" onPress={() => setFitAsk(false)} style={{ flex: 1 }} />
+                    </View>
+                  </View>
+                ) : (
+                  <Button label={t('fitThemIn')} size="md" onPress={() => setFitAsk(true)} />
+                )}
               </GapCard>
             )}
             {g.late.length > 0 && (

@@ -1262,6 +1262,11 @@ async function handle(m: WaMessage, dry = false) {
     // a quick date under «متى الموعد؟»
     if (verb === 'dd' && rest[0] && rest[1]) return void (await setAnswer(rest[0], 'due', { due: new Date(Number(rest[1]) * 1000).toISOString() }));
     if (verb === 'h') return void (await checkin(rest[0], rest[1]));
+    // «📅 موعد جديد» under a late reminder of your own task: you pick the date, Saree3 never moves it (owner, 30 Nov 2026)
+    if (verb === 'nd' && rest[0]) {
+      await admin.from('wa_pending').upsert({ key: `da:${me.id}`, profile_id: me.id, body: { task_id: rest[0], what: 'due' }, created_at: new Date().toISOString() });
+      return void (await dueChoices(rest[0], false));
+    }
     // [ألغها] / [خلّها] under «X يقول … ما عاد لها داعي — تلغيها؟», as them (owner, 10 Nov; reviewer: settled right there)
     if ((verb === 'xc' || verb === 'xk') && rest[0]) return void (await cancelOrKeep(verb, rest[0]));
     if (verb === 'ok' || verb === 'no') return void (await suggestion(verb, rest[0], Number(rest[1])));
@@ -1850,6 +1855,10 @@ async function handle(m: WaMessage, dry = false) {
       return void (await say(why));
     }
     const shown = v.none ? (ar ? 'ما فيه' : 'none') : what === 'due' ? whenText(v.due!, ar) : v.text!.slice(0, 120);
+    // your own task's new date (from a late reminder): nobody asked, so say when I'll remind you
+    const { data: own } = what === 'due' ? await admin.from('tasks').select('owner_id').eq('id', taskId).maybeSingle() : { data: null };
+    if (own?.owner_id === me.id)
+      return void (await say(ar ? `تم ✓ موعدها ${shown}، وأذكّرك لو فات` : `Done ✓ it's due ${shown}; I'll remind you if it passes`));
     await say(
       ar
         ? `حطّيت ${WHAT_AR[what]}: ${shown} ✓ وبلّغت اللي سأل 👍`

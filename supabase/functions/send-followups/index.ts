@@ -10,6 +10,8 @@ import { getCaller, HttpError, json, serve } from '../_shared/http.ts';
 import { adminClient, sendPush } from '../_shared/push.ts';
 import { titleIn, translationPending } from '../_shared/task-text.ts';
 import { deliverPending, followupHold, loadPrefs } from '../_shared/notify.ts';
+import { ACTION_TEMPLATE, inWindow, pend, rtl, waButtons, waConfigured, waTemplate } from '../_shared/wa.ts';
+import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
 serve(async (req) => {
   if (req.method !== 'POST') throw new HttpError(405, 'POST only');
@@ -204,12 +206,34 @@ serve(async (req) => {
       }
     }
     const text = locale === 'ar' && f.message_ar ? f.message_ar : f.message;
-    const delivered = await sendPush(
+    // a late task you gave yourself: no "need time from your manager" buttons, the tap opens it to pick a date
+    const late = task.owner_id === f.recipient_id && !!task.due_at && Date.parse(task.due_at) < now.getTime();
+    const self = !task.assigner_id || task.assigner_id === f.recipient_id;
+    const pushed = await sendPush(
       [f.recipient_id],
       // the hand-off to someone who was given the task carries the answers: Got it · Need time · Need help
-      { title: titleIn(task, locale), body: text, data: { taskId: f.task_id, checkin }, ...(checkin ? { categoryId: 'checkin' } : given ? { categoryId: 'handoff' } : {}) },
+      {
+        title: titleIn(task, locale),
+        body: text,
+        data: { taskId: f.task_id, checkin },
+        ...(late && self ? {} : checkin ? { categoryId: 'checkin' } : given ? { categoryId: 'handoff' } : {}),
+      },
       admin,
     );
+    // a late reminder also goes on WhatsApp (owner, 30 Nov 2026: "I didn't receive any notification for my delayed
+    // tasks"): inside the 24 h window with its buttons, outside it the "something needs you" template
+    const wa = late && prefs.get(f.recipient_id)?.channels?.whatsapp !== false ? await lateOnWhatsApp(admin, f.recipient_id, f.task_id, titleIn(task, locale), text, ar, self) : 'off';
+    const delivered = pushed || wa === 'sent';
+    if (late)
+      await admin.from('activity_log').insert({
+        actor_type: 'muntej',
+        subject_id: f.recipient_id,
+        task_id: f.task_id,
+        action: 'late_reminder',
+        summary: `Late reminder for "${task.title}" (push: ${pushed ? 'sent' : 'not sent'}, WhatsApp: ${wa})`,
+        summary_ar: `تذكير بـ«${task.title}» المتأخرة (إشعار: ${pushed ? 'وصل' : 'ما وصل'}، واتساب: ${wa === 'sent' ? 'وصل' : wa})`,
+        reason: 'The task passed its date: reminded on every channel the person has',
+      });
     if (delivered) {
       perTask.add(f.task_id);
       perPerson.set(f.recipient_id, (perPerson.get(f.recipient_id) ?? 0) + 1);
@@ -240,6 +264,35 @@ serve(async (req) => {
   });
   return json({ due: due?.length ?? 0, sent: sentCount, skipped, held, alerts });
 });
+
+/** a late task on WhatsApp: its card with buttons inside the 24 h window; outside it Meta allows only the template */
+async function lateOnWhatsApp(admin: SupabaseClient, profileId: string, taskId: string, title: string, text: string, ar: boolean, self: boolean): Promise<string> {
+  if (!waConfigured()) return 'not_configured';
+  const { data: p } = await admin.from('profiles').select('phone, full_name, full_name_ar, wa_last_inbound_at').eq('id', profileId).maybeSingle();
+  if (!p?.phone) return 'not_connected';
+  try {
+    if (!inWindow(p.wa_last_inbound_at as string | null)) {
+      const name = (((ar && p.full_name_ar) || p.full_name || '') as string).split(' ')[0];
+      return (await waTemplate(p.phone as string, ACTION_TEMPLATE(), ar ? 'ar' : 'en', [name, title], 'act:')) ? 'sent' : 'error';
+    }
+    const buttons = self
+      ? [
+          { id: `h:done:${taskId}`, title: ar ? '✅ خلصت' : '✅ Done' },
+          { id: `nd:${taskId}`, title: ar ? '📅 موعد جديد' : '📅 New date' },
+          { id: `c:${await pend(admin, profileId, { brief_cancel: taskId })}`, title: ar ? '🛑 ألغها' : '🛑 Cancel it' },
+        ]
+      : [
+          { id: `h:done:${taskId}`, title: ar ? '✅ خلصت' : '✅ Done' },
+          { id: `h:need_time:${taskId}`, title: ar ? '⏳ أبي وقت' : '⏳ Need time' },
+          { id: `h:blocked:${taskId}`, title: ar ? '🆘 أبي مساعدة' : '🆘 Need help' },
+        ];
+    return (await waButtons(p.phone as string, rtl(ar, `*⏰ ${title}*
+${text}`), buttons)) ? 'sent' : 'error';
+  } catch (e) {
+    console.error('late whatsapp', String(e));
+    return 'error';
+  }
+}
 
 const DAY = 86_400_000;
 const RIYADH = 3 * 3_600_000;

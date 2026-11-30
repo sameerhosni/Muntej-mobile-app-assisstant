@@ -9,6 +9,8 @@ import { useDirection } from '@/lib/i18n';
 import { intlTag } from '@/lib/i18n/locale';
 import { registerStrings, useScreenT } from '@/lib/i18n/register';
 import type { Profile } from '@/lib/api';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { supabase } from '@/lib/supabase';
 
 const en = {
   needsYou: '🔔 Needed from you ({{n}})',
@@ -26,6 +28,9 @@ const en = {
   review: '{{name}} finished it: approve it or send it back',
   reviewBtn: 'Review',
   remind: 'I’ll remind {{name}} {{when}}',
+  remindYou: 'I’ll remind you {{when}}',
+  movedByMe: 'I moved it myself without asking you. Its first date was {{when}}',
+  restore: 'Put the first date back',
   noNext: 'Nothing planned',
   clarityLine: '{{pct}}% · missing {{what}}',
   clarityFull: '100% · clear',
@@ -61,6 +66,9 @@ const ar: typeof en = {
   review: '{{name}} خلّصها: اعتمدها أو رجّعها',
   reviewBtn: 'راجعها',
   remind: 'بذكّر {{name}} {{when}}',
+  remindYou: 'بذكّرك {{when}}',
+  movedByMe: 'أجّلتها أنا بدون ما أسألك. موعدها الأصلي كان {{when}}',
+  restore: 'رجّع الموعد الأصلي',
   noNext: 'ما فيه شي مخطط',
   clarityLine: '{{pct}}٪ · ناقص {{what}}',
   clarityFull: '100٪ · واضحة',
@@ -84,6 +92,8 @@ export const SECTIONS_NS = registerStrings('taskSections', { en, ar });
 
 export type DetailKey = 'due' | 'doneDef' | 'budget';
 type Task = {
+  id: string;
+  due_at: string | null;
   status: string;
   owner_id: string | null;
   assigner_id: string | null;
@@ -146,17 +156,64 @@ export function TaskSections({
           : { key: k, text: t('set', { what: whatOf(k) }), button: `${t('add')} ${whatOf(k)}`, onPress: () => onAdd(k) },
       );
 
+  // Saree3 moved this date himself before 30 Nov 2026 («أجّلتها…»): one tap puts the first date back (owner: "you
+  // changed the deadline without any approval"); nothing changes without the tap
+  const qc = useQueryClient();
+  const origDue = useQuery({
+    queryKey: ['originalDue', task.id],
+    enabled: !finished && !!me,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('original_due' as never, { p_task: task.id } as never);
+      if (error) throw error;
+      return (data as unknown as string | null) ?? null;
+    },
+  });
+  const restore = useMutation({
+    mutationFn: async () => {
+      const { error } = await supabase.rpc('restore_original_due' as never, { p_task: task.id } as never);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      qc.setQueryData(['originalDue', task.id], null);
+      qc.invalidateQueries({ queryKey: ['task'] });
+      qc.invalidateQueries({ queryKey: ['tasks'] });
+    },
+  });
+  if (origDue.data && !restore.isSuccess)
+    actions.push({
+      key: 'restore',
+      text: t('movedByMe', {
+        when: new Intl.DateTimeFormat(intlTag(lang, 'ar-SA-u-nu-latn-ca-gregory', 'en-GB'), { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Riyadh' }).format(new Date(origDue.data)),
+      }),
+      button: t('restore'),
+      done: restore.isPending,
+      onPress: () => restore.mutate(),
+    });
+
   // where it stands
   const status = task.status === 'assigned' && task.seen_at ? t('st_assigned_seen') : t(`st_${task.status}`);
   const next = (task.followups ?? []).filter((f) => f.status === 'scheduled').sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at))[0];
-  const when = next
-    ? new Intl.DateTimeFormat(intlTag(lang, 'ar-SA-u-nu-latn-ca-gregory', 'en-GB'), { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }).format(new Date(next.scheduled_at))
-    : '';
+  // a late open task with nothing queued: Saree3's late reminder goes the next working morning (owner, 30 Nov 2026:
+  // the card said «ما فيه شي مخطط» on a late task, so it looked like nobody would remind him)
+  const lateAt = !next && !finished && !!task.due_at && Date.parse(task.due_at) < Date.now() ? nextWorkingMorning(Date.now()) : null;
+  const fmtWhen = (iso: string | number) =>
+    new Intl.DateTimeFormat(intlTag(lang, 'ar-SA-u-nu-latn-ca-gregory', 'en-GB'), { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }).format(new Date(iso));
+  const when = next ? fmtWhen(next.scheduled_at) : '';
   const steps = task.subtasks ?? [];
   const proofs = task.evidence?.length ?? 0;
   const lines: [string, string][] = [
     [t('status'), status],
-    [t('next'), next && !finished ? t('remind', { name: first(next.recipient_id) || owner, when }) : t('noNext')],
+    [
+      t('next'),
+      next && !finished
+        ? t('remind', { name: first(next.recipient_id) || owner, when })
+        : lateAt
+          ? doing
+            ? t('remindYou', { when: fmtWhen(lateAt) })
+            : t('remind', { name: owner, when: fmtWhen(lateAt) })
+          : t('noNext'),
+    ],
     [t('clarity'), missing.length ? t('clarityLine', { pct: clarity, what: missing.map(whatOf).join(t('and')) }) : t('clarityFull')],
     [t('steps'), steps.length ? t('stepsLine', { done: steps.filter((s) => s.done).length, n: steps.length }) : t('noSteps')],
     [t('proof'), proofs ? t('proofLine', { n: proofs }) : task.proof_required && task.proof_required !== 'none' ? t('proofWaiting') : t('proofNone')],
@@ -211,4 +268,18 @@ export function TaskSections({
       </Card>
     </View>
   );
+}
+
+/** 09:00 Riyadh on the next working day (Sun–Thu), or today's 09:00 when it is still ahead on a working day */
+function nextWorkingMorning(now: number): number {
+  const RIYADH = 3 * 3_600_000;
+  const DAY = 86_400_000;
+  const l = new Date(now + RIYADH);
+  let d = Date.UTC(l.getUTCFullYear(), l.getUTCMonth(), l.getUTCDate()) - RIYADH;
+  const work = (t: number) => ![5, 6].includes(new Date(t + RIYADH).getUTCDay());
+  if (!(work(d) && d + 9 * 3_600_000 > now)) {
+    d += DAY;
+    while (!work(d)) d += DAY;
+  }
+  return d + 9 * 3_600_000;
 }

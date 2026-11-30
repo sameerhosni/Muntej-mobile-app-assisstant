@@ -46,9 +46,11 @@ export function inFilter(task: TaskWithPeople, filter: TaskListFilter, meId: str
     case 'mine':
       return !!meId && task.owner_id === meId && !finishedForMe;
     case 'team':
-      return task.owner_id !== meId && task.status !== 'done';
+      // finished work waiting for an OK is not open work (owner, 30 Nov 2026: "even it is finished it still viewed
+      // in the tasks page"): it waits in «يحتاجك» and shows under «خلصت»
+      return task.owner_id !== meId && task.status !== 'done' && task.status !== 'submitted';
     case 'done':
-      return finishedForMe;
+      return finishedForMe || (task.status === 'submitted' && task.owner_id !== meId);
     case 'assigned':
       return !!meId && task.assigner_id === meId;
     case 'late':
@@ -96,13 +98,24 @@ export function missingFields(task: TaskWithPeople): ('owner' | 'due' | 'dod')[]
  * All tasks the user may see (RLS), newest first from the server, then searched, filtered + sorted locally.
  * `counts` are per filter on the searched list, so each chip matches what you'd see when you tap it.
  */
-export function useTaskList(filter: TaskListFilter, sort: SortMode, search = '') {
+/** «حسب الشخص» (owner, 30 Nov 2026: "I need to filter tasks by owner"): whose hands it is in (عنده), or who asked
+ *  for it (منه: the giver, or the person in Google Chat / Gmail it came from) */
+export type PersonFilter = { side: 'owner' | 'giver'; id?: string; from?: string; name: string };
+
+export function matchesPerson(task: TaskWithPeople, p: PersonFilter | null): boolean {
+  if (!p) return true;
+  if (p.side === 'owner') return task.owner_id === p.id;
+  const ext = (task as TaskWithPeople & { external_from?: string | null }).external_from ?? null;
+  return p.from ? ext === p.from : task.assigner_id === p.id && !ext;
+}
+
+export function useTaskList(filter: TaskListFilter, sort: SortMode, search = '', person: PersonFilter | null = null) {
   const me = useMyProfile();
   const query = useTasks({ orderBy: 'created' });
   const meId = me.data?.id;
   const { rows, counts } = useMemo(() => {
     const now = Date.now();
-    const searched = (query.data ?? []).filter((x) => matchesTask(x, search));
+    const searched = (query.data ?? []).filter((x) => matchesTask(x, search) && matchesPerson(x, person));
     const counts = Object.fromEntries(
       FILTERS.map((f) => [f, searched.filter((x) => inFilter(x, f, meId, now)).length]),
     ) as Record<TaskListFilter, number>;
@@ -113,6 +126,6 @@ export function useTaskList(filter: TaskListFilter, sort: SortMode, search = '')
     // open lists: late ones always on top (no separate "Late" filter needed)
     const rows = filter === 'mine' || filter === 'team' ? [...sorted.filter((x) => isLate(x, now)), ...sorted.filter((x) => !isLate(x, now))] : sorted;
     return { rows, counts };
-  }, [query.data, filter, meId, sort, search]);
+  }, [query.data, filter, meId, sort, search, person]);
   return { me, query, rows, counts, role: me.data?.role === 'employee' ? ('employee' as const) : ('manager' as const) };
 }

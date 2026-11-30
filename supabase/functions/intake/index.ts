@@ -109,14 +109,15 @@ serve(async (req) => {
       if (edit.due_at !== undefined) s.due_at = edit.due_at || null;
       // someone you may not give work to (above you, another team): your manager gets it as a request (owner, 11 Nov)
       if (s.owner_id && s.owner_id !== profileId) {
-        const allowed = await assignableIds(admin, profileId);
-        const asksOn = (await db.rpc('feature_on', { p_key: 'ask_up_requests' })).data === true;
+        // side by side: Add answers faster (owner, 30 Nov 2026: "it takes time loading")
+        const [allowed, asks] = await Promise.all([assignableIds(admin, profileId), db.rpc('feature_on', { p_key: 'ask_up_requests' })]);
+        const asksOn = asks.data === true;
         if (asksOn && !allowed.includes(s.owner_id) && (await requestFromManager(admin, profileId, item, s, i))) return json(await saveItem(admin, item));
       }
       s.task_id = await createFromSuggestion(admin, profileId, item, s, create);
       s.state = 'accepted';
-      await linkToTool(admin, profileId, item, s.task_id);
-      return json(await saveItem(admin, item));
+      const [, saved] = await Promise.all([linkToTool(admin, profileId, item, s.task_id), saveItem(admin, item)]);
+      return json(saved);
     }
 
     case 'accept_all': {

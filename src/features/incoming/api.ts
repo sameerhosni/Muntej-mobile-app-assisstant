@@ -194,10 +194,11 @@ export function useIncomingActions() {
     };
     qc.setQueriesData({ queryKey: KEY }, update);
   };
-  // the row reads «تجاهلتها · رجّعها» while the 6 seconds run
-  const markIgnored = (id: string, index: number) => {
+  // the row reads «تجاهلتها · رجّعها» (or «أضيفت ✓») straight away, before the server answers (owner, 30 Nov 2026: "it
+  // takes time loading to update tasks status")
+  const markIgnored = (id: string, index: number, state: 'ignored' | 'accepted' = 'ignored') => {
     const mark = (list: IncomingItem[]) =>
-      list.map((it) => (it.id !== id ? it : { ...it, suggestions: it.suggestions.map((s, i) => (i === index ? { ...s, state: 'ignored' as const } : s)) }));
+      list.map((it) => (it.id !== id ? it : { ...it, suggestions: it.suggestions.map((s, i) => (i === index ? { ...s, state } : s)) }));
     qc.setQueriesData({ queryKey: KEY }, (old: unknown) => {
       if (Array.isArray(old)) return mark(old as IncomingItem[]);
       const pages = (old as { pages?: IncomingItem[][] } | undefined)?.pages;
@@ -236,15 +237,27 @@ export function useIncomingActions() {
       return item;
     },
     accept: async (id: string, index: number, edit?: SuggestionEdit, keep = false) => {
-      const saved = await call<IncomingItem>({ action: 'accept', id, index, edit });
+      // «أضيفت ✓» on the first frame; the lists catch up quietly behind it, and a failure brings the card back
+      markIgnored(id, index, 'accepted');
+      let saved: IncomingItem;
+      try {
+        saved = await call<IncomingItem>({ action: 'accept', id, index, edit });
+      } catch (e) {
+        void done();
+        throw e;
+      }
       // with the new choices on: «أضيفت · رجّعها» stays on the card for 6 seconds (owner, 11 Nov); sent to the manager
       // as a request: «أرسلتها لـX يقرر» stays too, for everyone
       if (saved && (keep || saved.suggestions[index]?.state === 'requested')) keepOnCard(saved, true);
-      else await done(true);
+      else void done(true);
     },
     acceptAll: async (id: string) => {
-      await call({ action: 'accept_all', id });
-      await done(true);
+      hide(id);
+      try {
+        await call({ action: 'accept_all', id });
+      } finally {
+        void done(true);
+      }
     },
     /** every waiting message at once: add all their tasks / ignore them all (one refresh at the end) */
     acceptEverything: async (ids: string[], onProgress?: (done: number, total: number) => void) => {
@@ -281,7 +294,14 @@ export function useIncomingActions() {
     },
     /** «خلصتها قبل»: on the record as done, nothing to follow up */
     doneBefore: async (id: string, index: number) => {
-      const saved = await call<IncomingItem>({ action: 'done_before', id, index });
+      markIgnored(id, index, 'accepted');
+      let saved: IncomingItem;
+      try {
+        saved = await call<IncomingItem>({ action: 'done_before', id, index });
+      } catch (e) {
+        void done();
+        throw e;
+      }
       keepOnCard(saved, true);
     },
     /** «رجّعها» after Add / «خلصتها قبل»: only that tap, within 5 minutes, untouched since (else the server says moved_on) */

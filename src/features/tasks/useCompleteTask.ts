@@ -23,7 +23,7 @@ export function useCompleteTask() {
   const me = useMyProfile();
   const team = useTeam();
   const { lang } = useDirection();
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyId] = useState<string | null>(null);
   const tm = (key: string, vars?: Record<string, unknown>) => i18n.t(`${MUNTI_NS}.${key}`, vars);
 
   const nameOf = (id: string | null | undefined) => {
@@ -41,7 +41,15 @@ export function useCompleteTask() {
     const finished = isFinished(x.status);
     const key = `task:${x.id}`;
     const pts = TASK_POINTS[x.priority] ?? 15;
-    setBusyId(x.id);
+    // the row changes the moment you tap (owner, 30 Nov 2026: "it takes time loading to update tasks status"): every
+    // cached task list shows the new status straight away; the server answer and a quiet refresh follow, and a
+    // failure puts the row back with the reason
+    const mine = x.owner_id === me.data?.id;
+    const guess = finished ? 'in_progress' : mine && !!x.assigner_id && x.assigner_id !== me.data?.id ? 'submitted' : 'done';
+    const before = qc.getQueriesData<TaskWithPeople[]>({ queryKey: ['tasks'] });
+    qc.setQueriesData<TaskWithPeople[]>({ queryKey: ['tasks'] }, (rows) =>
+      Array.isArray(rows) ? rows.map((r) => (r.id === x.id ? ({ ...r, status: guess } as TaskWithPeople) : r)) : rows,
+    );
     try {
       const result = await setTaskStatus(x.id, finished ? 'reopen' : 'done');
       if (finished) {
@@ -64,10 +72,9 @@ export function useCompleteTask() {
       void invalidateTaskData(qc);
       return true;
     } catch (e) {
+      for (const [key, rows] of before) qc.setQueryData(key, rows);
       munti.say(tm('complete_failed', { reason: (e as Error).message }), 'oops');
       return false;
-    } finally {
-      setBusyId(null);
     }
   };
 

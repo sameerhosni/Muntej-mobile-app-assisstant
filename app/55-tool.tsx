@@ -48,6 +48,7 @@ export default function ToolScreen() {
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const onProgress = (done: number, total: number) => setProgress({ done, total });
   const [allAdded, setAllAdded] = useState(false);
+  const [showClosed, setShowClosed] = useState(false);
   // the pull-to-refresh spinner only while you pulled (it showed on every background reload and looked stuck)
   const [pulling, setPulling] = useState(false);
   const { t: tf } = useScreenT(FROM_TO_NS);
@@ -84,7 +85,10 @@ export default function ToolScreen() {
   const problem = problemOf(tool, mine);
   const waitingItems = (items.data ?? []).filter((it) => it.status === 'new' && it.suggestions.some((s) => s.state === 'new'));
   const waiting = waitingItems.reduce((n, it) => n + it.suggestions.filter((s) => s.state === 'new').length, 0);
-  const tasks = added.data ?? [];
+  // open work first; finished and cancelled ones folded under «خلصت (3)» (owner, 30 Nov 2026: "even it is finished it
+  // still viewed")
+  const tasks = (added.data ?? []).filter((x) => x.status !== 'done' && x.status !== 'cancelled');
+  const closed = (added.data ?? []).filter((x) => x.status === 'done' || x.status === 'cancelled');
   const firstName = (id: string | null) => {
     const p = (team.data ?? []).find((x) => x.id === id);
     return p ? ((lang === 'ar' && p.full_name_ar) || p.full_name).split(' ')[0] : null;
@@ -215,13 +219,13 @@ export default function ToolScreen() {
 
         {/* the tasks that came from here */}
         <AppText variant="section">{t('added')}</AppText>
-        {tasks.length === 0 ? (
+        {tasks.length + closed.length === 0 ? (
           <AppText variant="small" color="textMuted">
             {t('addedNone')}
           </AppText>
         ) : (
           <Card padding={spacing.sm}>
-            {(allAdded ? tasks : tasks.slice(0, SHOWN)).map((x, i) => (
+            {[...(allAdded ? tasks : tasks.slice(0, SHOWN)), ...(showClosed ? closed : [])].map((x, i) => (
               <Pressable
                 key={x.id}
                 onPress={() => router.push({ pathname: '/14-task-detail', params: { id: x.id } })}
@@ -254,6 +258,19 @@ export default function ToolScreen() {
               <Pressable onPress={() => setAllAdded((v) => !v)} accessibilityRole="button" style={{ minHeight: sizes.touch, justifyContent: 'center', paddingHorizontal: spacing.sm }}>
                 <AppText weight="bold" color="primary">
                   {allAdded ? t('showLess') : t('showAll', { n: tasks.length })}
+                </AppText>
+              </Pressable>
+            )}
+            {closed.length > 0 && (
+              <Pressable
+                onPress={() => setShowClosed((v) => !v)}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: showClosed }}
+                style={{ minHeight: sizes.touch, justifyContent: 'center', paddingHorizontal: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border }}
+              >
+                <AppText weight="bold" color="textMuted">
+                  {showClosed ? '▴ ' : '▾ '}
+                  {t('closedFold', { n: closed.length })}
                 </AppText>
               </Pressable>
             )}
