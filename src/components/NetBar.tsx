@@ -7,7 +7,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText } from '@/components/ui';
 import { colors, spacing } from '@/theme/tokens';
 import { registerStrings, useScreenT } from '@/lib/i18n/register';
-import { kindOf } from '@/features/auth/signInError';
+/** only a request that never reached the server (not a slow or failing one, e.g. a database timeout) */
+const offline = (e: unknown) => {
+  const name = String((e as { name?: unknown } | null)?.name ?? '');
+  const msg = String((e as { message?: unknown } | null)?.message ?? '');
+  return /FunctionsFetchError/.test(name) || /failed to fetch|network request failed|load failed|networkerror/i.test(msg);
+};
 
 const NS = registerStrings('netBar', {
   en: { off: 'No internet: what you see may be old. I’ll update it when you’re back' },
@@ -24,7 +29,7 @@ export function NetBar() {
       qc.getQueryCache().subscribe((ev) => {
         if (ev.type !== 'updated') return;
         const st = ev.query.state;
-        if (ev.action.type === 'error' && kindOf('app', st.error) === 'network') setOff(true);
+        if (ev.action.type === 'error' && offline(st.error)) setOff(true);
         else if (ev.action.type === 'success') setOff(false);
       }),
     [qc],

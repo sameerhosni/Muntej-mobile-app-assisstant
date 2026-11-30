@@ -41,7 +41,9 @@ export function errorText(err: unknown, where = 'app'): string {
   const kind = kindOf('app', err);
   const ref = String(1000 + Math.floor(Math.random() * 9000));
   void report({ ref, step: 'app', kind, message: `${where}: ${message}`.slice(0, 300), status: status ?? null, email: null, client_at: new Date().toISOString(), ...deviceInfo() }).catch(() => {});
-  if (kind === 'network') return t('network', { ref });
+  // «تأكد من النت» only when the request never reached us (a slow database is our problem, not their internet)
+  const unreached = /FunctionsFetchError/.test(String((err as { name?: unknown } | null)?.name ?? '')) || /failed to fetch|network request failed|load failed|networkerror/i.test(message);
+  if (kind === 'network' && unreached) return t('network', { ref });
   if (status === 401) return t('session', { ref });
   if (kind === 'rate_limited') return t('busy', { ref });
   if (isHuman(message)) return t('kept', { message: message.replace(/[.。]+$/, ''), ref });
