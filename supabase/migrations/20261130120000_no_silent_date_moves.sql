@@ -178,3 +178,60 @@ end;
 $$;
 revoke all on function public.answer_task_detail(uuid, text, text, timestamptz, boolean) from public, anon;
 grant execute on function public.answer_task_detail(uuid, text, text, timestamptz, boolean) to authenticated;
+
+-- Reviewer, 30 Nov: WhatsApp «📅 موعد جديد» acts as the seat that owns the task (R162), not the company the login
+-- last opened in the app. Service role only, like cancel_task_as.
+create or replace function public.answer_task_detail_as(p_actor uuid, p_task uuid, p_what text, p_text text default null, p_due timestamptz default null, p_none boolean default false)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  uid uuid;
+  acct uuid;
+begin
+  select user_id, account_id into uid, acct from public.profiles where id = p_actor;
+  if uid is null then
+    raise exception 'No signed-in user behind this profile';
+  end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'role', 'authenticated')::text, true);
+  perform set_config('muntej.acting_account', acct::text, true);
+  return public.answer_task_detail(p_task, p_what, p_text, p_due, p_none);
+end;
+$$;
+revoke all on function public.answer_task_detail_as(uuid, uuid, text, text, timestamptz, boolean) from public, anon, authenticated;
+
+-- Reviewer, 30 Nov: the task page says «بذكّرك …» on a late task only when a reminder will really come: how many late
+-- reminders went out for the current date (at most 2), and whether chasing is switched on for it.
+create or replace function public.late_reminders(p_task uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  me uuid := public.current_profile_id();
+  t public.tasks;
+  boss uuid;
+  sent int;
+  off boolean := false;
+begin
+  select * into t from public.tasks where id = p_task;
+  if t.id is null or t.due_at is null then return null; end if;
+  if me is distinct from t.owner_id and me is distinct from t.assigner_id and not public.is_manager_of(t.owner_id) then
+    return null;
+  end if;
+  select count(*) into sent from public.autopilot_marks
+   where task_id = p_task and key like 'chase:' || p_task || ':%' and created_at >= t.due_at;
+  if t.assigner_id is not null and t.assigner_id <> t.owner_id then
+    select manager_id into boss from public.profiles where id = t.owner_id;
+    select bool_or(coalesce(rules ->> 'chase_late', 'true') = 'false') into off
+      from public.autopilot_prefs where profile_id in (coalesce(boss, t.assigner_id), t.assigner_id);
+  end if;
+  return jsonb_build_object('sent', sent, 'on', not coalesce(off, false));
+end;
+$$;
+revoke all on function public.late_reminders(uuid) from public, anon;
+grant execute on function public.late_reminders(uuid) to authenticated;

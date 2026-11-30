@@ -64,6 +64,41 @@ export async function dateCases({ check, expect, fn, sql, jwt, ids, rpc }) {
       expect(Date.parse(now.due_at) === Date.parse(want), `the date is ${now.due_at}`);
       return 'set';
     });
+    // the complaint itself: "I didn't receive any notification" — a late reminder goes out on every channel, logged
+    const secret = (await sql("select decrypted_secret as s from vault.decrypted_secrets where name='cron_secret'"))[0]?.s;
+    await check('dates', 'A late reminder goes out on push AND WhatsApp, and each channel is logged', async () => {
+      await sql(`update public.profiles set phone = '${ids.QA_PHONE}' where id = '${QA_BOSS}'`);
+      const t = await task({ title: `QA late reminder ${Date.now()}`, owner_id: QA_BOSS, assigner_id: QA_BOSS, status: 'in_progress', due_at: new Date(Date.now() - 2 * 86_400_000).toISOString() });
+      await sql(`insert into public.followups (task_id, recipient_id, scheduled_at, channel, status, message, message_ar)
+        values ('${t.id}', '${QA_BOSS}', now() - interval '1 minute', 'push', 'scheduled', 'QA late', 'QA متأخرة')`);
+      // (a new task's words may still be in translation: the run holds it a minute, as for real)
+      let row = null;
+      for (let i = 0; i < 30 && !row; i++) {
+        await fn('send-followups', {}, null, { 'x-cron-secret': secret });
+        [row] = await sql(`select summary from public.activity_log where task_id = '${t.id}' and action = 'late_reminder' limit 1`);
+        if (!row) await new Promise((ok) => setTimeout(ok, 4000));
+      }
+      expect(!!row, 'no late reminder was logged');
+      expect(/WhatsApp: (sent|error|outside_window|not_connected|not_configured|console)/.test(row.summary), `WhatsApp not tried: ${row.summary}`);
+      expect(!/WhatsApp: off/.test(row.summary), 'WhatsApp was skipped');
+      return row.summary;
+    });
+
+    await check('dates', 'WhatsApp «📅 موعد جديد» asks the date, and a quick pick sets it as you', async () => {
+      const t = await task({ title: `QA wa new date ${Date.now()}`, owner_id: QA_BOSS, assigner_id: QA_BOSS, status: 'in_progress', due_at: new Date(Date.now() - 86_400_000).toISOString() });
+      const tap = async (id) => (await fn('whatsapp', { simulate: { from: ids.QA_PHONE, tap: id } }, null, { 'x-cron-secret': secret })).sent ?? [];
+      const said = (msgs) => msgs.map((m) => m.text?.body ?? m.interactive?.body?.text ?? '').join(' | ');
+      const asked = await tap(`nd:${t.id}`);
+      expect(/متى الموعد|When is it due/.test(said(asked)), `asked: ${said(asked)}`);
+      const when = Math.floor((Date.now() + 3 * 86_400_000) / 1000);
+      const done = await tap(`dd:${t.id}:${when}`);
+      expect(/موعدها|it's due/.test(said(done)), `answered: ${said(done)}`);
+      const [now] = await sql(`select due_at from public.tasks where id = '${t.id}'`);
+      expect(Math.abs(Date.parse(now.due_at) - when * 1000) < 2000, `the date is ${now.due_at}`);
+      const [log] = await sql(`select actor_id from public.activity_log where task_id = '${t.id}' and action = 'detail_answered' limit 1`);
+      expect(log?.actor_id === QA_BOSS, `logged as ${log?.actor_id}`);
+      return 'asked, set as you';
+    });
   } finally {
     if (made.length) await sql(`delete from public.tasks where id in (${made.map((x) => `'${x}'`).join(',')})`);
     if (objective) await sql(`delete from public.objectives where id = '${objective}'`);

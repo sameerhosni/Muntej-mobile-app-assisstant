@@ -7,7 +7,7 @@
 // 2) Called by a signed-in user with { test: true }: sends a test notification to that user's own devices only.
 // WhatsApp arrives in Sprint 2; until then every follow-up channel is delivered as a push.
 import { getCaller, HttpError, json, serve } from '../_shared/http.ts';
-import { adminClient, sendPush } from '../_shared/push.ts';
+import { adminClient, companyTags, consoleSeats, sendPush } from '../_shared/push.ts';
 import { titleIn, translationPending } from '../_shared/task-text.ts';
 import { deliverPending, followupHold, loadPrefs } from '../_shared/notify.ts';
 import { ACTION_TEMPLATE, inWindow, pend, rtl, waButtons, waConfigured, waTemplate } from '../_shared/wa.ts';
@@ -101,7 +101,11 @@ serve(async (req) => {
     }
     // the person's settings: push off → skip; quiet hours → try again when they end
     const hold = followupHold(prefs.get(f.recipient_id), now);
-    if (hold.skip) {
+    // a late reminder with push off still goes on WhatsApp when that is on (reviewer, 30 Nov 2026)
+    const lateTask = task.owner_id === f.recipient_id && !!task.due_at && Date.parse(task.due_at) < now.getTime();
+    const waOn = prefs.get(f.recipient_id)?.channels?.whatsapp !== false;
+    const pushOff = hold.skip;
+    if (hold.skip && !(lateTask && waOn)) {
       await admin.from('followups').update({ status: 'skipped' }).eq('id', f.id);
       skipped++;
       continue;
@@ -124,7 +128,8 @@ serve(async (req) => {
       skipped++;
       continue;
     }
-    if (checkin && unconfirmed) {
+    // (push off: only the WhatsApp late reminder below goes out)
+    if (checkin && unconfirmed && !pushOff) {
       // the title is the notification's title: the text doesn't repeat it, and isn't the same line every time
       const lines = ar
         ? [
@@ -209,7 +214,7 @@ serve(async (req) => {
     // a late task you gave yourself: no "need time from your manager" buttons, the tap opens it to pick a date
     const late = task.owner_id === f.recipient_id && !!task.due_at && Date.parse(task.due_at) < now.getTime();
     const self = !task.assigner_id || task.assigner_id === f.recipient_id;
-    const pushed = await sendPush(
+    const pushed = !pushOff && await sendPush(
       [f.recipient_id],
       // the hand-off to someone who was given the task carries the answers: Got it · Need time · Need help
       {
@@ -268,12 +273,16 @@ serve(async (req) => {
 /** a late task on WhatsApp: its card with buttons inside the 24 h window; outside it Meta allows only the template */
 async function lateOnWhatsApp(admin: SupabaseClient, profileId: string, taskId: string, title: string, text: string, ar: boolean, self: boolean): Promise<string> {
   if (!waConfigured()) return 'not_configured';
+  // the super admin's console seat: never WhatsApp (as notify.ts and sendPush)
+  if ((await consoleSeats(admin, [profileId])).has(profileId)) return 'console';
   const { data: p } = await admin.from('profiles').select('phone, full_name, full_name_ar, wa_last_inbound_at').eq('id', profileId).maybeSingle();
   if (!p?.phone) return 'not_connected';
+  // «T2 · …» when the login has two companies (R95)
+  const company = (await companyTags(admin, [profileId])).get(profileId) ?? '';
   try {
     if (!inWindow(p.wa_last_inbound_at as string | null)) {
       const name = (((ar && p.full_name_ar) || p.full_name || '') as string).split(' ')[0];
-      return (await waTemplate(p.phone as string, ACTION_TEMPLATE(), ar ? 'ar' : 'en', [name, title], 'act:')) ? 'sent' : 'error';
+      return (await waTemplate(p.phone as string, ACTION_TEMPLATE(), ar ? 'ar' : 'en', [name, company ? `${company} · ${title}` : title], 'act:')) ? 'sent' : 'error';
     }
     const buttons = self
       ? [
@@ -286,7 +295,8 @@ async function lateOnWhatsApp(admin: SupabaseClient, profileId: string, taskId: 
           { id: `h:need_time:${taskId}`, title: ar ? '⏳ أبي وقت' : '⏳ Need time' },
           { id: `h:blocked:${taskId}`, title: ar ? '🆘 أبي مساعدة' : '🆘 Need help' },
         ];
-    return (await waButtons(p.phone as string, rtl(ar, `*⏰ ${title}*
+    return (await waButtons(p.phone as string, rtl(ar, `${company ? `*${company}*
+` : ''}*⏰ ${title}*
 ${text}`), buttons)) ? 'sent' : 'error';
   } catch (e) {
     console.error('late whatsapp', String(e));

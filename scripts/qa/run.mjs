@@ -1708,7 +1708,7 @@ try {
 if (want('server') || want('ui') || want('screens') || want('cases') || want('invites') || want('tasks')) await server();
 if (JWT && (want('server') || want('cases') || want('tasks'))) {
   await taskCases({ check, expect, fn, sql, jwt: JWT, jwtFor, rpc, insert, get, ids: { QA_ACCOUNT, QA_BOSS } });
-  await dateCases({ check, expect, fn, sql, jwt: JWT, rpc, ids: { QA_ACCOUNT, QA_BOSS } });
+  await dateCases({ check, expect, fn, sql, jwt: JWT, rpc, ids: { QA_ACCOUNT, QA_BOSS, QA_PHONE } });
 }
 if (JWT && (want('server') || want('cases') || want('invites'))) {
   await inviteCases({ check, expect, fn, sql, jwt: JWT, jwtFor, rpc, ids: { QA_ACCOUNT, QA_BOSS } });

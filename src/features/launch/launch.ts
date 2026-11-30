@@ -74,6 +74,10 @@ export const FEATURE_PLACES: Record<string, { href?: Href; spot?: string }> = {
   more_tools: { href: '/42-incoming', spot: 'email.tools' },
   // the side tab on Home (20 Nov); featureUsed('shortcuts') when the list is changed (screen 64)
   shortcuts: { href: '/', spot: 'home.panel' },
+  // Tasks → «⋯» → «حسب الشخص» (30 Nov); featureUsed('person_filter') when a person is picked
+  person_filter: { href: '/38-tasks', spot: 'tasks.more' },
+  // «رجّع الموعد الأصلي» lives on the tasks Saree3 moved before; late work is where they are (30 Nov)
+  restore_date: { href: '/38-tasks?filter=late' as Href },
 };
 
 /** "later" asks again after this long, at most twice */

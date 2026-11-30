@@ -410,6 +410,14 @@ async function whoseTap(m: WaMessage, people: { id: string; account_id: string }
     // a cancel request: the seat that gave the task decides
     const { data } = await admin.from('tasks').select('assigner_id, owner_id').eq('id', a).maybeSingle();
     related = [data?.assigner_id ?? null, data?.owner_id ?? null];
+  } else if (verb === 'nd' && a) {
+    // «📅 موعد جديد» under a late reminder: the seat doing the task (reviewer, 30 Nov, R162)
+    const { data } = await admin.from('tasks').select('owner_id, assigner_id').eq('id', a).maybeSingle();
+    related = [data?.owner_id ?? null, data?.assigner_id ?? null];
+  } else if (verb === 'c' && a) {
+    // a saved action (e.g. «🛑 ألغها» on a late reminder): the seat it was saved for
+    const { data } = await admin.from('wa_pending').select('profile_id').eq('key', a).maybeSingle();
+    related = [(data?.profile_id as string | undefined) ?? null];
   } else if (verb === 'tl') {
     // «شوف الباقي»: the seat whose list it is (its saved numbers)
     const { data } = await admin.from('wa_pending').select('profile_id').in('key', [...ids].map((id) => `tools:${id}`)).order('created_at', { ascending: false }).limit(1);
@@ -1837,8 +1845,8 @@ async function handle(m: WaMessage, dry = false) {
   /** saves the answer on the task (answer_task_detail: rights, the asker's alert, the question cleared) */
   async function setAnswer(taskId: string, what: What, v: { text?: string; due?: string; none?: boolean }) {
     await admin.from('wa_pending').delete().eq('key', `da:${me.id}`);
-    const db = userDb(await userToken(admin, me.user_id));
-    const { error } = await db.rpc('answer_task_detail', { p_task: taskId, p_what: what, p_text: v.text ?? null, p_due: v.due ?? null, p_none: !!v.none });
+    // as this seat, never the company the login last opened in the app (R162)
+    const { error } = await admin.rpc('answer_task_detail_as', { p_actor: me.id, p_task: taskId, p_what: what, p_text: v.text ?? null, p_due: v.due ?? null, p_none: !!v.none });
     // the database's reasons in plain words, never its raw message (reviewer, 10 Nov, R7)
     if (error) {
       const m = error.message;
