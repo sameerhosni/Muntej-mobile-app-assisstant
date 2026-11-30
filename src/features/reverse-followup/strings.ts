@@ -36,7 +36,7 @@ const en = {
   voice: 'Ask by voice',
   voiceSoon: 'Voice requests are on the way. For now, tap "Nudge politely" on an item.',
   error: "Couldn't pull that up on my side. Pull to try again.",
-  filter: { all: 'All', decisions: 'Decisions', blocked: 'Blocked tasks' },
+  filter: { all: 'All', decisions: 'Needs you', blocked: 'Blocked tasks' },
   nothingHere: 'Nothing here',
   emptyTitle: 'Nothing waiting',
   emptyAll: 'You’re not waiting on anyone right now 👌 When you ask someone for something, I follow it up for you.',

@@ -495,6 +495,9 @@ function whatsappText(s: Summary, lang: Lang) {
     lines.push('', `*${needs!.title}*`, ...items.slice(0, 3).map((i) => `• ${clip(i)}`));
     if (items.length > 3) lines.push(say(lang, 'more', { n: num(items.length - 3, lang) }));
   }
+  // tasks they gave that reached nobody (owner, 30 Nov 2026): on WhatsApp too, outside the counted items
+  const unreached = s.sections.find((sec) => sec.key === 'unreached');
+  if (unreached?.items.length) lines.push('', `*${unreached.title}*`, ...unreached.items.map((i) => `• ${i}`));
   return rtl(lang === 'ar', lines.join('\n'));
 }
 

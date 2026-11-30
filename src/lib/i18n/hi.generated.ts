@@ -2005,7 +2005,7 @@ export default {
   "filter": {
    "all": "सभी",
    "blocked": "ब्लॉक किए गए टास्क",
-   "decisions": "निर्णय"
+   "decisions": "आपकी आवश्यकता है"
   },
   "hours": "{{n}} घं.",
   "levelA11y": "लेवल {{level}}, {{pts}} पॉइंट्स",

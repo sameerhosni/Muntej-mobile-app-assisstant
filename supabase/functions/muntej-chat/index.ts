@@ -1667,7 +1667,7 @@ serve(async (req) => {
     parsed.reply = name
       ? ar0
         ? `وصلت لـ${name} ✓ يشوفها في «يحتاجك» والواتساب، وأبلغك برده.`
-        : `Sent to ${name} ✓ They'll see it in Decisions and on WhatsApp, and I'll tell you their answer.`
+        : `Sent to ${name} ✓ They'll see it in «Needs you» and on WhatsApp, and I'll tell you their answer.`
       : ar0
         ? 'ما لقيت لك مدير يوافق عليها. الموافقة لك أنت 👍'
         : "You have no manager to ask, so it's your call 👍";

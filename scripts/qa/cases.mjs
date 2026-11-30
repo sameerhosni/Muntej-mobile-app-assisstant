@@ -568,7 +568,7 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
         else if (/(strings|ar).ts$|index.ts$/.test(n)) files.push(f);
       }
     };
-    const root = new URL('../../', import.meta.url).pathname.replace(/^/([A-Z]:)/, '$1');
+    const root = new URL('../../', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1');
     walk(root + 'src');
     walk(root + 'supabase/functions');
     const OLD = [/الطيار الآلي/, /'القرارات( · [^']*)?'/, /«القرارات»/, /افتح القرارات/, /في القرارات/, /'المساعد'/];
