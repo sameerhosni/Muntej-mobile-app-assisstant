@@ -62,7 +62,8 @@ async function askMoreTime(taskId: string) {
 
 const FAB = MUNTI_SIZES.md;
 /** support mode: about 50% bigger */
-const SUPPORT_SCALE = 1.45;
+// owner, 30 Nov 2026: Saree3 stays small (38 px) even when something needs you; the red ring, glow and count say it
+const SUPPORT_SCALE = 1;
 /** the ✕ you drop him on to hide him */
 const BIN = 64;
 /** hold this long to start talking */
@@ -309,7 +310,7 @@ export function HelperButton() {
   const supportOn = support.count > 0;
   // drawn smaller once they know him (2–3 days of use, most options tried); back to full size when something needs them
   const familiar = useFamiliar();
-  const drawn = supportOn ? 1 : familiar.scale;
+  const drawn = familiar.scale;
 
   // ── where he sits: dragged anywhere, snaps to the nearest side, remembered on the phone ──
   const { height: screenH } = useWindowDimensions();
