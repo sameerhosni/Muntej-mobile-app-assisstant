@@ -11,3 +11,11 @@ insert into public.features (key, audience, released_at, testing, title, title_a
    'I no longer move a late task''s date by myself: I remind you, and you pick. A task I moved before shows «Put the first date back».',
    'ما عاد أغيّر موعد مهمة متأخرة بنفسي: أذكّرك وأنت تختار. والمهمة اللي أجّلتها قبل يطلع فيها «رجّع الموعد الأصلي».', -34)
 on conflict (key) do nothing;
+
+-- «ابدأ من هنا» (owner, 30 Nov 2026, consultant item 2): one card with one next step instead of four onboarding layers
+insert into public.features (key, audience, released_at, testing, title, title_ar, benefit, benefit_ar, sort) values
+  ('start_here', 'all', now(), true, 'Start here: one step at a time',
+   'ابدأ من هنا: خطوة وحدة كل مرة',
+   'One card on Home shows your next step and one button. It ticks by itself as you go.',
+   'بطاقة وحدة في الرئيسية فيها خطوتك الجاية وزر واحد، وتتعلّم لحالها كل ما خلصت خطوة.', -35)
+on conflict (key) do nothing;

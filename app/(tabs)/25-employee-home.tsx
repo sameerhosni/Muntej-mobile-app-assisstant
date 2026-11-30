@@ -36,8 +36,7 @@ import { JobsStrip } from '@/features/saree3/JobsStrip';
 import { MyRequests } from '@/features/home/MyRequests';
 import { useNeedsYou } from '@/features/tasks/NeedsYou';
 import { NEEDS_TAB_NS } from '@/features/decisions/needsStrings';
-import { GettingStarted } from '@/features/onboarding/GettingStarted';
-import { EmployeeJourneyCard } from '@/features/ladder/Journey';
+import { StartHere } from '@/features/onboarding/StartHere';
 import { PushOffLine } from '@/features/notifications/PushOffLine';
 
 const HOME_STEPS = [
@@ -117,10 +116,8 @@ export default function EmployeeHome() {
         </Hero>
 
         <View style={{ paddingHorizontal: spacing.screen, gap: spacing.xxl + 4, marginTop: spacing.lg }}>
-          {/* invited: Saree3's short tour until it's done */}
-          <GettingStarted />
-          {/* your steps in Muntej (value ladder E1–E3), then Discover Muntej */}
-          <EmployeeJourneyCard />
+          {/* «ابدأ من هنا»: one next step (owner, 30 Nov 2026), then Discover Muntej */}
+          <StartHere />
           {/* everything new in Muntej, while some of it is still new to you */}
           <WhatsNewStrip />
           <BiometricOffer />

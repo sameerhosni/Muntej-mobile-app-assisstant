@@ -23,7 +23,6 @@ import { useProto } from '@/features/prototype/store';
 import { NeedsYou, SareeLine } from '@/features/home/SimpleHome';
 import { QuickPanel } from '@/features/launcher/QuickPanel';
 import { GlanceCard } from '@/features/home/GlanceCard';
-import { JourneyCard } from '@/features/ladder/Journey';
 import { useTasks } from '@/lib/api';
 import { ConfirmNew } from '@/features/home/ConfirmNew';
 import { WhatsNewStrip } from '@/features/launch/WhatsNew';
@@ -31,7 +30,7 @@ import { BiometricOffer } from '@/features/auth/BiometricOffer';
 import { JobsStrip } from '@/features/saree3/JobsStrip';
 import { MyRequests } from '@/features/home/MyRequests';
 import { Spotlight } from '@/features/launch/Spotlight';
-import { GettingStarted } from '@/features/onboarding/GettingStarted';
+import { StartHere } from '@/features/onboarding/StartHere';
 import { useHomeSection } from '@/features/prefs/appPrefs';
 import { HomeSectionsRow } from '@/features/prefs/HomeSectionsRow';
 import { FeatureCards } from '@/features/prefs/featureCards';
@@ -42,12 +41,8 @@ function greetingKey(date = new Date()) {
   return h < 12 ? 'home.morning' : h < 18 ? 'home.afternoon' : 'home.evening';
 }
 
-const HOME_STEPS = [
-  { target: 'mic', key: 'homeMic', demo: 'say' as const },
-  { target: 'home.needs', key: 'homeNeeds' },
-  // the shortcut row left Home for your shortcuts (side panel or Saree3, owner 20 Nov): the tab is lit instead
-  { target: 'home.panel', key: 'homePanel' },
-];
+// the first visit lights only the mic (owner, 30 Nov 2026: one guide, not four; «ابدأ من هنا» does the rest)
+const HOME_STEPS = [{ target: 'mic', key: 'homeMic', demo: 'say' as const }];
 
 export default function ManagerHome() {
   const { t } = useTranslation();
@@ -103,8 +98,12 @@ export default function ManagerHome() {
         <View style={{ paddingHorizontal: spacing.screen, gap: spacing.xxl + 4, marginTop: spacing.xxl }}>
           {/* notifications off on this phone: say so, with one tap to turn them on (30 Nov 2026) */}
           <PushOffLine />
-          {/* a new account: Saree3's getting-started steps until they're done */}
-          <GettingStarted />
+          {/* «ابدأ من هنا»: one next step until the team runs on Muntej (replaces the setup card and the journey card) */}
+          {show('journey') && (
+            <TourTarget id="home.journey">
+              <StartHere />
+            </TourTarget>
+          )}
           {/* 1. today at a glance: the 4 numbers, Saree3's line on what matters most, the busiest teams */}
           {show('glance') && (
             <Spotlight id="home.pulse">
@@ -112,12 +111,6 @@ export default function ManagerHome() {
             </Spotlight>
           )}
 
-          {/* the value ladder: the next moment on the way to "create it and forget it" (gone once the team runs on it) */}
-          {show('journey') && (
-            <TourTarget id="home.journey">
-              <JourneyCard />
-            </TourTarget>
-          )}
 
           {/* 2. everything that needs you, in one card: decisions, work to approve, tasks from your tools, tasks
                  given to you waiting for your "got it", answers to what you asked */}

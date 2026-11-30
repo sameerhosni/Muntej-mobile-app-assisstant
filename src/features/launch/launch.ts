@@ -77,6 +77,8 @@ export const FEATURE_PLACES: Record<string, { href?: Href; spot?: string }> = {
   // Tasks → «⋯» → «حسب الشخص» (30 Nov); featureUsed('person_filter') when a person is picked
   person_filter: { href: '/38-tasks', spot: 'tasks.more' },
   // «رجّع الموعد الأصلي» lives on the tasks Saree3 moved before; late work is where they are (30 Nov)
+  // «ابدأ من هنا» on Home (30 Nov)
+  start_here: { href: '/', spot: 'home.journey' },
   restore_date: { href: '/38-tasks?filter=late' as Href },
 };
 
