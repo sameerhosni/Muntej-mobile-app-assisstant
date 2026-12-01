@@ -906,7 +906,7 @@ export default {
   "autopilot": "Saree3 फ़ॉलो अप करता है",
   "autopilotSub": "जो मैं खुद करता हूँ",
   "back": "वापस",
-  "decisions": "आपकी आवश्यकता है",
+  "decisions": "हर वह चीज़ जिसे आपकी ज़रूरत है",
   "decisionsSub": "केवल वही जो आपको चाहिए",
   "evidence": "कहा बनाम देखा",
   "evidenceSub": "रिपोर्ट की गई प्रगति बनाम असली सबूत",

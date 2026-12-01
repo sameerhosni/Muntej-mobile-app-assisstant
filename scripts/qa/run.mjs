@@ -1594,7 +1594,7 @@ async function screens() {
       errors.length = 0;
       await page.goto('http://localhost:8099/58-home-sections', { waitUntil: 'domcontentloaded' });
       await page.waitForTimeout(2500);
-      await page.getByRole('button', { name: 'يحتاجك' }).first().click();
+      await page.getByRole('button', { name: 'كل اللي يحتاجك' }).first().click();
       await page.getByText('أضفها للرئيسية').waitFor({ timeout: 10_000 });
       await page.screenshot({ path: join(OUT, 'flow_customize_preview.png') });
       expect(!errors.length, errors.slice(0, 3).join('\n'));
