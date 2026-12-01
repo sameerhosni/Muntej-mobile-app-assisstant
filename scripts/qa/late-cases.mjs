@@ -39,7 +39,23 @@ export async function lateCases({ check, expect, fn, sql, ids }) {
       await run();
       const [{ n }] = await sql(`select count(*)::int n from public.activity_log where task_id = '${t.id}' and action = 'late_now'`);
       expect(n === 1, `planned ${n} times`);
+      // the words say when it was due, not «it's due now»
+      const [f] = await sql(`select message_ar from public.followups where task_id = '${t.id}' order by created_at desc limit 1`);
+      expect(/فات موعدها/.test(f?.message_ar ?? ''), `the reminder says: ${f?.message_ar}`);
+      // this person has push and WhatsApp off: the giver gets ONE honest line, not «I reminded him» and «he didn't get it»
+      const lines = await sql(`select body_ar from public.alerts where task_id = '${t.id}' and profile_id = '${QA_BOSS}'`);
+      expect(lines.length === 1, `the giver got ${lines.length} lines: ${lines.map((l) => l.body_ar).join(' | ')}`);
+      expect(/قافل الإشعارات/.test(lines[0].body_ar), `not the real reason: ${lines[0].body_ar}`);
       return rem.summary;
+    });
+
+    await check('late', 'An invited person who never opened the app: the giver hears the late task reached nobody', async () => {
+      const [inv] = await sql(`select id from public.profiles where account_id = '${QA_ACCOUNT}' and status = 'pending' and manager_id = '${QA_BOSS}' and phone is null limit 1`);
+      expect(!!inv, 'no invited person in the QA company');
+      const t = await task({ title: `QA late invited ${Date.now()}`, owner_id: inv.id, assigner_id: QA_BOSS, status: 'assigned', due_at: new Date(Date.now() - 60_000).toISOString() });
+      const lines = await until(`select body_ar from public.alerts where task_id = '${t.id}' and profile_id = '${QA_BOSS}' and body_ar like '%ما عنده التطبيق%'`);
+      expect(lines.length === 1, 'the giver was not told it reached nobody');
+      return lines[0].body_ar;
     });
 
     await check('late', 'A late task not confirmed yet still gets its late reminder after the one «got it?» push', async () => {
@@ -51,7 +67,6 @@ export async function lateCases({ check, expect, fn, sql, ids }) {
       expect(!!rem, 'swallowed: no late reminder');
       const [row] = await sql(`select status, skip_reason from public.followups where id = '${f.id}'`);
       expect(row.skip_reason !== 'receipt_asked_once', 'skipped as "asked once"');
-      expect(!/WhatsApp: off/.test(rem.summary), `WhatsApp not tried: ${rem.summary}`);
       return `${row.status}${row.skip_reason ? ` (${row.skip_reason})` : ''}`;
     });
 

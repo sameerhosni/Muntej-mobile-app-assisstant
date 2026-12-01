@@ -266,7 +266,8 @@ async function run(admin: SupabaseClient, dry: boolean) {
     // himself (owner, 30 Nov 2026: "you changed the deadline without any approval"). He reminds you like any given
     // task: the next working morning (high / urgent right away), at most 2 times, and you pick the new date
     if (!t.assigner_id || t.assigner_id === owner.id) {
-      if (!(t.priority === 'high' || t.priority === 'urgent') && now < nextWorkingMorning(due)) continue;
+      // (the due-time reminder already went: the next one waits for the morning, high priority too)
+      if ((!(t.priority === 'high' || t.priority === 'urgent') || marks.has(`late:${t.id}:${t.due_at}`)) && now < nextWorkingMorning(due)) continue;
       const base = `chase:${t.id}:${t.due_at}`;
       const sent = [1, 2].map((i) => marks.get(`${base}:${i}`)).filter((x): x is number => x !== undefined);
       const last = sent.length ? Math.max(...sent) : null;
@@ -284,7 +285,8 @@ async function run(admin: SupabaseClient, dry: boolean) {
     if (!on(manager?.id, 'chase_late')) continue;
     // at most 2 reminders, then the manager decides (quiet Saree3); the first one only right away for high / urgent work
     const limit = Math.min(2, prefs(manager?.id).chase_reminders);
-    if (!(t.priority === 'high' || t.priority === 'urgent') && now < nextWorkingMorning(due)) continue;
+    // (the due-time reminder already went: the next one waits for the morning, high priority too)
+    if ((!(t.priority === 'high' || t.priority === 'urgent') || marks.has(`late:${t.id}:${t.due_at}`)) && now < nextWorkingMorning(due)) continue;
     const base = `chase:${t.id}:${t.due_at}`;
     const sent = [...Array(limit).keys()].map((i) => marks.get(`${base}:${i + 1}`)).filter((x): x is number => x !== undefined);
     const last = sent.length ? Math.max(...sent) : null;

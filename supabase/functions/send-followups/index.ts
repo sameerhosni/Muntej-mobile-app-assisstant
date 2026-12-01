@@ -10,9 +10,9 @@ import { getCaller, HttpError, json, serve } from '../_shared/http.ts';
 import { adminClient, companyTags, consoleSeats, sendPush } from '../_shared/push.ts';
 import { titleIn, translationPending } from '../_shared/task-text.ts';
 import { deliverPending, followupHold, loadPrefs } from '../_shared/notify.ts';
-import { ACTION_TEMPLATE, inWindow, pend, rtl, waButtons, waConfigured, waTemplate, waText } from '../_shared/wa.ts';
+import { ACTION_TEMPLATE, inWindow, rtl, waConfigured, waList, waTemplate } from '../_shared/wa.ts';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
-import { planLateNow } from '../_shared/late-now.ts';
+import { arTasks, lateCardWa, lateNowText, LOOKBACK_MIN, planLateNow } from '../_shared/late-now.ts';
 
 serve(async (req) => {
   if (req.method !== 'POST') throw new HttpError(405, 'POST only');
@@ -50,6 +50,8 @@ serve(async (req) => {
       'id, task_id, recipient_id, message, message_ar, channel, scheduled_at, task:tasks(title, translations, status, owner_id, assigner_id, created_at, due_at, priority), recipient:profiles!followups_recipient_id_fkey(locale, full_name, full_name_ar, manager_id)',
     )
     .eq('status', 'scheduled')
+    // (a row claimed by a run that is still sending it has sent_at set)
+    .is('sent_at', null)
     .gte('scheduled_at', from.toISOString())
     .lte('scheduled_at', now.toISOString())
     .order('scheduled_at')
@@ -112,7 +114,9 @@ serve(async (req) => {
     const lateTask = task.owner_id === f.recipient_id && !!task.due_at && Date.parse(task.due_at) < now.getTime();
     const waOn = prefs.get(f.recipient_id)?.channels?.whatsapp !== false;
     const pushOff = hold.skip;
-    if (hold.skip && !(lateTask && waOn)) {
+    // (a late one with every channel off still goes on: sendLate tells its giver it reached nobody)
+    void waOn;
+    if (hold.skip && !lateTask) {
       await skip(f.id, 'push_off');
       skipped++;
       continue;
@@ -231,12 +235,17 @@ serve(async (req) => {
         skipped++;
         continue;
       }
+      // claim the row now: a run slower than a minute never lets the next run send it again
+      const { data: mine } = await admin.from('followups').update({ sent_at: now.toISOString() }).eq('id', f.id).eq('status', 'scheduled').is('sent_at', null).select('id');
+      if (!mine?.length) continue;
+      // the task's own "it's due" step (or one held for quiet hours) is worded again now: it says when it was due
+      const fresh = Date.parse(f.scheduled_at) <= Date.parse(task.due_at!) + LOOKBACK_MIN * 60_000 ? lateNowText(task.due_at!, self, now.getTime()) : null;
       list.push({
         id: f.id,
         taskId: f.task_id,
         title: titleIn(task, locale),
         rawTitle: task.title,
-        text,
+        text: fresh ? (ar ? fresh.message_ar : fresh.message) : text,
         self,
         ar,
         pushOff,
@@ -310,26 +319,38 @@ type LateItem = {
 };
 
 /** one person's late reminders of this run (owner, 1 Dec 2026). One task: its own card (push with buttons + WhatsApp
- *  card). 2+: ONE push listing them and one WhatsApp message (a header, then each task's card; outside the 24 h window
- *  one template naming how many). Each one is logged; one that reached no channel tells whoever gave it. */
+ *  card). 2+: ONE push listing them and ONE WhatsApp message (a list, a row per task opens its card; outside the 24 h
+ *  window one template whose tap shows them). Each one is logged; one that reached no channel tells whoever gave it,
+ *  with the real reason. */
 async function sendLate(admin: SupabaseClient, to: string, items: LateItem[], waOn: boolean, now: Date): Promise<{ sent: number; skipped: number }> {
   const ar = items[0].ar;
   const pushOff = items[0].pushOff;
   let pushed = false;
   let wa = 'off';
-  if (items.length === 1) {
+  const many = items.length > 1;
+  if (!many) {
     const it = items[0];
     pushed = !pushOff && (await sendPush([to], { title: it.title, body: it.text, data: { taskId: it.taskId, checkin: true }, ...(it.self ? {} : { categoryId: 'checkin' }) }, admin)) > 0;
-    if (waOn) wa = await lateOnWhatsApp(admin, to, it.taskId, it.title, it.text, ar, it.self);
+    if (waOn) wa = await lateOnWhatsApp(admin, to, items, ar);
   } else {
     const names = items.map((x) => `«${x.title}»`).join(ar ? '، ' : ', ');
-    const title = ar ? `⏰ عندك ${items.length} مهام فات موعدها` : `⏰ ${items.length} of your tasks passed their due time`;
+    const title = ar ? `⏰ عندك ${arTasks(items.length)} فات موعدها` : `⏰ ${items.length} of your tasks passed their due time`;
     const body = ar ? `${names}. افتحها وقل لي: خلصت، تبي وقت، ولا تحتاج مساعدة؟` : `${names}. Open them and tell me: done, need time, or need help?`;
     pushed = !pushOff && (await sendPush([to], { title, body, data: { url: '/38-tasks' } }, admin)) > 0;
-    if (waOn) wa = await lateManyOnWhatsApp(admin, to, items, title, ar);
+    if (waOn) wa = await lateOnWhatsApp(admin, to, items, ar, title);
   }
   const delivered = pushed || wa === 'sent';
-  const many = items.length > 1;
+  // why it reached nobody, in the giver's words (never "no app" when push was only switched off)
+  const why = (lang: 'en' | 'ar', name: string) => {
+    const en = lang === 'en';
+    const noPush = pushOff ? (en ? 'has notifications off' : 'قافل الإشعارات') : en ? "doesn't have the app on a phone" : 'ما عنده التطبيق على جواله';
+    const noWa = !waOn
+      ? (en ? 'and WhatsApp off' : 'وقافل واتساب')
+      : wa === 'not_connected'
+        ? (en ? 'and no WhatsApp with Muntej' : 'وما ربط واتساب مع منتج')
+        : en ? "and WhatsApp didn't go through" : 'وواتساب ما وصل';
+    return `${name} ${noPush} ${noWa}`;
+  };
   for (const it of items) {
     await admin.from('activity_log').insert({
       actor_type: 'muntej',
@@ -337,27 +358,31 @@ async function sendLate(admin: SupabaseClient, to: string, items: LateItem[], wa
       task_id: it.taskId,
       action: 'late_reminder',
       summary: `Late reminder for "${it.rawTitle}" (push: ${pushed ? 'sent' : pushOff ? 'off' : 'not sent'}, WhatsApp: ${wa}${many ? `, one message with ${items.length} tasks` : ''})`,
-      summary_ar: `تذكير بـ«${it.rawTitle}» المتأخرة (إشعار: ${pushed ? 'وصل' : pushOff ? 'مقفل' : 'ما وصل'}، واتساب: ${wa === 'sent' ? 'وصل' : wa}${many ? `، رسالة وحدة فيها ${items.length} مهام` : ''})`,
+      summary_ar: `تذكير بـ«${it.rawTitle}» المتأخرة (إشعار: ${pushed ? 'وصل' : pushOff ? 'مقفل' : 'ما وصل'}، واتساب: ${wa === 'sent' ? 'وصل' : wa}${many ? `، رسالة وحدة فيها ${arTasks(items.length)}` : ''})`,
       reason: 'The task passed its date: reminded on every channel the person has',
     });
     await admin
       .from('followups')
       .update(delivered ? { status: 'sent', sent_at: now.toISOString() } : { status: 'skipped', skip_reason: `${pushOff ? 'push_off' : 'no_device'},whatsapp_${wa}` })
       .eq('id', it.id);
-    // reached nobody: whoever gave it hears it now (once per task and due date)
+    // reached nobody: whoever gave it hears it now. The "it went late" line of this minute is corrected in place while
+    // it hasn't gone out yet (one honest line, not two that disagree); otherwise one more line, once per due date
     if (!delivered && it.assigner && it.assigner !== to) {
       const name = it.recipientName.split(' ')[0];
-      await admin.from('alerts').insert({
-        profile_id: it.assigner,
-        kind: 'task_late',
-        subject_id: to,
-        task_id: it.taskId,
+      const fix = {
         title: `${name} didn't get the reminder for "${it.rawTitle}"`,
-        body: `It's late, and ${name} has neither the app nor WhatsApp with Muntej. Call them.`,
+        body: `It's late, and ${why('en', name)}. Call them.`,
         title_ar: `${name} ما وصله تذكير «${it.rawTitle}»`,
-        body_ar: `فات موعدها، و${name} ما عنده التطبيق ولا واتساب منتج. كلّمه.`,
-        dedupe_key: `unreached:${it.taskId}:${it.dueAt}`,
-      });
+        body_ar: `فات موعدها، و${why('ar', name)}. كلّمه.`,
+      };
+      const { data: fixed } = await admin
+        .from('alerts')
+        .update(fix)
+        .eq('dedupe_key', `late:${it.taskId}:${it.dueAt}`)
+        .is('delivered_at', null)
+        .select('id');
+      if (!fixed?.length)
+        await admin.from('alerts').insert({ profile_id: it.assigner, kind: 'task_late', subject_id: to, task_id: it.taskId, ...fix, dedupe_key: `unreached:${it.taskId}:${it.dueAt}` });
     }
   }
   if (delivered)
@@ -367,39 +392,17 @@ async function sendLate(admin: SupabaseClient, to: string, items: LateItem[], wa
       task_id: items[0].taskId,
       action: 'followup_sent',
       summary: `Followed up on ${items.length} late task${many ? 's' : ''}`,
-      summary_ar: `تابعت على ${items.length} مهمة متأخرة`,
+      summary_ar: `تابعت على ${arTasks(items.length)} متأخرة`,
       reason: 'Late reminder',
     });
   return delivered ? { sent: items.length, skipped: 0 } : { sent: 0, skipped: items.length };
 }
 
-/** 2+ late tasks on WhatsApp: inside the window a header and each task's card (up to 5); outside it one template */
-async function lateManyOnWhatsApp(admin: SupabaseClient, profileId: string, items: LateItem[], header: string, ar: boolean): Promise<string> {
+/** late tasks on WhatsApp. Inside the 24 h window: one task = its card with buttons; 2+ = ONE list message, a row per
+ *  task (a tap opens its card, «lt:<task>»). Outside it Meta allows only the template: its tap opens that task's card
+ *  (one) or the doer's late list (2+), never a list without them. */
+async function lateOnWhatsApp(admin: SupabaseClient, profileId: string, items: LateItem[], ar: boolean, header?: string): Promise<string> {
   if (!waConfigured()) return 'not_configured';
-  if ((await consoleSeats(admin, [profileId])).has(profileId)) return 'console';
-  const { data: p } = await admin.from('profiles').select('phone, full_name, full_name_ar, wa_last_inbound_at').eq('id', profileId).maybeSingle();
-  if (!p?.phone) return 'not_connected';
-  const company = (await companyTags(admin, [profileId])).get(profileId) ?? '';
-  try {
-    if (!inWindow(p.wa_last_inbound_at as string | null)) {
-      const name = (((ar && p.full_name_ar) || p.full_name || '') as string).split(' ')[0];
-      const what = ar ? `${items.length} مهام فات موعدها` : `${items.length} late tasks`;
-      return (await waTemplate(p.phone as string, ACTION_TEMPLATE(), ar ? 'ar' : 'en', [name, company ? `${company} · ${what}` : what], 'act:')) ? 'sent' : 'error';
-    }
-    await waText(p.phone as string, rtl(ar, `${company ? `*${company}*\n` : ''}*${header}*`));
-    let ok = false;
-    for (const it of items.slice(0, 5)) ok = (await lateOnWhatsApp(admin, profileId, it.taskId, it.title, it.text, ar, it.self)) === 'sent' || ok;
-    return ok ? 'sent' : 'error';
-  } catch (e) {
-    console.error('late whatsapp (many)', String(e));
-    return 'error';
-  }
-}
-
-/** a late task on WhatsApp: its card with buttons inside the 24 h window; outside it Meta allows only the template */
-async function lateOnWhatsApp(admin: SupabaseClient, profileId: string, taskId: string, title: string, text: string, ar: boolean, self: boolean): Promise<string> {
-  if (!waConfigured()) return 'not_configured';
-  // the super admin's console seat: never WhatsApp (as notify.ts and sendPush)
   if ((await consoleSeats(admin, [profileId])).has(profileId)) return 'console';
   const { data: p } = await admin.from('profiles').select('phone, full_name, full_name_ar, wa_last_inbound_at').eq('id', profileId).maybeSingle();
   if (!p?.phone) return 'not_connected';
@@ -408,22 +411,16 @@ async function lateOnWhatsApp(admin: SupabaseClient, profileId: string, taskId: 
   try {
     if (!inWindow(p.wa_last_inbound_at as string | null)) {
       const name = (((ar && p.full_name_ar) || p.full_name || '') as string).split(' ')[0];
-      return (await waTemplate(p.phone as string, ACTION_TEMPLATE(), ar ? 'ar' : 'en', [name, company ? `${company} · ${title}` : title], 'act:')) ? 'sent' : 'error';
+      const what = items.length === 1 ? items[0].title : ar ? `${arTasks(items.length)} فات موعدها` : `${items.length} late tasks`;
+      const tap = items.length === 1 ? `lt:${items[0].taskId}` : `ln:${profileId}`;
+      return (await waTemplate(p.phone as string, ACTION_TEMPLATE(), ar ? 'ar' : 'en', [name, company ? `${company} · ${what}` : what], tap)) ? 'sent' : 'error';
     }
-    const buttons = self
-      ? [
-          { id: `h:done:${taskId}`, title: ar ? '✅ خلصت' : '✅ Done' },
-          { id: `nd:${taskId}`, title: ar ? '📅 موعد جديد' : '📅 New date' },
-          { id: `c:${await pend(admin, profileId, { brief_cancel: taskId })}`, title: ar ? '🛑 ألغها' : '🛑 Cancel it' },
-        ]
-      : [
-          { id: `h:done:${taskId}`, title: ar ? '✅ خلصت' : '✅ Done' },
-          { id: `h:need_time:${taskId}`, title: ar ? '⏳ أبي وقت' : '⏳ Need time' },
-          { id: `h:blocked:${taskId}`, title: ar ? '🆘 أبي مساعدة' : '🆘 Need help' },
-        ];
-    return (await waButtons(p.phone as string, rtl(ar, `${company ? `*${company}*
-` : ''}*⏰ ${title}*
-${text}`), buttons)) ? 'sent' : 'error';
+    if (items.length === 1) return await lateCardWa(admin, profileId, items[0].taskId, items[0].title, items[0].text, ar, items[0].self);
+    const rows = items.slice(0, 10).map((x) => ({ id: `lt:${x.taskId}`, title: x.title.slice(0, 24), ...(x.title.length > 24 ? { description: x.title.slice(0, 72) } : {}) }));
+    const more = items.length > 10 ? (ar ? `\nوفيه ${arTasks(items.length - 10)} ثانية بالتطبيق` : `\n${items.length - 10} more in the app`) : '';
+    const ask = ar ? 'اختر وحدة وقل لي: خلصت، تبي وقت، ولا تحتاج مساعدة' : 'Pick one and tell me: done, need time, or need help';
+    const body = rtl(ar, `${company ? `*${company}*\n` : ''}*${header}*\n${ask}${more}`);
+    return (await waList(p.phone as string, body, ar ? 'المهام المتأخرة' : 'Late tasks', rows)) ? 'sent' : 'error';
   } catch (e) {
     console.error('late whatsapp', String(e));
     return 'error';

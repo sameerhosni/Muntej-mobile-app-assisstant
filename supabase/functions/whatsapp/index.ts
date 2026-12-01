@@ -37,6 +37,7 @@ import {
 } from '../_shared/wa.ts';
 import { choicesOnFor, needsYouList, waitingLine, foundItemIds, lateTeamLines, MAX_LIST, needsYouCards, parsePick, sendCards, toolButtons, toolCardsFor, toolListButtons, toolListIntro, toolListRows, waProfileFor, whenText, shortTitle, type Pick, type WaCard } from '../_shared/wa-actions.ts';
 import { deliverPending } from '../_shared/notify.ts';
+import { lateCardWa, lateNowText } from '../_shared/late-now.ts';
 import { quickDates, readWhen } from '../_shared/when.ts';
 
 /** "what is it?" about the last thing Muntej sent (whole message; Arabic without \b, R112) */
@@ -1262,6 +1263,17 @@ async function handle(m: WaMessage, dry = false) {
     if (verb === 'bc' && rest[0]) return void (await briefCard(rest[0], Number(rest[1] ?? 0)));
     // «تقصد مين؟» under «المتأخر عند …» when two people fit the name
     if (verb === 'ln' && rest[0]) return void (await lateBrief('', rest[0]));
+    // a late reminder's template or list row: that one task's card with its buttons (owner, 1 Dec 2026)
+    if (verb === 'lt' && rest[0]) {
+      const { data: t } = await admin.from('tasks').select('id, title, translations, due_at, owner_id, assigner_id, status').eq('id', rest[0]).eq('owner_id', me.id).maybeSingle();
+      if (!t || !['assigned', 'in_progress', 'blocked', 'returned'].includes(t.status as string) || !t.due_at)
+        return void (await say(ar ? 'هذي خلصت أو انقفلت 👌' : 'That one is done or closed 👌'));
+      const self = !t.assigner_id || t.assigner_id === me.id;
+      const w = lateNowText(t.due_at as string, self);
+      const sent = await lateCardWa(admin, me.id, t.id as string, titleIn(t as never, ar ? 'ar' : 'en'), ar ? w.message_ar : w.message, ar, self);
+      if (sent !== 'sent') await say(ar ? 'ما قدرت أفتحها هنا، افتحها من التطبيق.' : 'I could not open it here, open it in the app.');
+      return;
+    }
     // a task tapped in the tools list, or «شوف الباقي» (owner, 10 Nov, option 2)
     if (verb === 'tc' && rest[0]) return void (await toolRow(rest[0], Number(rest[1] ?? 0)));
     if (verb === 'tl') return void (await toolPage(Number(rest[0] ?? 0)));
