@@ -8,6 +8,7 @@ export async function lateCases({ check, expect, fn, sql, ids }) {
   const [them] = await sql(`select id from public.profiles where account_id = '${QA_ACCOUNT}' and id <> '${QA_BOSS}' and status = 'active' and manager_id = '${QA_BOSS}' limit 1`);
   const secret = (await sql("select decrypted_secret as s from vault.decrypted_secrets where name='cron_secret'"))[0]?.s;
   const made = [];
+  const people = [];
   const task = async (cols) => {
     const keys = Object.keys(cols);
     const [row] = await sql(
@@ -50,12 +51,47 @@ export async function lateCases({ check, expect, fn, sql, ids }) {
     });
 
     await check('late', 'An invited person who never opened the app: the giver hears the late task reached nobody', async () => {
-      const [inv] = await sql(`select id from public.profiles where account_id = '${QA_ACCOUNT}' and status = 'pending' and manager_id = '${QA_BOSS}' and phone is null limit 1`);
-      expect(!!inv, 'no invited person in the QA company');
+      // its own invited person (the seed has none): no app, no phone, no settings row
+      const [inv] = await sql(`insert into public.profiles (account_id, full_name, role, status, manager_id) values ('${QA_ACCOUNT}', 'QA Invited Late', 'employee', 'pending', '${QA_BOSS}') returning id`);
+      people.push(inv.id);
       const t = await task({ title: `QA late invited ${Date.now()}`, owner_id: inv.id, assigner_id: QA_BOSS, status: 'assigned', due_at: new Date(Date.now() - 60_000).toISOString() });
       const lines = await until(`select body_ar from public.alerts where task_id = '${t.id}' and profile_id = '${QA_BOSS}' and body_ar like '%ما عنده التطبيق%'`);
       expect(lines.length === 1, 'the giver was not told it reached nobody');
       return lines[0].body_ar;
+    });
+
+    await check('late', 'A plan step held past the due time goes out saying when it was due, not «it’s due now»', async () => {
+      const due = new Date(Date.now() - 2 * 86_400_000).toISOString();
+      const t = await task({ title: `QA late held ${Date.now()}`, owner_id: them.id, assigner_id: QA_BOSS, status: 'in_progress', due_at: due, created_at: new Date(Date.now() - 4 * 86_400_000).toISOString() });
+      // made with the plan before the due time, held (e.g. quiet hours) until now
+      const [f] = await sql(`insert into public.followups (task_id, recipient_id, scheduled_at, channel, status, message, message_ar, created_at)
+        values ('${t.id}', '${them.id}', now() - interval '1 minute', 'push', 'scheduled', 'It is due now', 'الحين موعدها', '${new Date(Date.parse(due) - 3_600_000).toISOString()}') returning id`);
+      await until(`select 1 from public.activity_log where task_id = '${t.id}' and action = 'late_reminder'`);
+      const [row] = await sql(`select message_ar from public.followups where id = '${f.id}'`);
+      expect(/فات موعدها/.test(row?.message_ar ?? ''), `it said: ${row?.message_ar}`);
+      return row.message_ar;
+    });
+
+    await check('late', 'Tapping a late reminder on WhatsApp opens that task, even when the login last opened another company', async () => {
+      const t = await task({ title: `QA late tap ${Date.now()}`, owner_id: QA_BOSS, assigner_id: QA_BOSS, status: 'in_progress', due_at: new Date(Date.now() - 86_400_000).toISOString() });
+      const [{ user_id: bossUser, phone: hadPhone }] = await sql(`select user_id, phone from public.profiles where id = '${QA_BOSS}'`);
+      const bossPhone = '966500000010';
+      await sql(`update public.profiles set phone = '${bossPhone}' where id = '${QA_BOSS}'`);
+      const [session] = await sql(`select account_id, updated_at from public.account_sessions where user_id = '${bossUser}'`);
+      const [twin] = await sql(`insert into public.profiles (account_id, full_name, role, status, user_id) values ('c0000000-0000-4000-b000-000000000001', 'QA boss other seat late', 'manager', 'active', '${bossUser}') returning id`);
+      await sql(`insert into public.account_sessions (user_id, account_id, updated_at) values ('${bossUser}', 'c0000000-0000-4000-b000-000000000001', now()) on conflict (user_id) do update set account_id = excluded.account_id, updated_at = now()`);
+      try {
+        const out = await fn('whatsapp', { simulate: { from: bossPhone, tap: `lt:${t.id}` } }, null, { 'x-cron-secret': secret });
+        const said = (out.sent ?? []).map((m) => m.text?.body ?? m.interactive?.body?.text ?? '').join(' | ');
+        expect(!/خلصت أو انقفلت|done or closed|ما لقيت|couldn't find/.test(said), `answered: ${said.slice(0, 160)}`);
+        expect(said.includes('QA late tap') && /فات موعدها|It was due/.test(said), `no card for the task: ${said.slice(0, 160)}`);
+        return 'its card';
+      } finally {
+        if (session) await sql(`update public.account_sessions set account_id = '${session.account_id}', updated_at = '${session.updated_at}' where user_id = '${bossUser}'`);
+        else await sql(`delete from public.account_sessions where user_id = '${bossUser}'`);
+        await sql(`delete from public.profiles where id = '${twin.id}'`);
+        await sql(`update public.profiles set phone = ${hadPhone ? `'${hadPhone}'` : 'null'} where id = '${QA_BOSS}'`);
+      }
     });
 
     await check('late', 'A late task not confirmed yet still gets its late reminder after the one «got it?» push', async () => {
@@ -93,5 +129,6 @@ export async function lateCases({ check, expect, fn, sql, ids }) {
       await sql(`delete from public.alerts where task_id in (${list})`);
       await sql(`delete from public.tasks where id in (${list})`);
     }
+    if (people.length) await sql(`delete from public.profiles where id in (${people.map((x) => `'${x}'`).join(',')})`);
   }
 }

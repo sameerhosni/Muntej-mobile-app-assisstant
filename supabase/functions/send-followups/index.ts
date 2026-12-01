@@ -9,10 +9,11 @@
 import { getCaller, HttpError, json, serve } from '../_shared/http.ts';
 import { adminClient, companyTags, consoleSeats, sendPush } from '../_shared/push.ts';
 import { titleIn, translationPending } from '../_shared/task-text.ts';
-import { deliverPending, followupHold, loadPrefs } from '../_shared/notify.ts';
-import { ACTION_TEMPLATE, inWindow, rtl, waConfigured, waList, waTemplate } from '../_shared/wa.ts';
+import { deliverPending, followupHold, loadPrefs, quietUntil } from '../_shared/notify.ts';
+import { ACTION_TEMPLATE, inWindow, pend, rtl, waConfigured, waList, waTemplate } from '../_shared/wa.ts';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
-import { arTasks, lateCardWa, lateNowText, LOOKBACK_MIN, planLateNow } from '../_shared/late-now.ts';
+import { arTasks, dueText, lateCardWa, lateNowText, planLateNow } from '../_shared/late-now.ts';
+import { shortTitle } from '../_shared/wa-actions.ts';
 
 serve(async (req) => {
   if (req.method !== 'POST') throw new HttpError(405, 'POST only');
@@ -44,14 +45,16 @@ serve(async (req) => {
   // every skip says why (owner, 1 Dec 2026: "why was it delayed?" must be answerable from the data)
   const skip = (id: string, reason: string) => admin.from('followups').update({ status: 'skipped', skip_reason: reason }).eq('id', id);
   const from = new Date(now.getTime() - 60 * 60 * 1000);
+  const staleClaim = new Date(now.getTime() - 5 * 60_000).toISOString();
   const { data: due, error } = await admin
     .from('followups')
     .select(
-      'id, task_id, recipient_id, message, message_ar, channel, scheduled_at, task:tasks(title, translations, status, owner_id, assigner_id, created_at, due_at, priority), recipient:profiles!followups_recipient_id_fkey(locale, full_name, full_name_ar, manager_id)',
+      'id, task_id, recipient_id, message, message_ar, channel, scheduled_at, created_at, task:tasks(title, translations, status, owner_id, assigner_id, created_at, due_at, priority), recipient:profiles!followups_recipient_id_fkey(locale, full_name, full_name_ar, manager_id)',
     )
     .eq('status', 'scheduled')
-    // (a row claimed by a run that is still sending it has sent_at set)
-    .is('sent_at', null)
+    // (a row claimed by a run that is still sending it has sent_at set; a claim older than 5 minutes is a run that
+    // died half-way, so the row is taken back, never lost)
+    .or(`sent_at.is.null,sent_at.lt.${staleClaim}`)
     .gte('scheduled_at', from.toISOString())
     .lte('scheduled_at', now.toISOString())
     .order('scheduled_at')
@@ -121,8 +124,10 @@ serve(async (req) => {
       skipped++;
       continue;
     }
-    if (hold.until) {
-      await admin.from('followups').update({ scheduled_at: hold.until.toISOString() }).eq('id', f.id);
+    // quiet hours hold a late one too, push off or not (followupHold gives no time when push is off)
+    const until = hold.until ?? (hold.skip && lateTask ? quietUntil(prefs.get(f.recipient_id)?.quiet_hours, now) : null);
+    if (until) {
+      await admin.from('followups').update({ scheduled_at: until.toISOString() }).eq('id', f.id);
       held++;
       continue;
     }
@@ -236,10 +241,15 @@ serve(async (req) => {
         continue;
       }
       // claim the row now: a run slower than a minute never lets the next run send it again
-      const { data: mine } = await admin.from('followups').update({ sent_at: now.toISOString() }).eq('id', f.id).eq('status', 'scheduled').is('sent_at', null).select('id');
+      const { data: mine } = await admin.from('followups').update({ sent_at: now.toISOString() }).eq('id', f.id).eq('status', 'scheduled').or(`sent_at.is.null,sent_at.lt.${staleClaim}`).select('id');
       if (!mine?.length) continue;
       // the task's own "it's due" step (or one held for quiet hours) is worded again now: it says when it was due
-      const fresh = Date.parse(f.scheduled_at) <= Date.parse(task.due_at!) + LOOKBACK_MIN * 60_000 ? lateNowText(task.due_at!, self, now.getTime()) : null;
+      // (decided by when the row was MADE: a plan step made before the due time, even one held for quiet hours, or the
+      // due-time reminder; the autopilot's morning reminders already name the date and keep their words)
+      const fromPlan = Date.parse((f as { created_at: string }).created_at) <= Date.parse(task.due_at!) || f.message.startsWith('⏰');
+      const fresh = fromPlan ? lateNowText(task.due_at!, self, now.getTime()) : null;
+      // the row keeps the words that really went out
+      if (fresh) await admin.from('followups').update(fresh).eq('id', f.id);
       list.push({
         id: f.id,
         taskId: f.task_id,
@@ -336,7 +346,7 @@ async function sendLate(admin: SupabaseClient, to: string, items: LateItem[], wa
     const names = items.map((x) => `«${x.title}»`).join(ar ? '، ' : ', ');
     const title = ar ? `⏰ عندك ${arTasks(items.length)} فات موعدها` : `⏰ ${items.length} of your tasks passed their due time`;
     const body = ar ? `${names}. افتحها وقل لي: خلصت، تبي وقت، ولا تحتاج مساعدة؟` : `${names}. Open them and tell me: done, need time, or need help?`;
-    pushed = !pushOff && (await sendPush([to], { title, body, data: { url: '/38-tasks' } }, admin)) > 0;
+    pushed = !pushOff && (await sendPush([to], { title, body, data: { url: `/38-tasks?ids=${items.map((x) => x.taskId).join(',')}` } }, admin)) > 0;
     if (waOn) wa = await lateOnWhatsApp(admin, to, items, ar, title);
   }
   const delivered = pushed || wa === 'sent';
@@ -412,11 +422,11 @@ async function lateOnWhatsApp(admin: SupabaseClient, profileId: string, items: L
     if (!inWindow(p.wa_last_inbound_at as string | null)) {
       const name = (((ar && p.full_name_ar) || p.full_name || '') as string).split(' ')[0];
       const what = items.length === 1 ? items[0].title : ar ? `${arTasks(items.length)} فات موعدها` : `${items.length} late tasks`;
-      const tap = items.length === 1 ? `lt:${items[0].taskId}` : `ln:${profileId}`;
+      const tap = items.length === 1 ? `lt:${items[0].taskId}` : `lm:${await pend(admin, profileId, { late_ids: items.map((x) => x.taskId) })}`;
       return (await waTemplate(p.phone as string, ACTION_TEMPLATE(), ar ? 'ar' : 'en', [name, company ? `${company} · ${what}` : what], tap)) ? 'sent' : 'error';
     }
     if (items.length === 1) return await lateCardWa(admin, profileId, items[0].taskId, items[0].title, items[0].text, ar, items[0].self);
-    const rows = items.slice(0, 10).map((x) => ({ id: `lt:${x.taskId}`, title: x.title.slice(0, 24), ...(x.title.length > 24 ? { description: x.title.slice(0, 72) } : {}) }));
+    const rows = items.slice(0, 10).map((x) => ({ id: `lt:${x.taskId}`, title: shortTitle({ title: x.title }, 24), description: `${ar ? 'فات موعدها' : 'Due'} ${dueText(x.dueAt, ar)}`.slice(0, 72) }));
     const more = items.length > 10 ? (ar ? `\nوفيه ${arTasks(items.length - 10)} ثانية بالتطبيق` : `\n${items.length - 10} more in the app`) : '';
     const ask = ar ? 'اختر وحدة وقل لي: خلصت، تبي وقت، ولا تحتاج مساعدة' : 'Pick one and tell me: done, need time, or need help';
     const body = rtl(ar, `${company ? `*${company}*\n` : ''}*${header}*\n${ask}${more}`);
