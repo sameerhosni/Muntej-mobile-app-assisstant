@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>رحلة المهام المتأخرة</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#f3f6fb; --card:#fff; --ink:#0f1b3d; --soft:#5b6785; --blue:#1f6feb; --tint:#e8f0fe; --red:#e5484d; --redt:#fdecec; --green:#16a34a; --greent:#e7f7ee; --wa:#e7fbe0; --wahead:#075e54; --line:#dde3ee; --amber:#b45309; --ambert:#fff4e0; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:'IBM Plex Sans Arabic', system-ui, sans-serif; line-height:1.55; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 20px 16px 60px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .sub { color: var(--soft); margin: 0 0 18px; font-size: 15px; }
+  .cast { display:flex; gap:10px; flex-wrap:wrap; margin-bottom: 22px; }
+  .who { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:10px 12px; display:flex; gap:10px; align-items:center; flex:1 1 200px; }
+  .av { width:38px; height:38px; border-radius:50%; display:grid; place-items:center; color:#fff; font-weight:700; flex:none; }
+  .who b { display:block; }
+  .who span { color:var(--soft); font-size:13px; }
+  .part { margin: 30px 0 12px; padding: 10px 14px; border-radius: 12px; font-weight:700; font-size:17px; }
+  .built { background: var(--greent); color: var(--green); }
+  .prop { background: var(--ambert); color: var(--amber); }
+  .step { display:grid; grid-template-columns: 56px 1fr; gap: 12px; margin-bottom: 18px; }
+  .time { text-align:center; }
+  .dot { width: 44px; height: 44px; border-radius: 50%; background: var(--blue); color:#fff; display:grid; place-items:center; font-weight:700; font-size:14px; margin: 0 auto; }
+  .dot.red { background: var(--red); } .dot.amb { background: var(--amber); }
+  .rail { width:3px; background: var(--line); margin: 6px auto 0; height: calc(100% - 50px); border-radius: 2px; }
+  .what { font-weight:700; margin: 8px 0 8px; font-size: 16px; }
+  .phones { display:flex; gap:12px; flex-wrap:wrap; }
+  .phone { flex: 1 1 240px; background:#111827; border-radius: 22px; padding: 10px; min-width: 0; }
+  .phone .label { color:#cbd5e1; font-size:12px; margin: 0 6px 8px; }
+  .notif { background:#fff; border-radius: 14px; padding: 10px 12px; }
+  .notif .app { color: var(--soft); font-size: 12px; display:flex; justify-content:space-between; }
+  .notif .t { font-weight:700; margin-top:2px; }
+  .notif .b { font-size: 14px; }
+  .btns { display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; }
+  .btns span { background: var(--tint); color: var(--blue); border-radius: 10px; padding: 6px 10px; font-size: 13px; font-weight:600; }
+  .wa { background: #ece5dd; border-radius: 14px; padding: 8px; }
+  .wa .head { background: var(--wahead); color:#fff; border-radius: 10px 10px 0 0; padding: 6px 10px; font-size: 13px; font-weight: 600; margin: -8px -8px 8px; }
+  .bubble { background: #fff; border-radius: 10px; padding: 8px 10px; font-size: 14px; }
+  .bubble .t { font-weight:700; }
+  .wabtn { background:#fff; border-top: 1px solid #eee; text-align:center; color:#0b8fd3; padding: 7px; font-size: 14px; font-weight:600; }
+  .wabtn:first-of-type { margin-top: 2px; border-radius: 0; }
+  .wabtn:last-child { border-radius: 0 0 10px 10px; }
+  .note { background: var(--card); border:1px dashed var(--line); border-radius: 12px; padding: 10px 12px; color: var(--soft); font-size: 14px; margin-top: 8px; }
+  .red-n .t { color: var(--red); }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; margin-top: 6px; }
+  .chip { border:1px solid var(--line); border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight:600; background:#fff; color: var(--soft); }
+  .chip.on { border-color: var(--blue); color: var(--blue); background: var(--tint); }
+  .ladder { display:grid; gap: 8px; }
+  .rung { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display:grid; grid-template-columns: 70px 1fr; gap: 10px; align-items: start; }
+  .rung .d { font-weight:700; color: var(--amber); }
+  .rung .x { font-size: 14px; }
+  .q { background: var(--ambert); border-radius: 12px; padding: 12px 14px; margin-top: 12px; }
+  .q .h { display:block; margin-bottom: 4px; font-weight:700; }
+  @media (max-width: 520px) { .step { grid-template-columns: 44px 1fr; } .dot { width: 38px; height: 38px; font-size: 12px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>رحلة المهمة المتأخرة 📱</h1>
+  <p class="sub">مثال: أحمد عطى خالد مهمة «تقرير المبيعات»، موعدها الخميس الساعة 4:00 م.</p>
+
+  <div class="cast">
+    <div class="who"><div class="av" style="background:#1f6feb">أ</div><div><b>أحمد</b><span>المدير، هو اللي عطى المهمة</span></div></div>
+    <div class="who"><div class="av" style="background:#7c3aed">خ</div><div><b>خالد</b><span>هو اللي يسوي المهمة</span></div></div>
+    <div class="who"><div class="av" style="background:#0891b2">س</div><div><b>سعد</b><span>مدير خالد (في التصعيد)</span></div></div>
+  </div>
+
+  <div class="part built">✅ الجزء الأول: جاهز، ينتظر النشر</div>
+
+  <!-- step 1 -->
+  <div class="step">
+    <div class="time"><div class="dot red">4:00</div><div class="rail"></div></div>
+    <div>
+      <div class="what">الموعد فات: نفس الدقيقة، خالد وأحمد يوصلهم</div>
+      <div class="phones">
+        <div class="phone"><div class="label">جوال خالد · إشعار التطبيق</div>
+          <div class="notif"><div class="app"><span>منتج</span><span>الحين</span></div>
+            <div class="t">تقرير المبيعات</div>
+            <div class="b">⏰ فات موعدها اليوم 4:00 م. خلصت، تبي وقت، ولا تحتاج مساعدة؟</div>
+            <div class="btns"><span>✅ خلصت</span><span>⏳ أبي وقت</span><span>🆘 أبي مساعدة</span></div>
+          </div>
+        </div>
+        <div class="phone"><div class="label">جوال خالد · واتساب</div>
+          <div class="wa"><div class="head">منتج</div>
+            <div class="bubble"><div class="t">⏰ تقرير المبيعات</div>⏰ فات موعدها اليوم 4:00 م. خلصت، تبي وقت، ولا تحتاج مساعدة؟</div>
+            <div class="wabtn">✅ خلصت</div><div class="wabtn">⏳ أبي وقت</div><div class="wabtn">🆘 أبي مساعدة</div>
+          </div>
+        </div>
+        <div class="phone"><div class="label">جوال أحمد · إشعار</div>
+          <div class="notif"><div class="app"><span>منتج</span><span>الحين</span></div>
+            <div class="t">«تقرير المبيعات» عند خالد فات موعدها</div>
+            <div class="b">كان موعدها اليوم 4:00 م. أذكّره الحين وأتابعها.</div>
+          </div>
+        </div>
+      </div>
+      <div class="note">قبل: خالد ما كان يوصله شي إلا الصبح، وإذا ما ضغط «استلمت» ما يوصله شي أبداً. أحمد ما كان يدري.<br>يتبع إعدادات كل شخص: تطبيق، واتساب، أو الاثنين. وقت الصلاة وبعد الدوام والجمعة: ينتظر لين يخلص الوقت.</div>
+    </div>
+  </div>
+
+  <!-- step 2 -->
+  <div class="step">
+    <div class="time"><div class="dot red">!</div><div class="rail"></div></div>
+    <div>
+      <div class="what">لو خالد ما عنده التطبيق ولا واتساب: أحمد يدري فوراً</div>
+      <div class="phones">
+        <div class="phone"><div class="label">جوال أحمد · إشعار</div>
+          <div class="notif red-n"><div class="app"><span>منتج</span><span>الحين</span></div>
+            <div class="t">خالد ما وصله تذكير «تقرير المبيعات»</div>
+            <div class="b">فات موعدها، وخالد ما عنده التطبيق على جواله وما ربط واتساب مع منتج. كلّمه.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- step 3 -->
+  <div class="step">
+    <div class="time"><div class="dot">3</div><div class="rail"></div></div>
+    <div>
+      <div class="what">أكثر من مهمة تأخرت بنفس الوقت: رسالة وحدة، مو إزعاج</div>
+      <div class="phones">
+        <div class="phone"><div class="label">جوال خالد · إشعار</div>
+          <div class="notif"><div class="app"><span>منتج</span><span>الحين</span></div>
+            <div class="t">⏰ عندك 3 مهام فات موعدها</div>
+            <div class="b">«تقرير المبيعات»، «عرض العميل»، «فاتورة نوفمبر». افتحها وقل لي: خلصت، تبي وقت، ولا تحتاج مساعدة؟</div>
+          </div>
+        </div>
+        <div class="phone"><div class="label">جوال خالد · واتساب (قائمة)</div>
+          <div class="wa"><div class="head">منتج</div>
+            <div class="bubble"><div class="t">⏰ عندك 3 مهام فات موعدها</div>اختر وحدة وقل لي: خلصت، تبي وقت، ولا تحتاج مساعدة</div>
+            <div class="wabtn">☰ المهام المتأخرة</div>
+          </div>
+        </div>
+      </div>
+      <div class="note">يضغط على أي مهمة، تطلع له بطاقتها بالأزرار الثلاثة.</div>
+    </div>
+  </div>
+
+  <!-- step 4 -->
+  <div class="step">
+    <div class="time"><div class="dot">8:00</div><div class="rail"></div></div>
+    <div>
+      <div class="what">ما رد؟ تذكير الصبح (يومين بالكثير)، بعدها أحمد يقرر</div>
+      <div class="phones">
+        <div class="phone"><div class="label">جوال خالد · الأحد الصبح</div>
+          <div class="notif"><div class="app"><span>منتج</span><span>8:00 ص</span></div>
+            <div class="t">تقرير المبيعات</div>
+            <div class="b">أنا مرة ثانية 🙂 فيه شي موقفها؟ قل لي موعد أو وش تحتاج وأدبّره</div>
+          </div>
+        </div>
+        <div class="phone"><div class="label">جوال أحمد · قرار</div>
+          <div class="notif"><div class="app"><span>منتج</span><span>قرار ينتظرك</span></div>
+            <div class="t">«تقرير المبيعات» متأخرة 2 يوم عمل وخالد ما يرد</div>
+            <div class="b">وصله تذكيرين، وما رد.</div>
+            <div class="btns"><span>⏳ عطه يومين</span><span>🔁 انقلها لسعد</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="note">جديد: القرار يقول كم تذكير <b>وصل فعلاً</b>. لو ما وصله شي يقول: «ولا تذكير وصله، كلّمه».</div>
+    </div>
+  </div>
+
+  <!-- step 5 -->
+  <div class="step">
+    <div class="time"><div class="dot">5د</div><div class="rail" style="height:0"></div></div>
+    <div>
+      <div class="what">طلبات قوقل شات توصل أسرع</div>
+      <div class="phones">
+        <div class="phone"><div class="label">التطبيق · أدواتك · قوقل</div>
+          <div class="notif">
+            <div class="t">قوقل</div>
+            <div class="b" style="color:#5b6785">آخر قراءة قبل 2 د · القراءة الجاية بعد 3 د</div>
+            <div style="font-size:13px;font-weight:700;color:#5b6785;margin-top:8px">كل كم أقراها؟</div>
+            <div class="chips"><span class="chip on">5 د</span><span class="chip">10 د</span><span class="chip">30 د</span><span class="chip">كل ساعة</span><span class="chip">3 ساعات</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="note">طلب نوران تأخر 47 دقيقة لأن قوقل عندك على «كل ساعة». اختر <b>5 د</b> ويوصلك خلال 5 دقايق.</div>
+    </div>
+  </div>
+
+  <div class="part prop">🟠 الجزء الثاني: اقتراح التصعيد، ينتظر موافقتك (ما انبنى)</div>
+
+  <div class="ladder">
+    <div class="rung"><div class="d">يوم 1</div><div class="x">خالد: تذكير + زر <b>🔕 ذكّرني بعدين</b> (ساعتين / بكرة 8:00) + «لو ما رديت، أبلّغ سعد».</div></div>
+    <div class="rung"><div class="d">يوم 2</div><div class="x">أحمد (اللي عطاها): قرار ⏳ عطه يومين · 🔁 انقلها · ⬆️ صعّدها الحين.</div></div>
+    <div class="rung"><div class="d">يوم 3</div><div class="x"><b>سعد (مدير خالد)</b>: «⬆️ خالد متأخر 3 أيام عمل في «تقرير المبيعات» (من أحمد). ذكّرته مرتين وما رد.»<br>أزرار: ✋ أتابعها أنا · 💬 اسأله عني · 🔁 انقلها.<br>خالد وأحمد يوصلهم: «بلّغت سعد».</div></div>
+    <div class="rung"><div class="d">يوم 7</div><div class="x">المستوى اللي فوق سعد (أو الشخص اللي تحدده الشركة للتصعيد).</div></div>
+    <div class="rung"><div class="d">خلصت</div><div class="x">كل اللي انبلغ يوصله: «خالد خلّص «تقرير المبيعات» ✓».</div></div>
+  </div>
+
+  <div class="q"><span class="h">سؤال 1:</span> خالد في فريق ثاني (مو تحت أحمد). يوم 3 يروح لـ <b>مدير خالد</b> (أنصح فيه) ولا لـ <b>مدير أحمد</b>؟</div>
+  <div class="q"><span class="h">سؤال 2:</span> «ذكّرني بعدين» يكون <b>ساعتين أو بكرة 8:00</b> بس؟ (اللي يبي موعد أبعد يطلب وقت من أحمد)</div>
+</div>
+</body>
+</html>
