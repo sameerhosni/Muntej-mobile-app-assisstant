@@ -56,8 +56,9 @@ export async function dateCases({ check, expect, fn, sql, jwt, jwtFor, ids, rpc 
       return 'told';
     });
 
-    await check('dates', 'You can set your own task’s new date (no giver), as WhatsApp «📅 موعد جديد» does', async () => {
-      const t = await task({ title: `QA own date ${Date.now()}`, owner_id: QA_BOSS, assigner_id: null, status: 'in_progress', due_at: new Date(Date.now() - 86_400_000).toISOString() });
+    // (every task has a giver: your own task is one you gave yourself)
+    await check('dates', 'You can set your own task’s new date, as WhatsApp «📅 موعد جديد» does', async () => {
+      const t = await task({ title: `QA own date ${Date.now()}`, owner_id: QA_BOSS, assigner_id: QA_BOSS, status: 'in_progress', due_at: new Date(Date.now() - 86_400_000).toISOString() });
       const want = new Date(Date.now() + 2 * 86_400_000).toISOString();
       await rpc('answer_task_detail', { p_task: t.id, p_what: 'due', p_due: want }, jwt);
       const [now] = await sql(`select due_at from public.tasks where id = '${t.id}'`);
@@ -68,6 +69,12 @@ export async function dateCases({ check, expect, fn, sql, jwt, jwtFor, ids, rpc 
     const secret = (await sql("select decrypted_secret as s from vault.decrypted_secrets where name='cron_secret'"))[0]?.s;
     await check('dates', 'A late reminder goes out on push AND WhatsApp, and each channel is logged', async () => {
       await sql(`update public.profiles set phone = '${ids.QA_PHONE}' where id = '${QA_BOSS}'`);
+      // the QA manager keeps push and WhatsApp off and quiet hours on: on for this check (as a real person has
+      // them), back as they were after
+      const [was] = await sql(`select channels, quiet_hours from public.notification_prefs where profile_id = '${QA_BOSS}'`);
+      await sql(`update public.notification_prefs set channels = coalesce(channels, '{}'::jsonb) || '{"push": true, "whatsapp": true}'::jsonb,
+        quiet_hours = coalesce(quiet_hours, '{}'::jsonb) || '{"enabled": false}'::jsonb where profile_id = '${QA_BOSS}'`);
+      try {
       const t = await task({ title: `QA late reminder ${Date.now()}`, owner_id: QA_BOSS, assigner_id: QA_BOSS, status: 'in_progress', due_at: new Date(Date.now() - 2 * 86_400_000).toISOString() });
       await sql(`insert into public.followups (task_id, recipient_id, scheduled_at, channel, status, message, message_ar)
         values ('${t.id}', '${QA_BOSS}', now() - interval '1 minute', 'push', 'scheduled', 'QA late', 'QA متأخرة')`);
@@ -82,6 +89,11 @@ export async function dateCases({ check, expect, fn, sql, jwt, jwtFor, ids, rpc 
       expect(/WhatsApp: (sent|error|outside_window|not_connected|not_configured|console)/.test(row.summary), `WhatsApp not tried: ${row.summary}`);
       expect(!/WhatsApp: off/.test(row.summary), 'WhatsApp was skipped');
       return row.summary;
+      } finally {
+        if (was)
+          await sql(`update public.notification_prefs set channels = ${was.channels ? `'${JSON.stringify(was.channels)}'::jsonb` : 'null'},
+            quiet_hours = ${was.quiet_hours ? `'${JSON.stringify(was.quiet_hours)}'::jsonb` : 'null'} where profile_id = '${QA_BOSS}'`);
+      }
     });
 
     await check('dates', 'WhatsApp «📅 موعد جديد» asks the date, and a quick pick sets it as you', async () => {
