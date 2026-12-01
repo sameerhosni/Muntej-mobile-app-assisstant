@@ -1,6 +1,11 @@
 -- Follow-up to 20261201090000/091000: a task nobody owns yet has its company from its giver, so its activity rows
 -- stay visible to the giver (and their managers) exactly as before. The admin shortcut covers owned tasks only, as
 -- can_see_task did (is_manager_of(null owner) is false).
+--
+-- On purpose (reviewer, 1 Dec 2026): a row is filed under the company of the person it is about. If someone acts from
+-- one company seat on a person in another company (two seats of one login), the row shows in that person's company,
+-- where the same login also has a seat (switch company to see it). Before this, no such row existed (checked: 0 rows
+-- across all profiles, including the 4 two-seat logins).
 
 create or replace function public.activity_log_account()
 returns trigger
