@@ -78,7 +78,7 @@ export async function lateCases({ check, expect, fn, sql, ids }) {
       const bossPhone = '966500000010';
       await sql(`update public.profiles set phone = '${bossPhone}' where id = '${QA_BOSS}'`);
       const [session] = await sql(`select account_id, updated_at from public.account_sessions where user_id = '${bossUser}'`);
-      const [twin] = await sql(`insert into public.profiles (account_id, full_name, role, status, user_id) values ('c0000000-0000-4000-b000-000000000001', 'QA boss other seat late', 'manager', 'active', '${bossUser}') returning id`);
+      const [twin] = await sql(`insert into public.profiles (account_id, full_name, role, status, user_id, phone) values ('c0000000-0000-4000-b000-000000000001', 'QA boss other seat late', 'manager', 'active', '${bossUser}', '${bossPhone}') returning id`);
       await sql(`insert into public.account_sessions (user_id, account_id, updated_at) values ('${bossUser}', 'c0000000-0000-4000-b000-000000000001', now()) on conflict (user_id) do update set account_id = excluded.account_id, updated_at = now()`);
       try {
         const out = await fn('whatsapp', { simulate: { from: bossPhone, tap: `lt:${t.id}` } }, null, { 'x-cron-secret': secret });
