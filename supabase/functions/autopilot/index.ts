@@ -314,6 +314,13 @@ async function run(admin: SupabaseClient, dry: boolean) {
     const hours = t.estimate_hours != null ? Number(t.estimate_hours) : DEFAULT_TASK_HOURS;
     const helper = freest(manager, owner.id, hours);
     const overdueDays = Math.max(1, workingDaysSince(due, now));
+    // the decision says how many reminders really reached the person (owner, 1 Dec 2026): a skipped one isn't a reminder
+    const { count: reached } = dry
+      ? { count: limit }
+      : await admin.from('followups').select('id', { count: 'exact', head: true }).eq('task_id', t.id).eq('recipient_id', owner.id).eq('status', 'sent').gte('scheduled_at', t.due_at);
+    const why = reached
+      ? `${reached} reminder${reached === 1 ? '' : 's'} reached ${first(owner)} since ${whenText(due, false)}, no reply`
+      : `None of my reminders reached ${first(owner)} (no app and no WhatsApp with Muntej): call them`;
     if (helper) {
       await decision({
         task: t,
@@ -325,7 +332,7 @@ async function run(admin: SupabaseClient, dry: boolean) {
         details: { overdue: overdueDays, progress: t.progress, suggested_owner_id: helper.p.id, free_hours: Math.round(helper.free) },
         rec: `Move it to ${first(helper.p)}: ${Math.round(helper.free)} h free this week`,
         rec_ar: `انقلها لـ${first(helper.p, true)}: عنده ${Math.round(helper.free)} ساعة فاضية هالأسبوع`,
-        why: `${limit} reminders since ${whenText(due, false)} with no reply`,
+        why,
       });
     } else {
       const newDue = workingDaysAhead(now, 2);
@@ -339,7 +346,7 @@ async function run(admin: SupabaseClient, dry: boolean) {
         details: { requested_due_offset_days: 2, new_due_at: new Date(newDue).toISOString(), overdue: overdueDays },
         rec: `Give 2 more working days (until ${whenText(newDue, false)}): nobody on the team has free time to take it`,
         rec_ar: `عطه يومين عمل زيادة (لين ${whenText(newDue, true)}): ما فيه أحد بالفريق عنده وقت ياخذها`,
-        why: `${limit} reminders since ${whenText(due, false)} with no reply`,
+        why,
       });
     }
     await mark(dkey, t.id, owner.id);

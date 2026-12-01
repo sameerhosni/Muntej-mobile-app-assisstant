@@ -104,6 +104,8 @@ export const EXCEPTION_KINDS = new Set<AlertKind>([
   'task_comment',
   'kudos_received',
   'cancel_asked',
+  // a task of yours passed its due time with the person doing it (owner, 1 Dec 2026: "at the same time")
+  'task_late',
 ]);
 /** someone is waiting on the reader: sent through prayer time (not after hours / Friday) */
 export const PRAYER_SKIP_KINDS = new Set<AlertKind>(['new_submission', 'detail_asked', 'task_comment', 'decision_waiting', 'escalated', 'request_answered', 'cancel_asked']);

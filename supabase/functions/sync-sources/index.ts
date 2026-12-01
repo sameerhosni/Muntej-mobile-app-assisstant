@@ -1,4 +1,4 @@
-// sync-sources — every 10 minutes (pg_cron, x-cron-secret): reads what's new in every connected tool and passes it to
+// sync-sources — every 5 minutes (pg_cron, x-cron-secret): reads what's new in every connected tool and passes it to
 // Muntej's intake (sure tasks are added, the rest wait in Incoming). One connection at a time, each bounded.
 // Each tool reads on its owner's schedule (connections.read_every_min): due ones only; 0 = manual ("Read now") only.
 import { HttpError, json, serve } from '../_shared/http.ts';
@@ -16,7 +16,7 @@ serve(async (req) => {
   if (error) throw error;
   const results = [];
   const now = Date.now();
-  // a minute's slack: the job runs every 10 minutes, a tool set to 30 shouldn't wait 40
+  // a minute's slack: the job runs every 5 minutes, a tool set to 30 shouldn't wait 35
   const due = (c: { read_every_min?: number | null; last_sync_at?: string | null }) => {
     const every = c.read_every_min ?? 10;
     if (every === 0) return false;

@@ -15,7 +15,7 @@ import { useConnectionActions, useConnections, type Connection } from '@/feature
 import { CONN_NS } from '@/features/sources/connStrings';
 import { errorText } from '@/lib/errors';
 
-const EVERY = [10, 30, 60, 180, 1440, 0] as const;
+const EVERY = [5, 10, 30, 60, 180, 1440, 0] as const;
 
 const en = {
   lastRead: 'Read {{when}}',
@@ -30,6 +30,7 @@ const en = {
   readDone_other: 'Done ✓ read {{read}}, {{count}} new tasks',
   readFail: 'Couldn’t read it: {{reason}}',
   howOften: 'How often?',
+  e5: '5 min',
   e10: '10 min',
   e30: '30 min',
   e60: 'Hourly',
@@ -57,6 +58,7 @@ const ar: typeof en & Record<string, string> = {
   readDone_other: 'خلصت ✓ قريت {{read}}، و{{count}} مهام جديدة',
   readFail: 'ما قدرت أقراها: {{reason}}',
   howOften: 'كل كم أقراها؟',
+  e5: '5 د',
   e10: '10 د',
   e30: '30 د',
   e60: 'كل ساعة',
@@ -107,7 +109,7 @@ export function ToolCard({ c, hideRead }: { c: Connection; hideRead?: boolean })
     const m = Math.round((now - Date.parse(iso)) / 60_000);
     return m < 1 ? t('justNow') : m < 60 ? t('minAgo', { n: m }) : t('hAgo', { n: Math.round(m / 60) });
   };
-  // the job runs every 10 minutes: the next read is the first run after last read + the interval
+  // the job runs every 5 minutes: the next read is the first run after last read + the interval
   const nextText = () => {
     if (!every) return t('manualOnly');
     const at = c.last_sync_at ? Date.parse(c.last_sync_at) + every * 60_000 : now;
