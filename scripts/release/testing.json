@@ -1,6 +1,6 @@
 {
-  "message": "Saree3 never moves a date by himself and late reminders reach WhatsApp; instant Done/Add; tasks by person; bigger objective text; Saree3 38 px; «ابدأ من هنا» one step; notifications-off line; giver told when a task reached nobody; one name each; plain errors with a ref; honest load failures; Saree3 chat never hangs; invites open the right store",
+  "message": "Saree3 never moves a date by himself and late reminders reach WhatsApp; instant Done/Add; tasks by person; bigger objective text; Saree3 38 px; «ابدأ من هنا» one step; notifications-off line; giver told when a task reached nobody; one name each; plain errors with a ref; honest load failures; Saree3 chat never hangs; invites open the right store; Home's activity list loads in under a second (was 2–23 s and sometimes failed)",
   "group": "5e4ac8d4-a061-491f-9e99-768b062df48f",
-  "at": "2026-12-01T08:34:45.505Z",
-  "commit": "f3316c39043dcb780b0b820ef85cfcd95297c878"
+  "at": "2026-12-01T13:08:42.626Z",
+  "commit": "3bea271e2351380437e5159ceaa4bcbc4f9db259"
 }
