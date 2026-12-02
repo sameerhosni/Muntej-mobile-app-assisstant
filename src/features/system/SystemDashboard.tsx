@@ -7,8 +7,9 @@ import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { router, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
-import { BellOff, ChevronLeft, ChevronRight, ClipboardList, ListTodo, Network, ShieldCheck, Sprout } from 'lucide-react-native';
-import { AppText, Card, IconBadge, LoadingCard } from '@/components/ui';
+import { useTranslation } from 'react-i18next';
+import { BellOff, ChevronLeft, ChevronRight, ClipboardList, ListTodo, Network, Settings, ShieldCheck, Sprout } from 'lucide-react-native';
+import { AppText, Card, IconBadge, IconButton, LoadingCard } from '@/components/ui';
 import { colors, radius, sizes, spacing } from '@/theme/tokens';
 import { useDirection } from '@/lib/i18n';
 import { intlTag } from '@/lib/i18n/locale';
@@ -146,6 +147,7 @@ type Tone = 'purpleTint' | 'primaryTint' | 'amberTint' | 'greenTint' | 'redTint'
 
 export function SystemDashboard() {
   const { t } = useScreenT(NS);
+  const { t: tr } = useTranslation();
   const { lang, isRTL } = useDirection();
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<Tab>('overview');
@@ -185,7 +187,7 @@ export function SystemDashboard() {
       {/* the band: which account this is, highlighted (owner: "to be highlighted by title") */}
       <View
         accessibilityRole="header"
-        style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.purple, borderRadius: radius.md, padding: spacing.lg, minHeight: sizes.touch }}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.purple, borderRadius: radius.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.lg, minHeight: sizes.touch }}
       >
         <ShieldCheck color={colors.onDark} size={20} />
         <AppText weight="extrabold" color="onDark" style={{ fontSize: 17, flex: 1 }}>
@@ -197,6 +199,10 @@ export function SystemDashboard() {
             {d ? t('updated', { time: new Date(d.at).toLocaleTimeString(intlTag(lang, 'ar-SA-u-ca-gregory-nu-latn', 'en-GB'), { hour: 'numeric', minute: '2-digit' }) }) : t('noAlerts')}
           </AppText>
         </View>
+        {/* the way to Settings and sign out (owner, 2 Dec 2026: "Where is logout or home") */}
+        <IconButton variant="glass" label={tr('settings.open')} onPress={() => router.push('/settings')}>
+          <Settings color={colors.onDark} size={20} />
+        </IconButton>
       </View>
 
       {/* Overview · Companies · Health */}
@@ -386,9 +392,9 @@ function Bars({ days, lang, todayLabel }: { days: { day: string; n: number }[]; 
           </View>
         ))}
       </View>
-      <View style={{ flexDirection: 'row', gap: 6 }}>
+      <View style={{ flexDirection: 'row', gap: 2 }}>
         {days.map((x, i) => (
-          <AppText key={x.day} variant="caption" color="textMuted" style={{ flex: 1, textAlign: 'center', fontSize: 10 }}>
+          <AppText key={x.day} variant="caption" color="textMuted" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ flex: 1, textAlign: 'center', fontSize: 9 }}>
             {i === days.length - 1 ? todayLabel : new Date(`${x.day}T12:00:00Z`).toLocaleDateString(intlTag(lang, 'ar-SA-u-ca-gregory-nu-latn', 'en-GB'), { weekday: 'short' })}
           </AppText>
         ))}

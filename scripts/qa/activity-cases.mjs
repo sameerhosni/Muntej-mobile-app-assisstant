@@ -62,10 +62,24 @@ export async function activityCases({ check, expect, sql, jwt, get, ids }) {
       const [row] = await sql(`begin; set local role authenticated; set local statement_timeout = '8s';
         select set_config('request.jwt.claims', '{"sub":"${user_id}","role":"authenticated"}', true);
         with t as materialized (select clock_timestamp() as t0), o as materialized (select public.system_overview() as v from t)
-        select o.v -> 'health' ->> 'jobs_run' as jobs, o.v -> 'totals' ->> 'companies' as companies, (extract(epoch from clock_timestamp() - t.t0) * 1000)::int as ms from t, o;`);
+        select o.v -> 'health' ->> 'jobs_run' as jobs, o.v -> 'totals' ->> 'companies' as companies, o.v -> 'totals' ->> 'active' as active, o.v -> 'totals' ->> 'invited' as invited, o.v -> 'totals' ->> 'open' as open, o.v -> 'totals' ->> 'tasks_7d' as tasks_7d, o.v -> 'totals' ->> 'tasks_prev_7d' as tasks_prev, (select sum((d ->> 'n')::int) from jsonb_array_elements(o.v -> 'per_day') d) as chart, o.v -> 'health' ->> 'alerts' as alerts, o.v -> 'companies' as list, (extract(epoch from clock_timestamp() - t.t0) * 1000)::int as ms from t, o;`);
       expect(row.ms < 4000, `took ${row.ms} ms`);
       const [h] = await sql("select count(*)::int n from (select start_time from cron.job_run_details order by runid desc limit 20000) x where start_time > now() - interval '24 hours'");
       expect(Number(row.companies) > 0 && Math.abs(Number(row.jobs) - h.n) <= 30, `jobs ${row.jobs}, should be about ${h.n}`);
+      // the owner, 2 Dec 2026: our test company and the Super account stay out of the numbers (counted apart from the function)
+      const ours = `'00000000-0000-4000-a000-000000000001', 'a0000000-0000-4000-b000-000000000001'`;
+      expect(!row.list.some((c) => ours.includes(c.id)), 'our own company is in the list');
+      const [w] = await sql(`select (select count(*) from public.profiles where not hidden and role <> 'super_admin' and status = 'active' and account_id not in (${ours}))::int active,
+        (select count(*) from public.profiles where not hidden and role <> 'super_admin' and status = 'pending' and account_id not in (${ours}))::int invited,
+        (select count(*) from public.tasks t left join public.profiles p on p.id = coalesce(t.assigner_id, t.owner_id) where t.status <> 'cancelled' and t.created_at > now() - interval '14 days' and t.created_at <= now() - interval '7 days' and (p.account_id is null or p.account_id not in (${ours})))::int prev,
+        (select count(*) from public.tasks t left join public.profiles p on p.id = coalesce(t.assigner_id, t.owner_id) where t.status <> 'cancelled' and (t.created_at at time zone 'Asia/Riyadh')::date > (now() at time zone 'Asia/Riyadh')::date - 7 and (p.account_id is null or p.account_id not in (${ours})))::int chart,
+        (select count(*) from public.tasks t join public.profiles p on p.id = coalesce(t.assigner_id, t.owner_id) where t.status in ('assigned', 'in_progress', 'blocked', 'returned', 'submitted') and p.account_id not in (${ours}) and exists (select 1 from public.profiles s where s.account_id = p.account_id and not s.hidden and s.role <> 'super_admin' and s.status in ('active', 'pending')))::int open,
+        (select count(*) from public.tasks t left join public.profiles p on p.id = coalesce(t.assigner_id, t.owner_id) where t.status <> 'cancelled' and t.created_at > now() - interval '7 days' and (p.account_id is null or p.account_id not in (${ours})))::int tasks,
+        (select count(*) from public.alerts a join public.profiles p on p.id = a.profile_id where a.delivered_at > now() - interval '24 hours' and p.account_id not in (${ours}))::int alerts,
+        (select count(*) from public.profiles p join public.alerts a on a.profile_id = p.id where a.delivered_at > now() - interval '24 hours' and p.account_id in (${ours}))::int our_alerts`);
+      expect(Number(row.invited) === w.invited && Number(row.open) === w.open && Number(row.tasks_prev) === w.prev && Number(row.chart) === w.chart, `invited ${row.invited} / ${w.invited}, open ${row.open} / ${w.open}, week before ${row.tasks_prev} / ${w.prev}, chart ${row.chart} / ${w.chart}`);
+      expect(Number(row.active) === w.active && Number(row.tasks_7d) === w.tasks, `people ${row.active} / ${w.active}, tasks ${row.tasks_7d} / ${w.tasks}`);
+      expect(Math.abs(Number(row.alerts) - w.alerts) <= 3, `alerts ${row.alerts}, should be ${w.alerts} (ours: ${w.our_alerts})`);
       return `${row.ms} ms, ${row.jobs} jobs`;
     });
 

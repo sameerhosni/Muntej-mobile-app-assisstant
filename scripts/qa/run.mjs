@@ -1308,6 +1308,63 @@ async function screens() {
       }
     });
 
+    // the owner, 2 Dec 2026, on the super admin's Home: "Where is logout or home", and «الخميس» broke onto two lines. The QA
+    // manager's own profile is answered as a super admin's in this page only (nothing is saved), on a 360 px phone.
+    await check('screens', 'The super admin’s Home has a gear to Settings and sign out, and one-line day names (360 px)', async () => {
+      const asSuper = async (r) => {
+        const res = await r.fetch();
+        const j = await res.json().catch(() => null);
+        if (!j || Array.isArray(j) || !j.role) return r.fulfill({ response: res });
+        return r.fulfill({ response: res, json: { ...j, role: 'super_admin' } });
+      };
+      let broken = false;
+      const numbers = (r) =>
+        broken
+          ? r.fulfill({ status: 500, json: { message: 'QA' } })
+          : r.fulfill({
+              json: {
+                at: new Date().toISOString(),
+                totals: { companies: 17, new_companies_7d: 2, idle_companies_7d: 14, active: 31, invited: 16, tasks_7d: 194, tasks_prev_7d: 24, open: 320, late: 67 },
+                per_day: ['2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02'].map((day, i) => ({ day, n: [7, 0, 3, 83, 21, 13, 67][i] })),
+                companies: [],
+                health: { alerts: 1, pushed: 1, wa_sent: 1, wa_failed: 0, reports: 1, jobs_run: 1, jobs_failed: 0 },
+              },
+            });
+      const profiles = /\/rest\/v1\/profiles\?/;
+      await page.setViewportSize({ width: 360, height: 800 });
+      await page.route(profiles, asSuper);
+      await page.route('**/rest/v1/rpc/system_overview', numbers);
+      try {
+        await page.goto('http://localhost:8099/01-home', { waitUntil: 'domcontentloaded', timeout: 120_000 });
+        await page.getByText('لوحة النظام').first().waitFor({ timeout: 60_000 });
+        await page.getByText('الخميس', { exact: true }).first().waitFor({ timeout: 30_000 });
+        const gear = page.getByRole('button', { name: 'افتح الإعدادات', exact: true }).first();
+        const box = await gear.boundingBox();
+        expect(box && box.width >= 44 && box.x >= 0 && box.x + box.width <= 360, `gear at ${JSON.stringify(box)}`);
+        const title = await page.getByText('لوحة النظام').first().boundingBox();
+        expect(title.height < 40 && title.x + title.width <= 360, `the title is cut or wrapped: ${JSON.stringify(title)}`);
+        for (const d of ['الخميس', 'الجمعة', 'السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'اليوم']) {
+          const l = page.getByText(d, { exact: true }).last();
+          const m = await l.evaluate((e) => ({ h: e.getBoundingClientRect().height, cut: e.scrollWidth > e.clientWidth + 1 }));
+          expect(m.h < 22 && !m.cut, `«${d}»: ${JSON.stringify(m)}`);
+        }
+        if (process.env.QA_SHOT) await page.screenshot({ path: process.env.QA_SHOT });
+        await gear.click();
+        await page.getByText('تسجيل خروج', { exact: true }).first().waitFor({ timeout: 30_000 });
+        // and when the numbers fail
+        broken = true;
+        await page.goto('http://localhost:8099/01-home', { waitUntil: 'domcontentloaded', timeout: 120_000 });
+        await page.getByText('لوحة النظام').first().waitFor({ timeout: 60_000 });
+        expect(await page.getByRole('button', { name: 'افتح الإعدادات', exact: true }).first().isVisible(), 'no gear when the numbers fail');
+        return 'gear, sign out, one line each';
+      } finally {
+        await page.unroute(profiles, asSuper);
+        await page.unroute('**/rest/v1/rpc/system_overview', numbers);
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto('http://localhost:8099/01-home', { waitUntil: 'domcontentloaded', timeout: 120_000 });
+      }
+    });
+
     // the owner, 5 Nov: "Everything takes time to be applied". The card sat on a spinner through every save; it must
     // answer the tap at once and only come back if the save fails (the save is held, then refused: nothing changes).
     await check('screens', 'A decision answers the tap at once, and comes back if the save fails', async () => {
