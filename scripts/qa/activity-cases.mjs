@@ -32,6 +32,10 @@ export async function activityCases({ check, expect, sql, jwt, get, ids }) {
       expect(ms < 500, `took ${line || plan.join(' ').slice(0, 300)}`);
       // security definer, so never inlined: the old rule's filter names them
       expect(!plan.some((l) => /can_see_task|is_manager_of/.test(l)), 'the read rule runs a heavy check per row again');
+      // (the reset company has none: one made here, cancelled so the job never picks it up)
+      const [own] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status) values ('QA own follow-up', '${QA_BOSS}', '${QA_BOSS}', 'cancelled') returning id`);
+      await sql(`insert into public.followups (task_id, recipient_id, scheduled_at, message, status) values ('${own.id}', '${QA_BOSS}', now(), 'QA', 'cancelled')`);
+      try {
       // what he should see, counted WITHOUT the rule under test (claims set, role not authenticated — R178), once per task
       const [want] = await sql(`begin; ${claims} with v as materialized (select t.id from public.tasks t where exists (select 1 from public.followups f where f.task_id = t.id) and public.can_see_task(t.id))
         select count(*)::int n from public.followups f join v on v.id = f.task_id;`);
@@ -47,6 +51,9 @@ export async function activityCases({ check, expect, sql, jwt, get, ids }) {
         await sql(`delete from public.tasks where id = '${t.id}'`);
       }
       return `${ms} ms, ${seen.n} follow-ups`;
+      } finally {
+        await sql(`delete from public.tasks where id = '${own.id}'`);
+      }
     });
 
     await check('activity', 'A new activity row is filed under its company by the database, whatever the caller sends', async () => {

@@ -55,7 +55,7 @@ export async function lateCases({ check, expect, fn, sql, ids }) {
 
     await check('late', 'An invited person who never opened the app: the giver hears the late task reached nobody', async () => {
       // its own invited person (the seed has none): no app, no phone, no settings row
-      const [inv] = await sql(`insert into public.profiles (account_id, full_name, role, status, manager_id) values ('${QA_ACCOUNT}', 'QA Invited Late', 'employee', 'pending', '${QA_BOSS}') returning id`);
+      const [inv] = await sql(`insert into public.profiles (account_id, full_name, role, status, manager_id, locale) values ('${QA_ACCOUNT}', 'QA Invited Late', 'employee', 'pending', '${QA_BOSS}', 'ar') returning id`);
       people.push(inv.id);
       const t = await task({ title: `فحص تأخير مدعو ${Date.now()}`, owner_id: inv.id, assigner_id: QA_BOSS, status: 'assigned', due_at: new Date(Date.now() - 60_000).toISOString() });
       const lines = await until(`select body_ar from public.alerts where task_id = '${t.id}' and profile_id = '${QA_BOSS}' and body_ar like '%ما عنده التطبيق%'`);

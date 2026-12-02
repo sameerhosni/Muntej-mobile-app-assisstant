@@ -73,7 +73,10 @@ globalThis.fetch = async (url, opts = {}) => {
   const limit = kind === 'functions' ? 170_000 : 75_000;
   const t0 = Date.now();
   try {
-    return await plainFetch(url, { ...opts, signal: opts.signal ?? AbortSignal.timeout(limit) });
+    // the limit covers the whole reply: the body is read here, so a cut one can't come back later as an empty success (R180)
+    const res = await plainFetch(url, { ...opts, signal: opts.signal ?? AbortSignal.timeout(limit) });
+    const body = await res.arrayBuffer();
+    return new Response([101, 204, 205, 304].includes(res.status) ? null : body, { status: res.status, statusText: res.statusText, headers: res.headers });
   } catch (e) {
     if (e?.name === 'TimeoutError') throw new Error(`no reply in ${limit / 1000} s: ${new URL(u).pathname}`);
     throw e;
@@ -203,7 +206,8 @@ const took = {};
  *  (from how long each check took last time) */
 function progress(area, name, pass, secs) {
   took[`${area}|${name}`] = secs;
-  const known = Object.entries(state.times ?? {}).filter(([k]) => runs(k.split('|')[0], k.slice(k.indexOf('|') + 1)));
+  // (one group only: the others' times say nothing)
+  const known = only ? [] : Object.entries(state.times ?? {}).filter(([k]) => runs(k.split('|')[0], k.slice(k.indexOf('|') + 1)));
   const left = known.filter(([k]) => !(k in took)).reduce((n, [, s]) => n + s, 0);
   const fails = results.filter((x) => !x.pass && !WARN_ONLY.has(x.area)).length;
   const line = `${results.length}${known.length ? `/${Math.max(known.length, results.length)}` : ''} · ${area} · ${fails} failed · ${Math.round((Date.now() - RUN_STARTED) / 60_000)} min so far${known.length ? ` · about ${Math.max(1, Math.round(left / 60))} min left` : ''}`;
@@ -215,9 +219,12 @@ function progress(area, name, pass, secs) {
   }
 }
 let blips = 0;
+let downInRow = 0;
 async function check(area, name, fn) {
   // the type checks run from the start beside everything: broken types stop the run in a couple of minutes
   if (early.broken && area !== 'code') throw new Error(early.broken);
+  // the network or the server is down: hours of waiting would prove nothing
+  if (downInRow >= 5) throw new Error('stopped: 5 checks in a row failed on the network or a busy server, even after a retry');
   if (!runs(area, name)) return void (reused.has(area) ? reusedChecks.push({ area, name }) : skipped.push({ area, name }));
   const t0 = Date.now();
   for (let attempt = 1; attempt <= 2; attempt++) {
@@ -226,6 +233,7 @@ async function check(area, name, fn) {
       if (attempt > 1) secondTry.push(name);
       ok(area, name, `${d ?? ''} (${Math.round((Date.now() - t0) / 100) / 10}s)${attempt > 1 ? ' · on the second try' : ''}`);
       blips = 0;
+      downInRow = 0;
       progress(area, name, true, Math.round((Date.now() - t0) / 1000));
       return;
     } catch (e) {
@@ -235,6 +243,7 @@ async function check(area, name, fn) {
         if (blip(m)) await new Promise((r) => setTimeout(r, ++blips >= 3 ? 60_000 : 15_000));
         continue;
       }
+      downInRow = blip(m) ? downInRow + 1 : 0;
       bad(area, name, m);
       progress(area, name, false, Math.round((Date.now() - t0) / 1000));
       return;
@@ -252,7 +261,14 @@ async function sql(query) {
     headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ query }),
   });
-  const out = await r.json().catch(() => ({}));
+  const text = await r.text();
+  let out;
+  try {
+    out = JSON.parse(text);
+  } catch {
+    if (r.ok) throw new Error(`sql: the reply is not readable: ${text.slice(0, 120)}`);
+    out = text.slice(0, 300);
+  }
   if (!r.ok) throw new Error(`sql ${r.status}: ${JSON.stringify(out).slice(0, 300)}`);
   return out;
 }
@@ -428,7 +444,7 @@ async function server() {
   });
   if (!JWT) return;
   // alone, before everything else: they must not measure this run's own load (789 ms once, 2 Dec 2026)
-  await activityCases({ check, expect, sql, jwt: JWT, get, ids: { QA_ACCOUNT, QA_BOSS } });
+  if (want('server') || want('cases') || want('tasks')) await activityCases({ check, expect, sql, jwt: JWT, get, ids: { QA_ACCOUNT, QA_BOSS } });
 
   await check('server', 'Saree3 chat answers a question', async () => {
     const r = await fn('muntej-chat', { message: 'وش المتأخر عند الفريق؟', source: 'text' }, JWT);
@@ -1111,14 +1127,14 @@ async function screens() {
         .filter(([, at]) => Date.now() - at > 10_000)
         .map(([r]) => `no answer from the network: ${r.method()} ${new URL(r.url()).pathname}`);
 
-    /** loaded AND quiet: no request of ours open for a second, no loader on screen; never "a text appeared" (late errors
+    /** loaded AND quiet: no request of ours open for a second, no spinner on screen (a progress BAR stays: it has no aria-valuemax); never "a text appeared" (late errors
      *  would slip by). At most `max` */
     const settled = async (max = 9000) => {
       const t0 = Date.now();
       let quietSince = 0;
       await page.waitForTimeout(700);
       while (Date.now() - t0 < max) {
-        const busy = inFlight.size > 0 || (await page.evaluate(() => !!document.querySelector('[role="progressbar"]') || (document.body.innerText ?? '').trim().length < 20).catch(() => true));
+        const busy = inFlight.size > 0 || (await page.evaluate(() => !!document.querySelector('[role="progressbar"][aria-valuemax]') || (document.body.innerText ?? '').trim().length < 20).catch(() => true));
         if (busy) quietSince = 0;
         else if (!quietSince) quietSince = Date.now();
         else if (Date.now() - quietSince >= 1000) return;
@@ -1482,6 +1498,7 @@ async function screens() {
     for (const route of ROUTES)
       await check('screens', `Open ${route}`, async () => {
         errors.length = 0;
+        inFlight.clear();
         await page.goto(`http://localhost:8099${route}`, { waitUntil: 'domcontentloaded', timeout: 120_000 });
         await settled();
         const text = await page.evaluate(() => document.body.innerText || '');
@@ -1499,6 +1516,7 @@ async function screens() {
     for (const route of ['/01-home', '/38-tasks', '/04-decisions', '/18-alerts', '/17-summaries', '/39-team', '/53-profile', '/settings'])
       await check('hindi', `Open ${route} in Hindi`, async () => {
         errors.length = 0;
+        inFlight.clear();
         await page.goto(`http://localhost:8099${route}`, { waitUntil: 'domcontentloaded', timeout: 120_000 });
         await settled(12_000);
         const text = await page.evaluate(() => document.body.innerText || '');
@@ -1874,7 +1892,9 @@ if (clean && !only && !crashed) {
     else if (firstAreas.has(a)) state.streak[a] = (state.streak[a] ?? 0) + 1;
   }
 }
-state.times = { ...(state.times ?? {}), ...took };
+// a renamed or removed check is not «left» on every later run
+const still = new Set([...skipped, ...reusedChecks].map((c) => `${c.area}|${c.name}`));
+state.times = { ...Object.fromEntries(Object.entries(state.times ?? {}).filter(([k]) => only || crashed || still.has(k))), ...took };
 state.last = {
   commit: HEAD,
   at: new Date().toISOString(),

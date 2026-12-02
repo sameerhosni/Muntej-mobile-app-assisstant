@@ -88,11 +88,20 @@ export async function taskCases({ check, expect, fn, sql, jwt, ids, jwtFor, rpc,
       const [t] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status) values ('QA lock task', '${them.id}', '${QA_BOSS}', 'assigned') returning id, title`);
       try {
         const [d] = await sql(`insert into public.decisions (task_id, manager_id, requested_by, type, title) values ('${t.id}', '${QA_BOSS}', '${them.id}', 'priority_question', 'QA lock') returning id`);
+        let answering = true;
         const answer = sql(`update public.decisions set recommendation = 'x' where id = '${d.id}';
-          select pg_sleep(6); update public.tasks set updated_at = now() where id = '${t.id}'; select 1 as ok`).then(() => null, (e) => String(e.message ?? e));
-        await new Promise((ok) => setTimeout(ok, 2000));
+          select pg_sleep(15); update public.tasks set updated_at = now() where id = '${t.id}'; select 1 as ok`).then(() => null, (e) => String(e.message ?? e)).finally(() => (answering = false));
+        // the answer really holds the decision now (no key: what an update takes), or this proves nothing
+        let held = false;
+        for (let i = 0; i < 12 && !held; i++) {
+          held = !(await sql(`select id from public.decisions where id = '${d.id}' for no key update skip locked`)).length;
+          if (!held) await new Promise((ok) => setTimeout(ok, 300));
+        }
+        expect(held && answering, 'the answer never held the decision: nothing was proved');
         const saved = await sql(`select public.save_task_translation('${t.id}', 'ar', '{"title": "QA lock task"}', '{"title": "مهمة فحص القفل"}')`).then(() => null, (e) => String(e.message ?? e));
+        const overlapped = answering;
         const answered = await answer;
+        expect(overlapped, 'the translation came after the answer: nothing was proved');
         expect(!saved && !answered, `translation: ${saved ?? 'ok'} · answer: ${answered ?? 'ok'}`);
         const [now] = await sql(`select translations -> 'ar' ->> 'title' tr from public.tasks where id = '${t.id}'`);
         expect(!!now.tr, 'the translation was not saved');
