@@ -67,7 +67,7 @@ export async function inviteCases({ check, expect, fn, sql, jwt, ids, jwtFor, rp
       return 'refused';
     });
     // the owner, 2 Dec 2026: "let supermuntej to login using otp to be received in my email" (no password). Judged on a
-    // QA username, never the real one; the emails go to Resend's own test address. (one address's calls: 8 of 20 / 15 min)
+    // QA username, never the real one; the emails go to Resend's own test address. (one address's calls: at most 13 of 20 / 15 min)
     await check('invites', 'The staff sign-in needs only the emailed code: wrong codes are capped across codes, nothing shows the email', async () => {
       const NAME = 'qa-staff';
       const clear = () => sql(`delete from public.super_logins where username = '${NAME}'; delete from public.auth_attempts where key like 'admin:${NAME}%' or key like 'admin-day:${NAME}%' or key like 'admin-verify:${NAME}%' or key like 'admin-verify-day:${NAME}%'`);
@@ -96,6 +96,13 @@ export async function inviteCases({ check, expect, fn, sql, jwt, ids, jwtFor, rp
         expect(/401/.test((await verify('483920')).message ?? ''), 'a used code signed in again');
         const [log] = await sql(`select count(*)::int n from public.activity_log a join public.profiles p on p.id = a.actor_id where a.action = 'admin_login' and p.user_id = '${user_id}' and a.created_at >= '${since}'`);
         expect(log.n === 1, `${log.n} sign-in rows`);
+        // sent together: only the compared ones stay counted
+        await setCode('483923');
+        const burst = await Promise.all(['000001', '000002', '000003', '000004', '000005'].map(verify));
+        const compared = burst.filter((b) => /401/.test(b.message ?? '')).length;
+        expect(compared >= 1 && burst.every((b) => /401|429/.test(b.message ?? '')), `together: ${burst.map((b) => b.message ?? 'in').join(' / ')}`);
+        expect((await counted()) === compared, `${await counted()} counted, ${compared} compared`);
+        await sql(`delete from public.auth_attempts where key like 'admin-verify%:${NAME}%'`);
         // wrong tries count across codes: a new code doesn't give new ones
         await setCode('483921');
         expect(/401/.test((await verify('000000')).message ?? ''), 'a wrong code was not refused');

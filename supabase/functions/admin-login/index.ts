@@ -24,15 +24,33 @@ function same(a: string, b: string) {
   return d === 0;
 }
 
-/** is any of these counters full? Reading never counts (a refused call must not extend the wait) */
-async function full(admin: SupabaseClient, limits: [key: string, max: number, minutes: number][]) {
+const WAIT = 'Too many tries, try again in an hour';
+
+/** Counts this call on every limit, or refuses it. Written first and counted after, so calls sent together can't all slip
+ *  under a limit; a refused call takes its own rows back, so it never extends the wait (R182). → undo() */
+async function countCall(admin: SupabaseClient, limits: [key: string, max: number, minutes: number][]) {
+  // this call's own moment, to the microsecond, so it deletes only its own rows
+  const at = new Date().toISOString().replace('Z', `${String(Math.floor(Math.random() * 1000)).padStart(3, '0')}Z`);
+  const keys = limits.map(([key]) => key);
+  const undo = async () => {
+    const { error } = await admin.from('auth_attempts').delete().in('key', keys).eq('at', at);
+    if (error) console.error('admin-login: a counted call could not be taken back', error.message);
+  };
+  const { error: notCounted } = await admin.from('auth_attempts').insert(keys.map((key) => ({ key, at })));
+  if (notCounted) throw new HttpError(500, 'Could not check the limit');
   for (const [key, max, minutes] of limits) {
     const since = new Date(Date.now() - minutes * 60_000).toISOString();
     const { count, error } = await admin.from('auth_attempts').select('key', { count: 'exact', head: true }).eq('key', key).gte('at', since);
-    if (error) throw new HttpError(500, 'Could not check the limit');
-    if ((count ?? 0) >= max) return true;
+    if (error || count === null) {
+      await undo();
+      throw new HttpError(500, 'Could not check the limit');
+    }
+    if (count > max) {
+      await undo();
+      throw new HttpError(429, WAIT);
+    }
   }
-  return false;
+  return undo;
 }
 
 /** what start always answers: no email in it, not even a masked one (apps before 2 Dec 2026 print `to`) */
@@ -79,15 +97,12 @@ serve(async (req) => {
   }
 
   if (!username) throw new HttpError(400, 'Enter your username');
-  const WAIT = 'Too many tries, try again in an hour';
-  if (await full(admin, [[`admin-ip:${ip}`, 20, 15]])) throw new HttpError(429, WAIT);
-  await admin.from('auth_attempts').insert({ key: `admin-ip:${ip}` });
+  await countCall(admin, [[`admin-ip:${ip}`, 20, 15]]);
   const { data: row } = await admin.from('super_logins').select('*').eq('username', username).maybeSingle();
 
   if (body.action === 'start') {
     // 6 codes in 15 minutes from one address, 60 a day in all: the inbox is never flooded
-    if (await full(admin, [[`admin:${username}:${ip}`, 6, 15], [`admin-day:${username}`, 60, 1440]])) throw new HttpError(429, WAIT);
-    await admin.from('auth_attempts').insert([{ key: `admin:${username}:${ip}` }, { key: `admin-day:${username}` }]);
+    await countCall(admin, [[`admin:${username}:${ip}`, 6, 15], [`admin-day:${username}`, 60, 1440]]);
     if (!row) return json(SENT);
     const code = newPin();
     const { error } = await admin
@@ -109,11 +124,7 @@ serve(async (req) => {
     if (!row?.code_hash || !row.code_expires_at || Date.parse(row.code_expires_at) < Date.now() || row.code_tries >= 5)
       throw new HttpError(401, 'That code has expired, sign in again');
     // across codes: a new code never gives new tries (100 a day in all, of 900,000 codes)
-    if (await full(admin, [[`admin-verify:${username}:${ip}`, 10, 60], [`admin-verify-day:${username}`, 100, 1440]])) throw new HttpError(429, WAIT);
-    const tryKeys = [`admin-verify:${username}:${ip}`, `admin-verify-day:${username}`];
-    const at = new Date().toISOString();
-    const { error: notCounted } = await admin.from('auth_attempts').insert(tryKeys.map((key) => ({ key, at })));
-    if (notCounted) throw new HttpError(500, 'Could not check the limit');
+    const undo = await countCall(admin, [[`admin-verify:${username}:${ip}`, 10, 60], [`admin-verify-day:${username}`, 100, 1440]]);
     // the try is taken before the code is compared, so tries sent together never get more than 5
     const { data: taken } = await admin
       .from('super_logins')
@@ -122,10 +133,13 @@ serve(async (req) => {
       .eq('code_hash', row.code_hash)
       .eq('code_tries', row.code_tries)
       .select('username');
-    if (!taken?.length) throw new HttpError(429, 'Too many tries, wait a minute');
+    if (!taken?.length) {
+      await undo(); // another call took this try: this code was never compared
+      throw new HttpError(429, WAIT);
+    }
     if (!same(row.code_hash, await sha256(`${username}:${String(body.code ?? '').replace(/\D/g, '')}`))) throw new HttpError(401, 'That code is not right');
     // a right code is not a wrong try
-    await admin.from('auth_attempts').delete().in('key', tryKeys).eq('at', at);
+    await undo();
     // one sign-in per code
     const { data: used } = await admin
       .from('super_logins')
