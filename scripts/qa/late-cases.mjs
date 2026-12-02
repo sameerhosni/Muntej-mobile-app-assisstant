@@ -28,6 +28,9 @@ export async function lateCases({ check, expect, fn, sql, ids }) {
     }
     return [];
   };
+  // the same result at any hour, on Friday and in prayer times (R177)
+  const [prefs] = await sql(`select quiet_hours from public.notification_prefs where profile_id = '${them.id}'`);
+  await sql(`update public.notification_prefs set quiet_hours = '{"enabled": false}'::jsonb where profile_id = '${them.id}'`);
   try {
     await check('late', 'The minute a task passes its due time, the doer is reminded and the giver told', async () => {
       const t = await task({ title: `QA late now ${Date.now()}`, owner_id: them.id, assigner_id: QA_BOSS, status: 'assigned', due_at: new Date(Date.now() - 60_000).toISOString() });
@@ -154,6 +157,7 @@ export async function lateCases({ check, expect, fn, sql, ids }) {
       return 'one message, reasons kept';
     });
   } finally {
+    await sql(`update public.notification_prefs set quiet_hours = ${prefs?.quiet_hours ? `'${JSON.stringify(prefs.quiet_hours)}'::jsonb` : 'null'} where profile_id = '${them.id}'`);
     if (made.length) {
       const list = made.map((x) => `'${x}'`).join(',');
       await sql(`delete from public.alerts where task_id in (${list})`);

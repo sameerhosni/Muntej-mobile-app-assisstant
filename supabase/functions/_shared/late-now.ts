@@ -76,19 +76,6 @@ export async function giverLine(admin: SupabaseClient, taskId: string, dueAt: st
   return !!data?.length;
 }
 
-/** a task finished, sent for review or cancelled while its line was waiting: there is nothing to tell any more */
-export async function dropClosedLines(admin: SupabaseClient, nowIso: string) {
-  const { data } = await admin
-    .from('alerts')
-    .select('id, task:tasks(status)')
-    .eq('kind', 'task_late')
-    .like('dedupe_key', 'late:%')
-    .is('delivered_at', null)
-    .gte('created_at', new Date(Date.parse(nowIso) - 86_400_000).toISOString());
-  const gone = ((data ?? []) as unknown as { id: string; task: { status: string } | null }[]).filter((a) => !a.task || ['done', 'submitted', 'cancelled'].includes(a.task.status)).map((a) => a.id);
-  if (gone.length) await admin.from('alerts').update({ delivered_at: nowIso, read_at: nowIso }).in('id', gone);
-}
-
 type T = { id: string; title: string; owner_id: string | null; assigner_id: string | null; due_at: string; status: string };
 type P = { id: string; full_name: string | null; full_name_ar: string | null; manager_id: string | null; status: string; hidden: boolean | null };
 

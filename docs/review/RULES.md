@@ -661,6 +661,9 @@ Last updated: 2026-11-09.
 ### R155 · Saree3 looks formal: the Muntej mark, calm motion, status never by colour alone
 - **Why:** 19 Nov, owner: "Change Saree3 to be more formal to fit with big clients" (picked option 2: the mark, no face). The cartoon robot hopped, waved, cried and threw confetti on every screen.
 - **Check:** `Munti.tsx` draws only the orb, the bolt (R157), ring and status sign; no face, arms, tears or confetti; the only motion is a slow breathe or one glow, and none with reduce motion. Each status has its own sign as well as its colour. Nothing drawn on top of the mark (like the floating button's count badge) may cover the sign. QA: «Saree3 is the formal Muntej mark».
+### R177 · A QA check of anything quiet hours can hold sets the person's quiet hours itself
+- **Why:** 2 Dec 2026, reviewer: the late-reminder checks would fail at night, on Friday and in prayer times, because the QA people have the default quiet hours.
+- **Check:** such a check switches quiet hours off (or to what it tests) and restores them in `finally`, so it gives the same result at any hour.
 ### R176 · A reason not to send counts only what happened after the moment, and every hold or skip corrects the line already queued
 - **Why:** 2 Dec 2026, reviewer (withdrawing an ACCEPT): «استلمت» an hour before the due time swallowed the due-time reminder, a message 10 minutes before it counted as the reminder, and a reminder held for quiet hours left the giver reading «أذكّره الحين».
 - **Check:** "answered recently" / "already planned" look only at or after the moment announced. Every hold, skip or close of a reminder re-words (or drops) the line queued about it, in one update with its release.

@@ -12,7 +12,7 @@ import { titleIn, translationPending } from '../_shared/task-text.ts';
 import { deliverPending, followupHold, loadPrefs, quietUntil } from '../_shared/notify.ts';
 import { ACTION_TEMPLATE, inWindow, pend, rtl, waConfigured, waList, waTemplate } from '../_shared/wa.ts';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
-import { arTasks, dropClosedLines, dueText, giverLine, lateCardWa, lateNowText, planLateNow } from '../_shared/late-now.ts';
+import { arTasks, dueText, giverLine, lateCardWa, lateNowText, planLateNow } from '../_shared/late-now.ts';
 import { shortTitle } from '../_shared/wa-actions.ts';
 
 serve(async (req) => {
@@ -322,7 +322,6 @@ serve(async (req) => {
     sentCount += r.sent;
     skipped += r.skipped;
   }
-  await dropClosedLines(admin, now.toISOString());
   // every new alert (assignments, reviews, decisions, changes, team alerts) goes out from here too
   const alerts = await deliverPending(admin).catch((e) => {
     console.error('alert delivery failed', e);

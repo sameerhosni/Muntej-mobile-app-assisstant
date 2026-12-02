@@ -274,11 +274,26 @@ export const askedWhat = (a: { dedupe_key?: string | null }) => /^ask:[0-9a-f-]+
  * Sends every alert not delivered yet (created in the last 24 h, not waiting for quiet hours).
  * `only` limits it to some alert ids; `ignoreQuiet` sends even in quiet hours (the "Send me a test" button).
  */
+/** a task finished, sent for review or cancelled while its line was waiting: there is nothing to tell any more */
+async function dropClosedLines(admin: SupabaseClient, nowIso: string) {
+  const { data } = await admin
+    .from('alerts')
+    .select('id, task:tasks(status)')
+    .eq('kind', 'task_late')
+    .like('dedupe_key', 'late:%')
+    .is('delivered_at', null)
+    .gte('created_at', new Date(Date.parse(nowIso) - 86_400_000).toISOString());
+  const gone = ((data ?? []) as unknown as { id: string; task: { status: string } | null }[]).filter((a) => !a.task || ['done', 'submitted', 'cancelled'].includes(a.task.status)).map((a) => a.id);
+  if (gone.length) await admin.from('alerts').update({ delivered_at: nowIso, read_at: nowIso }).in('id', gone);
+}
+
 export async function deliverPending(
   admin: SupabaseClient,
   opts: { only?: string[]; ignoreQuiet?: boolean } = {},
 ): Promise<{ pushed: number; held: number; off: number; whatsapped: number; batched: number }> {
   const now = new Date();
+  // (every path that delivers drops them first, not only the minute job)
+  await dropClosedLines(admin, now.toISOString());
   let q = admin
     .from('alerts')
     .select('id, profile_id, kind, subject_id, task_id, title, body, title_ar, body_ar, dedupe_key')
