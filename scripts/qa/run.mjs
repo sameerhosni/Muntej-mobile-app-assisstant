@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 // Muntej QA — the check that runs before every update is published (owner, 28 Oct: "create a tool to test any
 // enhancement before applying it, tell you the bugs, fix, and loop until everything is correct").
 //   node scripts/qa/run.mjs            everything
@@ -1593,6 +1594,27 @@ async function screens() {
       await page.screenshot({ path: join(OUT, 'flow_idea.png') });
       return 'sent and thanked';
     });
+    // owner, 2 Dec 2026: "I need to open new chat for new subject"
+    await check('flows', 'Chat: ＋ starts clean, «محادثاتي» opens the old one', async () => {
+      errors.length = 0;
+      const c = randomUUID();
+      const word = `QA chat ${Date.now().toString(36)}`;
+      await sql(`insert into public.chats (id, profile_id) values ('${c}', '${QA_BOSS}'); insert into public.chat_messages (profile_id, chat_id, role, content) values ('${QA_BOSS}', '${c}', 'user', '${word}')`);
+      try {
+        await page.goto('http://localhost:8099/02-capture?mode=text', { waitUntil: 'domcontentloaded' });
+        await page.getByText(word).first().waitFor({ timeout: 25_000 });
+        await page.getByLabel('محادثة جديدة', { exact: true }).first().click();
+        await page.getByText('كمّل آخر محادثة', { exact: false }).first().waitFor({ timeout: 10_000 });
+        await page.getByLabel(/^محادثاتي/).first().click();
+        await page.waitForTimeout(1500);
+        await page.getByText(word).last().click();
+        await page.getByText('هلا', { exact: false }).first().waitFor({ state: 'detached', timeout: 10_000 });
+        expect(!errors.length, errors.slice(0, 3).join('\n'));
+        return 'new, then back';
+      } finally {
+        await sql(`delete from public.chats where id = '${c}'`);
+      }
+    });
     await check('flows', 'Customize Home: preview and switch', async () => {
       errors.length = 0;
       await page.goto('http://localhost:8099/58-home-sections', { waitUntil: 'domcontentloaded' });
@@ -1714,7 +1736,7 @@ if (JWT && (want('server') || want('cases') || want('tasks'))) {
   await dateCases({ check, expect, fn, sql, jwt: JWT, jwtFor, rpc, ids: { QA_ACCOUNT, QA_BOSS, QA_PHONE } });
   await activityCases({ check, expect, sql, jwt: JWT, get, ids: { QA_ACCOUNT, QA_BOSS } });
   await lateCases({ check, expect, fn, sql, ids: { QA_ACCOUNT, QA_BOSS } });
-  await chatCases({ check, expect, fn, sql, jwt: JWT, ids: { QA_ACCOUNT, QA_BOSS, QA_PHONE } });
+  await chatCases({ check, expect, fn, sql, rpc, jwt: JWT, ids: { QA_ACCOUNT, QA_BOSS, QA_PHONE } });
 }
 if (JWT && (want('server') || want('cases') || want('invites'))) {
   await inviteCases({ check, expect, fn, sql, jwt: JWT, jwtFor, rpc, ids: { QA_ACCOUNT, QA_BOSS } });

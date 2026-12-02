@@ -37,7 +37,7 @@ export function ChatList({ open, onClose, rows, loading, error, onRetry, current
 
   return (
     <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable onPress={onClose} accessibilityLabel={t('close')} style={{ flex: 1, backgroundColor: 'rgba(11,27,63,0.35)', justifyContent: 'flex-end' }}>
+      <Pressable onPress={onClose} accessibilityLabel={t('close')} style={{ flex: 1, backgroundColor: colors.scrim, justifyContent: 'flex-end' }}>
         <Pressable
           style={{
             backgroundColor: colors.surface,

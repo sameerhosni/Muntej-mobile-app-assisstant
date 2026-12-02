@@ -12,8 +12,8 @@
 // RecurringCard to confirm. Task cards show the estimate and Muntej's predicted finish.
 import { InviteLinkCard, type InviteLinkPayload } from '@/features/invite/InviteLinkCard';
 import { intlTag } from '@/lib/i18n/locale';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
@@ -21,7 +21,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronLeft, Plus, X } from 'lucide-react-native';
 import { TourTarget } from '@/features/walkthrough/TourTarget';
 import { ChatList } from '@/features/chat/ChatList';
-import { asksNewChat, chatToOpen, dayKey, newChatId, refuseCard, useChats, type ChatRow } from '@/features/chat/chats';
+import { asksNewChat, chatToOpen, dayKey, FRESH_AFTER_MS, newChatId, refuseCard, useChats, type ChatRow } from '@/features/chat/chats';
 import { AppText, BrandSymbol, IconButton, Screen } from '@/components/ui';
 import { colors, radius, shadows, sizes, spacing } from '@/theme/tokens';
 import { useDirection } from '@/lib/i18n';
@@ -140,16 +140,6 @@ export default function CaptureScreen() {
   );
 }
 
-function Maybe({ target, children }: { target: boolean; children: ReactNode }) {
-  return target ? (
-    <TourTarget id="chat.new" style={{ flex: 1, minWidth: 0 }}>
-      {children}
-    </TourTarget>
-  ) : (
-    <View style={{ flex: 1, minWidth: 0 }}>{children}</View>
-  );
-}
-
 function MuntejChatScreen() {
   const { t } = useScreenT(NS);
   const { t: tg } = useTranslation();
@@ -169,10 +159,14 @@ function MuntejChatScreen() {
   // ── which chat ─────────────────────────────────────────────────────────────
   const [chatId, setChatId] = useState<string | null>(null);
   const chatRef = useRef<string | null>(null);
+  /** when this chat was put on screen: one opened from the list on purpose stays, however old */
+  const shownAt = useRef(0);
+  const lastMsgAt = useRef(0);
   const [limit, setLimit] = useState(CHAT_PAGE);
   const [listOpen, setListOpen] = useState(false);
   const showChat = (id: string) => {
     chatRef.current = id;
+    shownAt.current = Date.now();
     setChatId(id);
     setLimit(CHAT_PAGE);
   };
@@ -260,6 +254,8 @@ function MuntejChatScreen() {
       if (!content) return;
       setNotice(null);
       let f = focusOverride !== undefined ? focusOverride : focusTaskId;
+      // left open overnight: the first message starts clean, as opening it does
+      if (f === null && isAway()) startNew();
       let inChat = chatRef.current ?? (await opening.current) ?? newChatId();
       // «موضوع جديد: …» starts a new chat; the rest is its first message
       const rest = asksNewChat(content);
@@ -450,6 +446,21 @@ function MuntejChatScreen() {
     showChat(id);
   };
 
+  /** this chat has been left for longer than FRESH_AFTER_MS (an empty one is already clean) */
+  function isAway() {
+    return lastMsgAt.current > 0 && Date.now() - Math.max(lastMsgAt.current, shownAt.current) > FRESH_AFTER_MS;
+  }
+  // back to the app with the chat still open from last night
+  const calm = useRef(false);
+  calm.current = !focusTaskId && !pending && voice === 'idle';
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active' && calm.current && isAway()) openFor(null);
+    });
+    return () => sub.remove();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // ── leaving ────────────────────────────────────────────────────────────────
   // opened from Home → go back; opened directly (deep link / web refresh) → land on Home
   const leave = () => (router.canGoBack() ? router.back() : router.replace('/01-home'));
@@ -460,6 +471,7 @@ function MuntejChatScreen() {
 
   // ── task cards ─────────────────────────────────────────────────────────────
   const messages = chat.data?.messages ?? [];
+  lastMsgAt.current = messages.length ? Date.parse(messages[messages.length - 1].created_at) : 0;
   const liveTasks = chat.data?.tasks ?? {};
   const refused = (id: string) => !!rejected[id] || !!messages.find((x) => x.id === id)?.refused_at;
   const expired = (id: string) => Date.now() - Date.parse(messages.find((x) => x.id === id)?.created_at ?? '') > CARD_MS;
@@ -683,8 +695,8 @@ function MuntejChatScreen() {
             }}
           />
         </Pressable>
-        {/* Saree3 lights up ＋ when he announces it (FEATURE_PLACES new_chat); in an empty chat, the title (there is no ＋) */}
-        <Maybe target={empty}>
+        {/* Saree3 lights this up when he announces it (FEATURE_PLACES new_chat) */}
+        <TourTarget id="chat.new" style={{ flex: 1, minWidth: 0 }}>
         <Pressable
           onPress={() => {
             void chats.refetch();
@@ -707,13 +719,11 @@ function MuntejChatScreen() {
             <ChevronDown color={empty ? colors.textMuted : colors.primary} size={14} strokeWidth={2.4} />
           </View>
         </Pressable>
-        </Maybe>
+        </TourTarget>
         {!empty && (
-          <TourTarget id="chat.new">
-            <IconButton label={t('newChat')} onPress={() => startNew()}>
-              <Plus color={colors.primary} size={22} strokeWidth={2.4} />
-            </IconButton>
-          </TourTarget>
+          <IconButton label={t('newChat')} onPress={() => startNew()}>
+            <Plus color={colors.primary} size={22} strokeWidth={2.4} />
+          </IconButton>
         )}
         <IconButton label={t('close')} onPress={close}>
           <X color={colors.text} size={20} strokeWidth={1.9} />

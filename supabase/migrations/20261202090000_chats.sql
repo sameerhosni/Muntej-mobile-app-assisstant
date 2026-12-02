@@ -128,7 +128,10 @@ set search_path = ''
 as $$
   select c.id, c.kind, c.title, m.created_at,
          coalesce(m.role = 'assistant' and m.refused_at is null and m.created_at > now() - interval '24 hours'
-           and m.payload ?| array['confirm_update', 'org_proposal', 'objective_proposal', 'bulk_proposal', 'recurring_proposal', 'people_choice', 'duplicate', 'team_draft'], false)
+           and (m.payload ?| array['confirm_update', 'org_proposal', 'objective_proposal', 'bulk_proposal', 'recurring_proposal', 'people_choice', 'duplicate']
+             -- confirmed on its own screen (or on WhatsApp), with no message here
+             or exists (select 1 from public.team_drafts d where d.id::text = m.payload -> 'team_draft' ->> 'id' and d.status = 'draft')
+             or (m.payload ? 'confirm_delete' and exists (select 1 from public.tasks t where t.id::text = m.payload ->> 'id' and t.status not in ('done', 'cancelled')))), false)
     from public.chats c
     join lateral (select x.role, x.payload, x.created_at, x.refused_at from public.chat_messages x
                    where x.chat_id = c.id order by x.created_at desc limit 1) m on true
@@ -169,6 +172,14 @@ $$;
 revoke all on function public.chat_fresh(uuid) from public, anon, authenticated;
 grant execute on function public.chat_fresh(uuid) to service_role;
 
+-- (before the split: it decides whose WhatsApp messages move)
+insert into public.features (key, audience, released_at, testing, title, title_ar, benefit, benefit_ar, sort) values
+  ('new_chat', 'all', now(), true, 'A new chat for every subject',
+   'محادثة جديدة لكل موضوع',
+   'Tap the title at the top of the chat: start a new one for a new subject, or open an older one.',
+   'اضغط العنوان فوق في المحادثة: ابدأ محادثة جديدة لموضوع جديد، أو افتح محادثة قديمة.', -36)
+on conflict (key) do nothing;
+
 -- ── the thread people already have: split, nothing deleted ──
 do $$
 declare
@@ -178,17 +189,20 @@ declare
   wa_chat uuid;
   prev_at timestamptz;
   prev_wa boolean;
+  own_wa boolean;
   is_wa boolean;
   target uuid;
 begin
   for m in select id, profile_id, role, content, action, payload, created_at from public.chat_messages order by profile_id, created_at, id loop
     if m.profile_id is distinct from seat then
       seat := m.profile_id; app_chat := null; wa_chat := null; prev_at := null; prev_wa := false;
+      -- WhatsApp has its own chat for testers only (R69): everyone else's next WhatsApp turn reads the app thread, so theirs stays
+      own_wa := public.feature_on_for('new_chat', seat);
     end if;
     -- a WhatsApp tap's result was saved without its tag: it follows a WhatsApp message within 10 minutes
-    is_wa := coalesce(m.payload ->> 'channel' = 'whatsapp', false)
+    is_wa := own_wa and (coalesce(m.payload ->> 'channel' = 'whatsapp', false)
       or (m.role = 'assistant' and prev_wa and m.created_at - prev_at < interval '10 minutes'
-          and m.payload ?| array['org_done', 'objective_done', 'bulk_done', 'recurring_done', 'undo_done']);
+          and m.payload ?| array['org_done', 'objective_done', 'bulk_done', 'recurring_done', 'undo_done']));
     if is_wa then
       if wa_chat is null then
         insert into public.chats (profile_id, kind, created_at, last_at) values (seat, 'whatsapp', m.created_at, m.created_at) returning id into wa_chat;
@@ -221,10 +235,3 @@ end;
 $$;
 
 alter publication supabase_realtime add table public.chats;
-
-insert into public.features (key, audience, released_at, testing, title, title_ar, benefit, benefit_ar, sort) values
-  ('new_chat', 'all', now(), true, 'A new chat for every subject',
-   'محادثة جديدة لكل موضوع',
-   'Tap ＋ at the top of the chat to start clean. Tap the title to find your older chats.',
-   'اضغط ＋ فوق في المحادثة وابدأ موضوع جديد نظيف. واضغط العنوان تلقى محادثاتك القديمة.', -36)
-on conflict (key) do nothing;

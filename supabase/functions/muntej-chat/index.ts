@@ -299,9 +299,10 @@ type TaskRow = {
   created_at: string;
   updated_at: string;
   objective_id: string | null;
+  translations: Record<string, { title?: string } | null> | null;
 };
 const TASK_COLS =
-  'id, title, owner_id, helper_id, assigner_id, status, priority, due_at, definition_of_done, budget, goal, estimate_hours, closed_at, created_at, updated_at, objective_id';
+  'id, title, owner_id, helper_id, assigner_id, status, priority, due_at, definition_of_done, budget, goal, estimate_hours, closed_at, created_at, updated_at, objective_id, translations';
 
 type ObjectiveRow = {
   id: string;
@@ -1544,6 +1545,34 @@ serve(async (req) => {
     }
   }
 
+  // the task this chat is about, or one the message names (a whole word of its title in any language, «و»/«ال» stripped).
+  // Anything else is the model's guess: a new chat never acts on it without asking (reviewer, 2 Dec 2026, R173)
+  const wordsOf = (x: string) =>
+    x
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .split(/\s+/)
+      .map((w) => (w.length > 4 ? w.replace(/^و?(?:ال|لل|ل)/, '') : w).replace(/^و(?=\p{L}{3})/u, ''))
+      .filter((w) => w.length > 2);
+  const said = new Set(wordsOf(message));
+  const meant = (t: TaskRow) =>
+    t.id === focus?.id ||
+    t.id === lastTurnTaskId ||
+    recentIds.includes(t.id) ||
+    [t.title, ...Object.values(t.translations ?? {}).map((x) => x?.title ?? '')].some((title) => wordsOf(title).some((w) => said.has(w)));
+  let unsure = false;
+  if (parsed.action === 'status' && parsed.status_change && !focus) {
+    const t = taskById.get(parsed.status_change.task_id);
+    if (t && !meant(t)) {
+      unsure = true;
+      parsed.action = 'none';
+      parsed.candidates = [t.id, ...open.filter((x) => x.owner_id === profileId && x.id !== t.id).map((x) => x.id)].slice(0, 3);
+      parsed.reply = ar0 ? 'أي مهمة تقصد؟' : 'Which task do you mean?';
+      parsed.suggestions = [];
+      parsed.brief = null;
+    }
+  }
+
   // ── status of one task: changed right away (Undo on the card) ──
   if (parsed.action === 'status' && parsed.status_change) {
     const sc = parsed.status_change;
@@ -1696,7 +1725,7 @@ serve(async (req) => {
   // ── an approval asked in the chat (N9): a decision for the manager / giver, in the user's words ──
   if (parsed.action === 'approval') {
     const what = (parsed.approval_text ?? '').trim() || message;
-    const about = parsed.target_task_id && taskIds.has(parsed.target_task_id) ? parsed.target_task_id : (focus?.id ?? null);
+    const about = parsed.target_task_id && taskIds.has(parsed.target_task_id) && meant(taskById.get(parsed.target_task_id)!) ? parsed.target_task_id : (focus?.id ?? null);
     const { data: to, error } = await db.rpc('ask_approval', { p_text: what, p_task: about });
     if (error) throw new HttpError(400, error.message);
     const name = to ? (displayName(to as string) ?? '').split(' ')[0] : null;
@@ -1896,7 +1925,7 @@ serve(async (req) => {
           : {}),
       };
     }
-  } else if (parsed.action === 'none' && parsed.candidates.length >= 2) {
+  } else if (parsed.action === 'none' && parsed.candidates.length >= (unsure ? 1 : 2)) {
     // several tasks fit the description: let the user pick one (the app re-sends the message focused on it)
     const picks = parsed.candidates
       .filter((id) => taskById.has(id))
@@ -1905,7 +1934,7 @@ serve(async (req) => {
         const t = taskById.get(id)!;
         return { id, title: t.title, owner_name: nameOf(t.owner_id), due_at: t.due_at };
       });
-    if (picks.length >= 2) payload = { candidates: picks, original_message: message };
+    if (picks.length >= (unsure ? 1 : 2)) payload = { candidates: picks, original_message: message };
   } else if (parsed.action === 'none' && !parsed.brief?.rows.length && parsed.suggestions.length && /[?؟]\s*$/.test(parsed.reply.trim())) {
     // CLARIFY FIRST: one short question about a too-general task, with likely answers to tap
     payload = { suggestions: parsed.suggestions.slice(0, 3), clarify: true };

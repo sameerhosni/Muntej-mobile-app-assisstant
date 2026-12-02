@@ -589,12 +589,10 @@ async function handle(m: WaMessage, dry = false) {
   if (tapped) return void (await onTap(tapped));
   // «موضوع جديد» / «محادثة جديدة» (owner, 2 Dec 2026): a clean start here, before any waiting answer takes the words.
   // With more words after it, the rest is the first message of the new subject. Testers first (R69)
-  const fresh = m.type === 'text' ? NEW_TOPIC.exec((m.text?.body ?? '').trim()) : null;
-  if (fresh && (await admin.rpc('feature_on_for', { p_key: 'new_chat', p_profile: me.id })).data === true) {
-    for (const p of people ?? [me]) await admin.rpc('chat_fresh', { p_profile: p.id });
-    const rest = (fresh[1] ?? '').trim();
-    if (!rest) return void (await say(ar ? 'تمام، موضوع جديد 👌 وش عندك؟' : 'Okay, a new subject 👌 What do you have?'));
-    m.text = { ...m.text, body: rest };
+  if (m.type === 'text') {
+    const rest = await freshTopic(m.text?.body ?? '');
+    if (rest === '') return;
+    if (rest !== null) m.text = { ...m.text, body: rest };
   }
   // a typed answer to «رد عليه» / «رجّعها» needs no AI: it lands before the AI check
   if (m.type === 'text' && (m.text?.body ?? '').trim() && (await pendingAnswer((m.text?.body ?? '').trim()))) return;
@@ -620,6 +618,12 @@ async function handle(m: WaMessage, dry = false) {
   text = text.trim();
   if (!text) return void (await say(ar ? 'ما سمعت شي واضح في الرسالة 🤔 جرّب مرة ثانية؟' : 'I couldn’t hear anything clear 🤔 Try again?'));
 
+  // «موضوع جديد» said in a voice note, before any waiting answer takes it
+  if (m.type !== 'text') {
+    const rest = await freshTopic(text);
+    if (rest === '') return;
+    if (rest !== null) text = rest;
+  }
   if (await pendingAnswer(text)) return;
 
 
@@ -699,6 +703,16 @@ async function handle(m: WaMessage, dry = false) {
   await chat({ message: text, source: m.type === 'text' ? 'text' : 'voice' });
 
   // ─── helpers (they share me / from / lang) ───
+
+  /** «موضوع جديد»: a clean start on every seat of this number. null = not that; '' = only that (answered); else the rest */
+  async function freshTopic(said: string): Promise<string | null> {
+    const hit = NEW_TOPIC.exec(said.trim());
+    if (!hit || (await admin.rpc('feature_on_for', { p_key: 'new_chat', p_profile: me.id })).data !== true) return null;
+    for (const p of people ?? [me]) await admin.rpc('chat_fresh', { p_profile: p.id });
+    const rest = (hit[1] ?? '').trim();
+    if (!rest) await say(ar ? 'تمام، موضوع جديد 👌 وش عندك؟' : 'Okay, a new subject 👌 What do you have?');
+    return rest;
+  }
 
   /** one more Saree3 line if the work takes over 6 s, always sent before the answer (never after it) */
   async function patiently<T>(work: Promise<T>): Promise<T> {
