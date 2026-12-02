@@ -154,6 +154,7 @@ Build: `scripts/build-android.ps1` (needs an Expo token in the Terminal).
 
 (move finished items here with the date)
 
+- 2026-12-02 · In testing: supermuntej signs in with a code sent to their email only (no password) (server: admin-login · Muntej Test update 1.0.0)
 - 2026-12-02 · In testing: Late tasks are told at their due time on the app and WhatsApp, and the giver hears what really happened; a new chat for every subject (＋ and «محادثاتي»); Home's follow-up count is fast; Google tools can be read every 5 minutes (server: autopilot, connect, daily-summary, intercom-webhook, muntej-chat, onboarding-nudges, send-followups, sync-sources, team-alerts, whatsapp · Muntej Test update 1.0.0)
 - 2026-12-01 · In testing: Home's activity list loads in under a second (was 2–23 s and sometimes failed)
 - 2026-12-01 · In testing: Saree3 never moves a date by himself and late reminders reach WhatsApp; instant Done/Add; tasks by person; bigger objective text; Saree3 38 px; «ابدأ من هنا» one step; notifications-off line; giver told when a task reached nobody; one name each; plain errors with a ref; honest load failures; Saree3 chat never hangs; invites open the right store (server: autopilot, client-error, daily-summary, intake, muntej-chat, send-followups, whatsapp · Muntej Test update 1.0.0)
