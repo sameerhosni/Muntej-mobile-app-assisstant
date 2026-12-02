@@ -661,6 +661,9 @@ Last updated: 2026-11-09.
 ### R155 · Saree3 looks formal: the Muntej mark, calm motion, status never by colour alone
 - **Why:** 19 Nov, owner: "Change Saree3 to be more formal to fit with big clients" (picked option 2: the mark, no face). The cartoon robot hopped, waved, cried and threw confetti on every screen.
 - **Check:** `Munti.tsx` draws only the orb, the bolt (R157), ring and status sign; no face, arms, tears or confetti; the only motion is a slow breathe or one glow, and none with reduce motion. Each status has its own sign as well as its colour. Nothing drawn on top of the mark (like the floating button's count badge) may cover the sign. QA: «Saree3 is the formal Muntej mark».
+### R173 · A new subject starts clean, and everything lands in the chat it came from
+- **Why:** 2 Dec 2026, owner, on the one endless chat: "It's messy here, I need to open new chat for new subject". The AI got the thread's last 20 messages whatever their age, and a change to its last task was applied with no confirm, so «خلها الخميس» the next morning moved yesterday's task.
+- **Check:** only the chat's own messages go to the AI; with nothing to refer to it asks which task. Every saved row names its chat, card taps send `card_id` and land in the card's chat, a reply on its way never shows in another chat. A card refused or older than 24 h is not applied by the server. The database refuses another seat's chat. No chat id (older app) = newest app chat. Existing history is split, never deleted. QA area `chats`.
 ### R172 · A QA check never depends on a person or row the seed doesn't create
 - **Why:** 1 Dec 2026, reviewer: the late-reminder check for an invited person read a `pending` profile that the QA seed never makes (only another check creates and removes one), so it would fail on every run.
 - **Check:** a check that needs a special person or row (an invited person, a second seat, a phone) creates it itself and removes or restores it in `finally`.

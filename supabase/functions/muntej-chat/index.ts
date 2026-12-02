@@ -6,7 +6,8 @@
 // Team changes ("add Reem under Khalid", "Noura left") are never applied from a message: the reply carries
 // payload.org_proposal and the user confirms it. Objective changes work the same way (payload.objective_proposal).
 // New tasks are linked to the best-fitting active objective (link_task) when they clearly belong to one.
-// One continuous chat per person (chat_messages). Each message is either small talk / a question (reply only),
+// One chat per subject (chats / chat_messages; WhatsApp and the setup have one each): only its own messages go to the
+// model. No chat id (an older app) = the newest app chat. Each message is either small talk / a question (reply only),
 // a new task (created right away via create_task_with_plan, the card has Undo/Edit), or an update to a recent task
 // (update_task_from_chat). Everything runs as the caller (RLS), so Muntej only sees and touches what they can.
 // Status ("I finished it", "it's blocked", "reopen it") → set_task_status: done closes it for the assigner / anyone above
@@ -462,6 +463,12 @@ serve(async (req) => {
     /** Undo after "Do all" on a brief (one log per change) */
     undo_log_ids?: string[];
     lang?: string;
+    /** the chat this message belongs to (made on its first message) */
+    chat_id?: string;
+    /** a tap on a card: the message that carries it. Its chat gets the result; older than 24 h or refused = not any more */
+    card_id?: string;
+    /** a turn of the setup chats: kept together in «البداية» */
+    setup?: boolean;
     /** the turn came from Muntej's WhatsApp number (whatsapp function, as this user): short replies, tagged turns */
     channel?: string;
   };
@@ -471,24 +478,48 @@ serve(async (req) => {
   // a message goes to the model; taps on Confirm / Undo cards and opening the chat don't
   if (message) await requireAi(profileId);
 
-  if (body.apply_org) return await applyOrg(db, profileId, body.apply_org.patch, body.lang === 'ar');
-  if (body.apply_objective) return await applyObjective(db, profileId, body.apply_objective, body.lang === 'ar');
-  if (body.apply_bulk) return await applyBulk(db, profileId, body.apply_bulk, body.lang === 'ar');
-  if (body.undo_log_id) return await undoChange(db, profileId, body.undo_log_id, body.lang === 'ar');
-  if (body.apply_recurring) return await applyRecurring(db, profileId, body.apply_recurring, body.lang === 'ar');
-  if (body.apply_brief) return await applyBrief(db, profileId, body.apply_brief, body.lang === 'ar');
-  if (body.undo_log_ids) return await undoMany(db, profileId, body.undo_log_ids, body.lang === 'ar');
+  const undoing = !!body.undo_log_id || !!body.undo_log_ids;
+  let chatId: string | null = null;
+  if (body.card_id && UUID.test(body.card_id)) {
+    const { data: card } = await db.from('chat_messages').select('chat_id, created_at, refused_at').eq('id', body.card_id).maybeSingle();
+    if (!card) throw new HttpError(404, 'That card is gone');
+    // a card is good for 24 hours, as on WhatsApp (Undo has its own 5 minutes)
+    if (!undoing && (card.refused_at || Date.now() - Date.parse(card.created_at as string) > DAY))
+      throw new HttpError(410, body.lang === 'ar' ? 'انتهت هالبطاقة، قلها لي من جديد.' : 'This card has expired. Tell me again.');
+    chatId = card.chat_id as string;
+  }
+  if (!chatId) {
+    const { data: c, error: ce } = await db.rpc('chat_for', {
+      p_id: body.chat_id && UUID.test(body.chat_id) ? body.chat_id : null,
+      p_kind: viaWhatsApp ? 'whatsapp' : body.setup ? 'setup' : 'app',
+    });
+    if (ce) throw new HttpError(400, ce.message);
+    chatId = c as string;
+  }
+  if (body.apply_org) return await applyOrg(db, profileId, chatId, body.apply_org.patch, body.lang === 'ar');
+  if (body.apply_objective) return await applyObjective(db, profileId, chatId, body.apply_objective, body.lang === 'ar');
+  if (body.apply_bulk) return await applyBulk(db, profileId, chatId, body.apply_bulk, body.lang === 'ar');
+  if (body.undo_log_id) return await undoChange(db, profileId, chatId, body.undo_log_id, body.lang === 'ar');
+  if (body.apply_recurring) return await applyRecurring(db, profileId, chatId, body.apply_recurring, body.lang === 'ar');
+  if (body.apply_brief) return await applyBrief(db, profileId, chatId, body.apply_brief, body.lang === 'ar');
+  if (body.undo_log_ids) return await undoMany(db, profileId, chatId, body.undo_log_ids, body.lang === 'ar');
   // no user message of its own: Confirm / a choice on a card
   const tapped = !!body.apply || !!body.apply_create;
 
   if (!message && !tapped) throw new HttpError(400, 'Say or type something first');
   if (message.length > 4000) throw new HttpError(413, 'That message is too long');
 
+  // only this chat's messages: an old subject never leaks into a new one. WhatsApp has one thread, so there it is the
+  // last 24 hours (and nothing before «موضوع جديد»)
+  const { data: chatRow } = await db.from('chats').select('kind, fresh_at').eq('id', chatId).maybeSingle();
+  const historySince = new Date(
+    Math.max(chatRow?.kind === 'whatsapp' ? Date.now() - DAY : 0, chatRow?.fresh_at ? Date.parse(chatRow.fresh_at as string) : 0),
+  ).toISOString();
   // ── context (all RLS-scoped to the caller) ──
   const since90 = new Date(Date.now() - 90 * DAY).toISOString();
   const [{ data: history }, { data: people }, { data: tasks }, { data: workspaces }, { data: achievementRows }, { data: objectiveRows }] =
     await Promise.all([
-      db.from('chat_messages').select('role, content, task_id, action, created_at').order('created_at', { ascending: false }).limit(20),
+      db.from('chat_messages').select('role, content, task_id, action, created_at').eq('chat_id', chatId).gte('created_at', historySince).order('created_at', { ascending: false }).limit(20),
       db.from('profiles').select(PERSON_COLS),
       db.from('tasks').select(TASK_COLS).order('created_at', { ascending: false }).limit(500),
       db.from('workspaces').select('id, name, name_ar, goal'),
@@ -925,6 +956,11 @@ serve(async (req) => {
             ...(viaWhatsApp
               ? [{ role: 'system', content: 'This turn is on WhatsApp: keep the reply short (at most 4 short lines), no markdown headings or tables. Cards and buttons are added for you.' }]
               : []),
+            {
+              role: 'system',
+              content:
+                'Only the messages of THIS chat are shown to you. A pronoun or "it" / «خلها» / «عدّلها» with nothing in this chat to refer to and no focused task: ask which task («أي مهمة تقصد؟»), never pick one. If they say they told you something before and it is not here, say this is a new chat and ask them to name the task, or open «محادثاتي» for the older chat. People, tasks and objectives in the context are always known.',
+            },
             ...conversation,
             ...(correction ? [{ role: 'system', content: correction }] : []),
             // anchor the turn on the focused task so the reply talks about it (the saved message stays as typed)
@@ -2118,7 +2154,7 @@ serve(async (req) => {
   if (!tapped) {
     const { data, error: e1 } = await db
       .from('chat_messages')
-      .insert({ profile_id: profileId, role: 'user', content: message, ...(viaWhatsApp ? { payload: { channel: 'whatsapp' } } : {}) })
+      .insert({ profile_id: profileId, chat_id: chatId, role: 'user', content: message, ...(viaWhatsApp ? { payload: { channel: 'whatsapp' } } : {}) })
       .select()
       .single();
     if (e1) throw new HttpError(500, e1.message);
@@ -2128,6 +2164,7 @@ serve(async (req) => {
     .from('chat_messages')
     .insert({
       profile_id: profileId,
+      chat_id: chatId,
       role: 'assistant',
       content: parsed.reply,
       task_id: taskId,
@@ -2395,6 +2432,7 @@ function proposeRecurring(
 async function applyRecurring(
   db: Caller['db'],
   profileId: string,
+  chatId: string,
   raw: { recurring_id: string | null; patch: Record<string, unknown> },
   ar: boolean,
 ): Promise<Response> {
@@ -2430,6 +2468,7 @@ async function applyRecurring(
     .from('chat_messages')
     .insert({
       profile_id: profileId,
+      chat_id: chatId,
       role: 'assistant',
       content: reply,
       task_id: null,
@@ -2466,6 +2505,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function applyBulk(
   db: Caller['db'],
   profileId: string,
+  chatId: string,
   raw: { ids: string[]; change: Record<string, unknown> },
   ar: boolean,
 ): Promise<Response> {
@@ -2504,6 +2544,7 @@ async function applyBulk(
     .from('chat_messages')
     .insert({
       profile_id: profileId,
+      chat_id: chatId,
       role: 'assistant',
       content: reply,
       task_id: null,
@@ -2526,7 +2567,7 @@ async function applyBulk(
 }
 
 /** Undo tapped on a status / bulk result: undo_task_changes as the caller (its own 5-minute check). */
-async function undoChange(db: Caller['db'], profileId: string, logId: string, ar: boolean): Promise<Response> {
+async function undoChange(db: Caller['db'], profileId: string, chatId: string, logId: string, ar: boolean): Promise<Response> {
   if (!UUID.test(logId)) throw new HttpError(400, 'Nothing to undo');
   const { data, error } = await db.rpc('undo_task_changes', { p_log: logId });
   if (error) throw new HttpError(400, error.message);
@@ -2534,7 +2575,7 @@ async function undoChange(db: Caller['db'], profileId: string, logId: string, ar
   const reply = ar ? `رجّعتها زي ما كانت (${n} ${n === 1 ? 'مهمة' : 'مهام'}).` : `Undone: ${n} task${n === 1 ? '' : 's'} back as they were.`;
   const { data: botMsg, error: e2 } = await db
     .from('chat_messages')
-    .insert({ profile_id: profileId, role: 'assistant', content: reply, task_id: null, action: 'none', payload: { undo_done: { log_id: logId } } })
+    .insert({ profile_id: profileId, chat_id: chatId, role: 'assistant', content: reply, task_id: null, action: 'none', payload: { undo_done: { log_id: logId } } })
     .select()
     .single();
   if (e2) throw new HttpError(500, e2.message);
@@ -2589,7 +2630,7 @@ function workingDaysAhead17(t: number, days: number): number {
 }
 
 /** One tap (or "Do all") on a brief: each fix through bulk_update_tasks as the caller, so the usual rules and Undo apply. */
-async function applyBrief(db: Caller['db'], profileId: string, raw: { source_id: string; items: BriefApplyItem[] }, ar: boolean): Promise<Response> {
+async function applyBrief(db: Caller['db'], profileId: string, chatId: string, raw: { source_id: string; items: BriefApplyItem[] }, ar: boolean): Promise<Response> {
   const items = (Array.isArray(raw?.items) ? raw.items : [])
     .filter((x) => x && UUID.test(x.task_id) && (x.kind === 'owner' ? !!x.owner_id && UUID.test(x.owner_id) : x.kind === 'due' && !!x.due_at))
     .slice(0, 6);
@@ -2642,6 +2683,7 @@ async function applyBrief(db: Caller['db'], profileId: string, raw: { source_id:
     .from('chat_messages')
     .insert({
       profile_id: profileId,
+      chat_id: chatId,
       role: 'assistant',
       content: reply,
       task_id: null,
@@ -2666,7 +2708,7 @@ async function applyBrief(db: Caller['db'], profileId: string, raw: { source_id:
 }
 
 /** Undo after "Do all": every log of that tap (each with its own 5-minute check). */
-async function undoMany(db: Caller['db'], profileId: string, raw: string[], ar: boolean): Promise<Response> {
+async function undoMany(db: Caller['db'], profileId: string, chatId: string, raw: string[], ar: boolean): Promise<Response> {
   const ids = (Array.isArray(raw) ? raw : []).filter((x) => typeof x === 'string' && UUID.test(x)).slice(0, 6);
   if (!ids.length) throw new HttpError(400, 'Nothing to undo');
   let n = 0;
@@ -2680,6 +2722,7 @@ async function undoMany(db: Caller['db'], profileId: string, raw: string[], ar: 
     .from('chat_messages')
     .insert({
       profile_id: profileId,
+      chat_id: chatId,
       role: 'assistant',
       content: reply,
       task_id: null,
@@ -3059,7 +3102,7 @@ function proposeOrg(
 }
 
 /** Confirm tapped on a team change: run upsert_person as the user (it enforces permissions) and log the result in the chat. */
-async function applyOrg(db: Caller['db'], profileId: string, raw: unknown, ar: boolean): Promise<Response> {
+async function applyOrg(db: Caller['db'], profileId: string, chatId: string, raw: unknown, ar: boolean): Promise<Response> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new HttpError(400, 'Nothing to save');
   const src = raw as Record<string, unknown>;
   const patch: Record<string, unknown> = {};
@@ -3107,6 +3150,7 @@ async function applyOrg(db: Caller['db'], profileId: string, raw: unknown, ar: b
     .from('chat_messages')
     .insert({
       profile_id: profileId,
+      chat_id: chatId,
       role: 'assistant',
       content: reply,
       task_id: null,
@@ -3319,6 +3363,7 @@ function proposeObjective(
 async function applyObjective(
   db: Caller['db'],
   profileId: string,
+  chatId: string,
   req: { op: string; objective_id: string | null; patch: Record<string, unknown> | null },
   ar: boolean,
 ): Promise<Response> {
@@ -3390,6 +3435,7 @@ async function applyObjective(
     .from('chat_messages')
     .insert({
       profile_id: profileId,
+      chat_id: chatId,
       role: 'assistant',
       content: reply,
       task_id: null,

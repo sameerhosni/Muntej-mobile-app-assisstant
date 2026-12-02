@@ -1,5 +1,6 @@
 // Screen 02 · Capture — see design/v2/html/Capture.dc.html (Arabic: CaptureAR.dc.html)
-// Now the Muntej chat: one continuous conversation; the muntej-chat Edge Function decides whether to reply,
+// Now the Muntej chat, one chat per subject (owner, 2 Dec 2026, option A): ＋ starts a new one, the title opens «محادثاتي»,
+// and after 4 hours away it starts fresh with the last one a tap away. The muntej-chat Edge Function decides whether to reply,
 // create a task (saved immediately), update, cancel or delete one. Everything is changed by talking: no edit page.
 // Task cards offer Cancel / Delete and fill-in-missing chips; optional next-step suggestions sit under the latest reply.
 // Focus: opened with ?focus=<task id> (or "Talk about this" / picking a candidate) the chat is locked on that task and
@@ -11,13 +12,16 @@
 // RecurringCard to confirm. Task cards show the estimate and Muntej's predicted finish.
 import { InviteLinkCard, type InviteLinkPayload } from '@/features/invite/InviteLinkCard';
 import { intlTag } from '@/lib/i18n/locale';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, X } from 'lucide-react-native';
+import { ChevronDown, ChevronLeft, Plus, X } from 'lucide-react-native';
+import { TourTarget } from '@/features/walkthrough/TourTarget';
+import { ChatList } from '@/features/chat/ChatList';
+import { asksNewChat, chatToOpen, dayKey, newChatId, refuseCard, useChats, type ChatRow } from '@/features/chat/chats';
 import { AppText, BrandSymbol, IconButton, Screen } from '@/components/ui';
 import { colors, radius, shadows, sizes, spacing } from '@/theme/tokens';
 import { useDirection } from '@/lib/i18n';
@@ -50,6 +54,7 @@ import {
   orgProposal,
   sendChat,
   ChatTimeoutError,
+  CHAT_PAGE,
   fetchChat,
   type ChatData,
   cancelTask,
@@ -98,6 +103,7 @@ import { AI_NS } from '@/features/ai-consent/strings';
 import { errorText } from '@/lib/errors';
 
 type Pending = {
+  chatId: string;
   content: string;
   source: ChatSource;
   focus: string | null;
@@ -105,6 +111,9 @@ type Pending = {
   status: 'sending' | 'error';
   error?: string;
 };
+
+/** a card is good for 24 hours (the server says so too) */
+const CARD_MS = 24 * 3_600_000;
 
 const EMPTY_KEYS = new Set<string>();
 const EXAMPLES = ['ex1', 'ex2', 'ex3'] as const;
@@ -131,6 +140,16 @@ export default function CaptureScreen() {
   );
 }
 
+function Maybe({ target, children }: { target: boolean; children: ReactNode }) {
+  return target ? (
+    <TourTarget id="chat.new" style={{ flex: 1, minWidth: 0 }}>
+      {children}
+    </TourTarget>
+  ) : (
+    <View style={{ flex: 1, minWidth: 0 }}>{children}</View>
+  );
+}
+
 function MuntejChatScreen() {
   const { t } = useScreenT(NS);
   const { t: tg } = useTranslation();
@@ -147,7 +166,36 @@ function MuntejChatScreen() {
     via?: 'voice' | 'text';
   }>();
 
-  const chat = useChat();
+  // ── which chat ─────────────────────────────────────────────────────────────
+  const [chatId, setChatId] = useState<string | null>(null);
+  const chatRef = useRef<string | null>(null);
+  const [limit, setLimit] = useState(CHAT_PAGE);
+  const [listOpen, setListOpen] = useState(false);
+  const showChat = (id: string) => {
+    chatRef.current = id;
+    setChatId(id);
+    setLimit(CHAT_PAGE);
+  };
+  const opening = useRef<Promise<string> | null>(null);
+  const openFor = (f: string | null) => {
+    const work = chatToOpen(f);
+    opening.current = work;
+    void work.then((id) => {
+      if (opening.current === work) showChat(id);
+    });
+  };
+  const focusParam = typeof focus === 'string' && focus ? focus : null;
+  // the same (modal) screen opened again for another task goes to that task's chat
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current && !focusParam) return;
+    opened.current = true;
+    openFor(focusParam);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusParam]);
+  const chats = useChats();
+  const titleOf = (c: ChatRow) => (c.kind === 'whatsapp' ? t('whatsapp') : c.kind === 'setup' ? t('setupChat') : c.title || t('newChat'));
+  const chat = useChat(chatId, limit);
   const team = useTeam();
   const me = useMyProfile();
   const recorder = useVoiceRecorder();
@@ -161,7 +209,17 @@ function MuntejChatScreen() {
   const [text, setText] = useState('');
   // proposals the user turned down ("Not this one"), by message id
   const [rejected, setRejected] = useState<Record<string, true>>({});
-  const [pending, setPending] = useState<Pending | null>(null);
+  // one unsent message per chat: a reply on its way to another chat never shows here
+  const [pendings, setPendings] = useState<Record<string, Pending>>({});
+  const pending = (chatId && pendings[chatId]) || null;
+  /** p = null: done with the message sent at `at` (a newer one stays) */
+  const setPending = (id: string, p: Pending | null, at?: string) =>
+    setPendings((all) => {
+      if (p) return { ...all, [id]: p };
+      if (at && all[id]?.at !== at) return all;
+      const { [id]: _gone, ...rest } = all;
+      return rest;
+    });
   const [notice, setNotice] = useState<string | null>(null);
   const [voice, setVoice] = useState<VoiceState>('idle');
   // optimistic card states until the refetch confirms them
@@ -198,17 +256,26 @@ function MuntejChatScreen() {
   // focusOverride: send about a task picked just now (state hasn't updated yet); default = the current focus
   const send = useCallback(
     async (raw: string, source: ChatSource, focusOverride?: string | null) => {
-      const content = raw.trim();
+      let content = raw.trim();
       if (!content) return;
       setNotice(null);
-      const f = focusOverride !== undefined ? focusOverride : focusTaskId;
-      const p: Pending = { content, source, focus: f, at: new Date().toISOString(), status: 'sending' };
-      setPending(p);
+      let f = focusOverride !== undefined ? focusOverride : focusTaskId;
+      let inChat = chatRef.current ?? (await opening.current) ?? newChatId();
+      // «موضوع جديد: …» starts a new chat; the rest is its first message
+      const rest = asksNewChat(content);
+      if (rest !== null) {
+        inChat = startNew();
+        f = null;
+        content = rest;
+        if (!content) return;
+      }
+      const p: Pending = { chatId: inChat, content, source, focus: f, at: new Date().toISOString(), status: 'sending' };
+      setPending(inChat, p);
       try {
-        const rows = await sendChat(content, source, f);
+        const rows = await sendChat(content, source, f, { chatId: inChat });
         appendToChat(qc, rows);
         markFresh(rows);
-        setPending(null);
+        setPending(inChat, null, p.at);
         qc.invalidateQueries({ queryKey: chatKey });
         if (rows.some((r) => r.action !== 'none')) invalidateTaskData(qc);
         // "switch to X": everything on screen belonged to the old account → start fresh in the new one
@@ -226,26 +293,27 @@ function MuntejChatScreen() {
           const since = Date.parse(p.at) - 10_000;
           for (let i = 0; i < 12; i++) {
             await new Promise((ok) => setTimeout(ok, 10_000));
-            const data = await qc.fetchQuery({ queryKey: chatKey, queryFn: fetchChat, staleTime: 0 }).catch(() => null);
+            const data = await qc.fetchQuery({ queryKey: [...chatKey, inChat, CHAT_PAGE], queryFn: () => fetchChat(inChat), staleTime: 0 }).catch(() => null);
             const msgs = (data as ChatData | null)?.messages ?? [];
             const mine = msgs.findIndex((m) => m.role === 'user' && m.content.trim() === content && Date.parse(m.created_at) >= since);
             if (mine >= 0) {
               const reply = msgs.slice(mine + 1).find((m) => m.role === 'assistant');
               if (reply) {
                 markFresh([reply]);
-                setPending(null);
+                setPending(inChat, null, p.at);
                 invalidateTaskData(qc);
                 return;
               }
             }
           }
-          setPending({ ...p, status: 'error', error: t('noReply') });
+          setPending(inChat, { ...p, status: 'error', error: t('noReply') });
           return;
         }
         const error = /busy|429/i.test(m) ? t('busy') : /failed to send|fetch|network|timeout/i.test(m) ? t('failed') : t('didntGetIt');
-        setPending({ ...p, status: 'error', error });
+        setPending(inChat, { ...p, status: 'error', error });
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [qc, t, focusTaskId],
   );
 
@@ -360,6 +428,28 @@ function MuntejChatScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [voice, recorder.silentForMs, recorder.durationMillis]);
 
+  // ── a new chat / another chat ──────────────────────────────────────────────
+  const leaveChat = () => {
+    if (voice !== 'idle') void cancelRecording();
+    setNotice(null);
+    setFocusTaskId(null);
+    router.setParams({ focus: undefined });
+    setListOpen(false);
+  };
+  /** text in the box comes along; a message on its way stays (and lands) in the chat it was sent from */
+  function startNew() {
+    leaveChat();
+    const id = newChatId();
+    opening.current = null;
+    showChat(id);
+    return id;
+  }
+  const openChat = (id: string) => {
+    leaveChat();
+    opening.current = null;
+    showChat(id);
+  };
+
   // ── leaving ────────────────────────────────────────────────────────────────
   // opened from Home → go back; opened directly (deep link / web refresh) → land on Home
   const leave = () => (router.canGoBack() ? router.back() : router.replace('/01-home'));
@@ -371,6 +461,8 @@ function MuntejChatScreen() {
   // ── task cards ─────────────────────────────────────────────────────────────
   const messages = chat.data?.messages ?? [];
   const liveTasks = chat.data?.tasks ?? {};
+  const refused = (id: string) => !!rejected[id] || !!messages.find((x) => x.id === id)?.refused_at;
+  const expired = (id: string) => Date.now() - Date.parse(messages.find((x) => x.id === id)?.created_at ?? '') > CARD_MS;
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
 
   // only the newest card per task is shown (it carries the latest state); proposals are always shown on their own message
@@ -385,16 +477,16 @@ function MuntejChatScreen() {
 
   // a proposal counts as confirmed when a later assistant message updated that task
   const proposalState = (index: number, snap: TaskSnapshot, msgId: string): ProposalState => {
-    if (rejected[msgId]) return 'rejected';
+    if (refused(msgId)) return 'rejected';
     const later = messages.slice(index + 1);
     if (later.some((x) => x.role === 'assistant' && x.action === 'updated' && (x.task_id ?? taskSnapshot(x.payload)?.id) === snap.id))
       return 'confirmed';
-    return msgId === lastAssistantId && !pending ? 'open' : 'stale';
+    return msgId === lastAssistantId && !pending && !expired(msgId) ? 'open' : 'stale';
   };
 
-  const confirmProposal = async (taskId: string, patch: NonNullable<TaskSnapshot['proposed_patch']>) => {
+  const confirmProposal = async (taskId: string, patch: NonNullable<TaskSnapshot['proposed_patch']>, cardId: string) => {
     try {
-      const rows = await confirmChange(taskId, patch, lang);
+      const rows = await confirmChange(taskId, patch, lang, cardId);
       appendToChat(qc, rows);
       markFresh(rows);
       await Promise.all([qc.invalidateQueries({ queryKey: chatKey }), invalidateTaskData(qc)]);
@@ -405,15 +497,15 @@ function MuntejChatScreen() {
 
   // a team change counts as saved when the next assistant message is its "Done"
   const orgState = (index: number, msgId: string): OrgProposalState => {
-    if (rejected[msgId]) return 'rejected';
+    if (refused(msgId)) return 'rejected';
     const next = messages.slice(index + 1).find((x) => x.role === 'assistant');
     if (next && orgDone(next.payload)) return 'done';
-    return msgId === lastAssistantId && !pending ? 'open' : 'stale';
+    return msgId === lastAssistantId && !pending && !expired(msgId) ? 'open' : 'stale';
   };
 
   // errors are thrown back to the card, which shows them inline
-  const confirmOrgChange = async (patch: OrgPatch) => {
-    const rows = await confirmOrg(patch, lang);
+  const confirmOrgChange = async (patch: OrgPatch, cardId: string) => {
+    const rows = await confirmOrg(patch, lang, cardId);
     appendToChat(qc, rows);
     markFresh(rows);
     await Promise.all([qc.invalidateQueries({ queryKey: chatKey }), invalidateTeamData(qc), invalidateTaskData(qc)]);
@@ -421,13 +513,13 @@ function MuntejChatScreen() {
 
   // objective create/update/cancel/distribute proposals: saved only on Confirm, like team changes
   const objectiveState = (index: number, msgId: string): ObjectiveProposalState => {
-    if (rejected[msgId]) return 'rejected';
+    if (refused(msgId)) return 'rejected';
     const next = messages.slice(index + 1).find((x) => x.role === 'assistant');
     if (next && objectiveDone(next.payload)) return 'done';
-    return msgId === lastAssistantId && !pending ? 'open' : 'stale';
+    return msgId === lastAssistantId && !pending && !expired(msgId) ? 'open' : 'stale';
   };
-  const confirmObjectiveChange = async (op: ObjectiveOp, id: string | null, patch: ObjectivePatch) => {
-    const rows = await confirmObjective(op, id, patch, lang);
+  const confirmObjectiveChange = async (op: ObjectiveOp, id: string | null, patch: ObjectivePatch, cardId: string) => {
+    const rows = await confirmObjective(op, id, patch, lang, cardId);
     appendToChat(qc, rows);
     markFresh(rows);
     await Promise.all([qc.invalidateQueries({ queryKey: chatKey }), invalidateObjectiveData(qc), invalidateTaskData(qc)]);
@@ -439,11 +531,11 @@ function MuntejChatScreen() {
     [messages],
   );
   const askState = (index: number, msgId: string, doneWhen: (next: ChatMessage) => boolean): AskState => {
-    if (rejected[msgId]) return 'rejected';
+    if (refused(msgId)) return 'rejected';
     // a tap on the card sends no user message, so its result is the very next message
     const next = messages[index + 1];
     if (next?.role === 'assistant' && doneWhen(next)) return 'done';
-    return msgId === lastAssistantId && !pending ? 'open' : 'stale';
+    return msgId === lastAssistantId && !pending && !expired(msgId) ? 'open' : 'stale';
   };
   /** run a card action, show its reply, refresh tasks; errors go back to the card */
   const runCard = async (call: Promise<ChatMessage[]>) => {
@@ -452,9 +544,9 @@ function MuntejChatScreen() {
     markFresh(rows);
     await Promise.all([qc.invalidateQueries({ queryKey: chatKey }), invalidateTaskData(qc)]);
   };
-  const applyBulk = (ids: string[], change: BulkChange) => runCard(applyBulkChange(ids, change, lang));
-  const undo = (logId: string) => runCard(undoTaskChange(logId, lang));
-  const undoAll = (ids: string[]) => runCard(ids.length > 1 ? undoTaskChanges(ids, lang) : undoTaskChange(ids[0], lang));
+  const applyBulk = (ids: string[], change: BulkChange, cardId: string) => runCard(applyBulkChange(ids, change, lang, cardId));
+  const undo = (logId: string, cardId: string) => runCard(undoTaskChange(logId, lang, cardId));
+  const undoAll = (ids: string[], cardId: string) => runCard(ids.length > 1 ? undoTaskChanges(ids, lang, cardId) : undoTaskChange(ids[0], lang, cardId));
   const applyBrief = (sourceId: string, rows: BriefRow[]) => runCard(applyBriefFixes(sourceId, rows, lang));
   // brief rows whose fix was applied, per brief message
   const briefApplied = useMemo(() => {
@@ -470,14 +562,15 @@ function MuntejChatScreen() {
     }
     return m;
   }, [messages, undoneLogs]);
-  const createHeld = (task: HeldTask, opts: Parameters<typeof createHeldTask>[1]) => runCard(createHeldTask(task, opts, lang));
-  const updateExisting = (taskId: string, patch: ProposedPatch) => runCard(confirmChange(taskId, patch, lang));
-  const saveRecurring = (id: string | null, patch: Record<string, unknown>) => runCard(confirmRecurring(id, patch, lang));
+  const createHeld = (task: HeldTask, opts: Parameters<typeof createHeldTask>[1], cardId: string) => runCard(createHeldTask(task, opts, lang, cardId));
+  const updateExisting = (taskId: string, patch: ProposedPatch, cardId: string) => runCard(confirmChange(taskId, patch, lang, cardId));
+  const saveRecurring = (id: string | null, patch: Record<string, unknown>, cardId: string) => runCard(confirmRecurring(id, patch, lang, cardId));
 
   const focusComposer = () => setTimeout(() => input.current?.focus(), 50);
 
   const rejectProposal = (msgId: string) => {
     setRejected((r) => ({ ...r, [msgId]: true }));
+    void refuseCard(msgId).then(() => qc.invalidateQueries({ queryKey: chatKey }));
     setText('');
     focusComposer();
   };
@@ -536,7 +629,18 @@ function MuntejChatScreen() {
   const firstName = me.data ? personName(me.data, lang).split(' ')[0] : '';
   const gone = new Set(chat.data?.gone ?? []);
   const meId = me.data?.id;
-  const empty = !chat.isLoading && !chat.isError && messages.length === 0 && !pending;
+  const empty = !!chatId && !chat.isLoading && !chat.isError && messages.length === 0 && !pending;
+  const current = (chats.data ?? []).find((c) => c.id === chatId);
+  const chatTitle = current ? titleOf(current) : (messages.find((m) => m.role === 'user')?.content ?? pending?.content ?? t('newChat'));
+  const lastChat = (chats.data ?? []).find((c) => c.kind === 'app' && c.id !== chatId);
+  const dayLine = (iso: string) => {
+    const k = dayKey(Date.parse(iso));
+    if (k === dayKey(Date.now())) return t('d_today');
+    if (k === dayKey(Date.now() - 86_400_000)) return t('d_yesterday');
+    return new Intl.DateTimeFormat(intlTag(lang, 'ar-SA-u-ca-gregory-nu-latn', 'en-GB'), { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'Asia/Riyadh' }).format(new Date(iso));
+  };
+  // «اعرض الأقدم» keeps the place: no jump to the end
+  const stay = useRef(false);
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior="padding">
@@ -579,17 +683,38 @@ function MuntejChatScreen() {
             }}
           />
         </Pressable>
-        <View style={{ flex: 1, minWidth: 0 }}>
+        {/* Saree3 lights up ＋ when he announces it (FEATURE_PLACES new_chat); in an empty chat, the title (there is no ＋) */}
+        <Maybe target={empty}>
+        <Pressable
+          onPress={() => {
+            void chats.refetch();
+            setListOpen(true);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={t('openChats', { title: chatTitle })}
+          style={({ pressed }) => ({ minHeight: sizes.touch, justifyContent: 'center', opacity: pressed ? 0.7 : 1 })}
+        >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <AppText variant="title" display>
               {t('title')}
             </AppText>
             <BrandSymbol size={24} />
           </View>
-          <AppText variant="caption" color="textMuted" numberOfLines={1}>
-            {t('subtitle')}
-          </AppText>
-        </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <AppText variant="caption" weight="bold" color={empty ? 'textMuted' : 'primary'} numberOfLines={1} style={{ flexShrink: 1 }}>
+              {chatTitle}
+            </AppText>
+            <ChevronDown color={empty ? colors.textMuted : colors.primary} size={14} strokeWidth={2.4} />
+          </View>
+        </Pressable>
+        </Maybe>
+        {!empty && (
+          <TourTarget id="chat.new">
+            <IconButton label={t('newChat')} onPress={() => startNew()}>
+              <Plus color={colors.primary} size={22} strokeWidth={2.4} />
+            </IconButton>
+          </TourTarget>
+        )}
         <IconButton label={t('close')} onPress={close}>
           <X color={colors.text} size={20} strokeWidth={1.9} />
         </IconButton>
@@ -603,9 +728,9 @@ function MuntejChatScreen() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         showsVerticalScrollIndicator={false}
-        onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: true })}
+        onContentSizeChange={() => (stay.current ? undefined : scroll.current?.scrollToEnd({ animated: true }))}
       >
-        {chat.isLoading && (
+        {(!chatId || chat.isLoading) && (
           <View style={{ alignItems: 'center', gap: spacing.sm, marginTop: 40 }}>
             <ActivityIndicator color={colors.primary} />
             <AppText color="textMuted">{t('loading')}</AppText>
@@ -621,6 +746,26 @@ function MuntejChatScreen() {
             <MuntejBubble>
               <MuntejText text={firstName ? t('welcomeName', { name: firstName }) : t('welcome')} />
             </MuntejBubble>
+            {lastChat && (
+              <Pressable
+                onPress={() => openChat(lastChat.id)}
+                accessibilityRole="button"
+                style={({ pressed }) => ({
+                  minHeight: sizes.touch,
+                  justifyContent: 'center',
+                  paddingHorizontal: 18,
+                  borderRadius: radius.pill,
+                  borderWidth: 1.5,
+                  borderColor: colors.primary,
+                  backgroundColor: colors.surface,
+                  opacity: pressed ? 0.85 : 1,
+                })}
+              >
+                <AppText weight="bold" color="primary" numberOfLines={1} align="center">
+                  {t('continueLast', { title: titleOf(lastChat) })}
+                </AppText>
+              </Pressable>
+            )}
             <View style={{ gap: spacing.sm, paddingStart: 38 }}>
               <AppText variant="caption" weight="bold" color="textMuted">
                 {t('tryOne')}
@@ -652,8 +797,36 @@ function MuntejChatScreen() {
           </>
         )}
 
+        {chat.data?.more && (
+          <Pressable
+            onPress={() => {
+              stay.current = true;
+              setLimit((n) => n + CHAT_PAGE);
+              setTimeout(() => (stay.current = false), 4000);
+            }}
+            accessibilityRole="button"
+            style={{ minHeight: sizes.touch, justifyContent: 'center' }}
+          >
+            <AppText weight="bold" color="primary" align="center">
+              {t('showOlder')}
+            </AppText>
+          </Pressable>
+        )}
         {messages.map((m, i) => {
-          if (m.role === 'user') return <UserBubble key={m.id} text={m.content} time={timeFmt(m.created_at)} />;
+          // the day, wherever it changes (and on top unless it's all today)
+          const newDay = i === 0 ? dayKey(Date.parse(m.created_at)) !== dayKey(Date.now()) : dayKey(Date.parse(m.created_at)) !== dayKey(Date.parse(messages[i - 1].created_at));
+          const day = newDay ? (
+            <AppText variant="caption" weight="bold" color="textMuted" align="center">
+              {dayLine(m.created_at)}
+            </AppText>
+          ) : null;
+          if (m.role === 'user')
+            return (
+              <View key={m.id} style={{ gap: spacing.lg }}>
+                {day}
+                <UserBubble text={m.content} time={timeFmt(m.created_at)} />
+              </View>
+            );
           const snap = taskSnapshot(m.payload);
           const org = orgProposal(m.payload);
           // a whole team drawn from the message (chat action "team")
@@ -667,7 +840,7 @@ function MuntejChatScreen() {
           const rec = payloadPart(m.payload, 'recurring_proposal');
           const brief = payloadPart(m.payload, 'brief');
           const invite = (m.payload as { invite_link?: InviteLinkPayload } | null)?.invite_link;
-          const isLatest = m.id === lastAssistantId && !pending;
+          const isLatest = m.id === lastAssistantId && !pending && !expired(m.id);
           let card = null;
           if (invite) {
             card = <InviteLinkCard key={`inv-${m.id}`} invite={invite} />;
@@ -687,7 +860,7 @@ function MuntejChatScreen() {
                 key={`r-${m.id}`}
                 proposal={rec}
                 state={askState(i, m.id, (n) => !!payloadPart(n.payload, 'recurring_done'))}
-                onConfirm={() => saveRecurring(rec.recurring_id, rec.patch)}
+                onConfirm={() => saveRecurring(rec.recurring_id, rec.patch, m.id)}
                 onReject={() => rejectProposal(m.id)}
               />
             );
@@ -697,7 +870,7 @@ function MuntejChatScreen() {
                 key={`b-${m.id}`}
                 proposal={bulk}
                 state={askState(i, m.id, (n) => !!payloadPart(n.payload, 'bulk_done'))}
-                onApply={(ids) => applyBulk(ids, bulk.change)}
+                onApply={(ids) => applyBulk(ids, bulk.change, m.id)}
                 onReject={() => rejectProposal(m.id)}
               />
             );
@@ -707,7 +880,7 @@ function MuntejChatScreen() {
                 key={`bd-${m.id}`}
                 done={bulkDone}
                 undone={!!bulkDone.log_id && undoneLogs.has(bulkDone.log_id)}
-                onUndo={() => undoAll(bulkDone.log_ids?.length ? bulkDone.log_ids : [bulkDone.log_id!])}
+                onUndo={() => undoAll(bulkDone.log_ids?.length ? bulkDone.log_ids : [bulkDone.log_id!], m.id)}
               />
             );
           } else if (people) {
@@ -716,7 +889,7 @@ function MuntejChatScreen() {
                 key={`pc-${m.id}`}
                 choice={people}
                 state={askState(i, m.id, (n) => n.action === 'created')}
-                onPick={(mode, ids) => createHeld(people.task, { owner_ids: ids, mode })}
+                onPick={(mode, ids) => createHeld(people.task, { owner_ids: ids, mode }, m.id)}
                 onReject={() => rejectProposal(m.id)}
               />
             );
@@ -726,8 +899,8 @@ function MuntejChatScreen() {
                 key={`dp-${m.id}`}
                 dup={dup}
                 state={askState(i, m.id, (n) => n.action === 'created' || n.action === 'updated')}
-                onNew={() => createHeld(dup.task, { force: true })}
-                onUpdate={() => updateExisting(dup.existing.id, dup.patch)}
+                onNew={() => createHeld(dup.task, { force: true }, m.id)}
+                onUpdate={() => updateExisting(dup.existing.id, dup.patch, m.id)}
                 onReject={() => rejectProposal(m.id)}
               />
             );
@@ -741,7 +914,7 @@ function MuntejChatScreen() {
                 key={`o-${m.id}`}
                 proposal={org}
                 state={orgState(i, m.id)}
-                onConfirm={() => confirmOrgChange(org.patch)}
+                onConfirm={() => confirmOrgChange(org.patch, m.id)}
                 onReject={() => rejectProposal(m.id)}
               />
             );
@@ -751,7 +924,7 @@ function MuntejChatScreen() {
                 key={`ob-${m.id}`}
                 proposal={obj}
                 state={objectiveState(i, m.id)}
-                onConfirm={() => confirmObjectiveChange(obj.op, obj.objective_id, obj.patch)}
+                onConfirm={() => confirmObjectiveChange(obj.op, obj.objective_id, obj.patch, m.id)}
                 onReject={() => rejectProposal(m.id)}
               />
             );
@@ -763,7 +936,7 @@ function MuntejChatScreen() {
                 snap={snap}
                 team={team.data ?? []}
                 state={proposalState(i, snap, m.id)}
-                onConfirm={() => confirmProposal(snap.id, patch)}
+                onConfirm={() => confirmProposal(snap.id, patch, m.id)}
                 onReject={() => rejectProposal(m.id)}
               />
             );
@@ -809,7 +982,7 @@ function MuntejChatScreen() {
               card = (
                 <View key={`u-${m.id}`} style={{ gap: spacing.sm, alignSelf: 'stretch' }}>
                   {card}
-                  <UndoRow until={Date.parse(m.created_at) + 5 * 60_000} undone={undoneLogs.has(logId)} onUndo={() => undo(logId)} />
+                  <UndoRow until={Date.parse(m.created_at) + 5 * 60_000} undone={undoneLogs.has(logId)} onUndo={() => undo(logId, m.id)} />
                 </View>
               );
             }
@@ -818,6 +991,7 @@ function MuntejChatScreen() {
           const candidates = isLatest && isCandidates(m.payload) ? m.payload : null;
           return (
             <View key={m.id} style={{ gap: spacing.md }}>
+              {day}
               <MuntejBubble
                 time={timeFmt(m.created_at)}
                 below={card}
@@ -884,6 +1058,19 @@ function MuntejChatScreen() {
         onStop={stopRecording}
         onCancel={cancelRecording}
         bottomInset={insets.bottom}
+      />
+
+      <ChatList
+        open={listOpen}
+        onClose={() => setListOpen(false)}
+        rows={chats.data ?? []}
+        loading={chats.isLoading}
+        error={chats.isError}
+        onRetry={() => void chats.refetch()}
+        currentId={chatId}
+        titleOf={titleOf}
+        onPick={openChat}
+        onNew={() => startNew()}
       />
 
     </KeyboardAvoidingView>

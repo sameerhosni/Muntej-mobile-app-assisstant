@@ -255,13 +255,14 @@ async function invokeChat(body: Record<string, unknown>): Promise<ChatMessage[]>
 }
 
 /** Apply on a bulk preview: only the ticked tasks. Returns the stored result message. */
-export function applyBulkChange(ids: string[], change: BulkChange, lang: Language) {
-  return invokeChat({ apply_bulk: { ids, change }, lang });
+/** cardId (every card tap): the message the card is on, so the result lands in that card’s own chat */
+export function applyBulkChange(ids: string[], change: BulkChange, lang: Language, cardId: string) {
+  return invokeChat({ apply_bulk: { ids, change }, lang, card_id: cardId });
 }
 
 /** Confirm on a recurring card: saves the schedule (the first task may be created right away). */
-export function confirmRecurring(recurringId: string | null, patch: Record<string, unknown>, lang: Language) {
-  return invokeChat({ apply_recurring: { recurring_id: recurringId, patch }, lang });
+export function confirmRecurring(recurringId: string | null, patch: Record<string, unknown>, lang: Language, cardId: string) {
+  return invokeChat({ apply_recurring: { recurring_id: recurringId, patch }, lang, card_id: cardId });
 }
 
 /** One tap / "Do all" on a team brief: the rows' fixes (move to someone / 2 more days). */
@@ -269,17 +270,17 @@ export function applyBriefFixes(sourceId: string, rows: BriefRow[], lang: Langua
   const items = rows
     .filter((r) => r.action)
     .map((r) => ({ key: r.key, kind: r.action!.kind, task_id: r.action!.task_id, owner_id: r.action!.owner_id, due_at: r.action!.due_at }));
-  return invokeChat({ apply_brief: { source_id: sourceId, items }, lang });
+  return invokeChat({ apply_brief: { source_id: sourceId, items }, lang, card_id: sourceId });
 }
 
 /** Undo every fix of one "Do all" tap. */
-export function undoTaskChanges(logIds: string[], lang: Language) {
-  return invokeChat({ undo_log_ids: logIds, lang });
+export function undoTaskChanges(logIds: string[], lang: Language, cardId: string) {
+  return invokeChat({ undo_log_ids: logIds, lang, card_id: cardId });
 }
 
 /** Undo a status / bulk change (the server allows 5 minutes). */
-export function undoTaskChange(logId: string, lang: Language) {
-  return invokeChat({ undo_log_id: logId, lang });
+export function undoTaskChange(logId: string, lang: Language, cardId: string) {
+  return invokeChat({ undo_log_id: logId, lang, card_id: cardId });
 }
 
 /** A choice on a people / duplicate card: create without asking again. */
@@ -287,8 +288,9 @@ export function createHeldTask(
   task: HeldTask,
   opts: { owner_ids?: string[]; mode?: 'separate' | 'shared'; force?: boolean },
   lang: Language,
+  cardId: string,
 ) {
-  return invokeChat({ apply_create: { task, ...opts }, lang });
+  return invokeChat({ apply_create: { task, ...opts }, lang, card_id: cardId });
 }
 
 export function objectiveProposal(p: ChatPayload | null | undefined): ObjectiveProposal | null {
@@ -324,6 +326,9 @@ export type ChatMessage = {
   task_id: string | null;
   action: ChatAction;
   payload: ChatPayload | null;
+  chat_id: string | null;
+  /** «مو هذي» on its card */
+  refused_at?: string | null;
   created_at: string;
 };
 
@@ -341,16 +346,20 @@ export async function setClosesItself(taskId: string, value: boolean): Promise<v
   if (error) throw new Error(error.message);
 }
 /** gone = task ids the chat mentions that no longer exist (deleted) */
-export type ChatData = { messages: ChatMessage[]; tasks: Record<string, LiveTaskRow>; gone: string[] };
+/** more = older messages exist */
+export type ChatData = { messages: ChatMessage[]; tasks: Record<string, LiveTaskRow>; gone: string[]; more: boolean };
 
+/** every chat query (one chat, the list): what a change refreshes */
 export const chatKey = ['chat'] as const;
+export const CHAT_PAGE = 60;
 
-export async function fetchChat(): Promise<ChatData> {
+export async function fetchChat(chatId: string, limit = CHAT_PAGE): Promise<ChatData> {
   const { data, error } = await untyped
     .from('chat_messages')
     .select('*')
+    .eq('chat_id', chatId)
     .order('created_at', { ascending: false })
-    .limit(60);
+    .limit(limit);
   if (error) throw new Error(error.message);
   const messages = await localizeRows(((data ?? []) as ChatMessage[]).reverse(), ['content']);
 
@@ -369,12 +378,18 @@ export async function fetchChat(): Promise<ChatData> {
       gone = ids.filter((id) => !tasks[id]);
     }
   }
-  return { messages, tasks, gone };
+  return { messages, tasks, gone, more: messages.length >= limit };
 }
 
-/** The signed-in person's chat with Muntej (last 60 messages, oldest first). */
-export function useChat() {
-  return useQuery({ queryKey: chatKey, queryFn: fetchChat });
+/** One of the signed-in person's chats with Muntej (oldest first, the last `limit`). */
+export function useChat(chatId: string | null, limit: number) {
+  return useQuery({
+    queryKey: [...chatKey, chatId, limit],
+    enabled: !!chatId,
+    queryFn: () => fetchChat(chatId!, limit),
+    // «اعرض الأقدم» keeps what is on screen while it loads; another chat never shows this one's words
+    placeholderData: (prev, q) => (q?.queryKey[1] === chatId ? prev : undefined),
+  });
 }
 
 /** Sends one message; returns the stored [user, assistant] rows.
@@ -387,14 +402,20 @@ export class ChatTimeoutError extends Error {
 }
 export const CHAT_TIMEOUT_MS = 45_000;
 
-export async function sendChat(message: string, source: ChatSource, focusTaskId?: string | null): Promise<ChatMessage[]> {
+/** where: the chat it belongs to, or the setup chats (kept together in «البداية»). None = the newest chat */
+export async function sendChat(message: string, source: ChatSource, focusTaskId?: string | null, where: { chatId?: string; setup?: boolean } = {}): Promise<ChatMessage[]> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, no) => {
     timer = setTimeout(() => no(new ChatTimeoutError()), CHAT_TIMEOUT_MS);
   });
   const { data, error } = await Promise.race([
     supabase.functions.invoke<{ messages: ChatMessage[] }>('muntej-chat', {
-      body: focusTaskId ? { message, source, focus_task_id: focusTaskId } : { message, source },
+      body: {
+        message,
+        source,
+        ...(focusTaskId ? { focus_task_id: focusTaskId } : {}),
+        ...(where.chatId ? { chat_id: where.chatId } : where.setup ? { setup: true } : {}),
+      },
     }),
     late,
   ]).finally(() => clearTimeout(timer));
@@ -403,9 +424,9 @@ export async function sendChat(message: string, source: ChatSource, focusTaskId?
 }
 
 /** Applies a proposed change the user confirmed; returns the one stored assistant row. */
-export async function confirmChange(taskId: string, patch: ProposedPatch, lang: Language): Promise<ChatMessage[]> {
+export async function confirmChange(taskId: string, patch: ProposedPatch, lang: Language, cardId: string): Promise<ChatMessage[]> {
   const { data, error } = await supabase.functions.invoke<{ messages: ChatMessage[] }>('muntej-chat', {
-    body: { apply: { task_id: taskId, patch }, lang },
+    body: { apply: { task_id: taskId, patch }, lang, card_id: cardId },
   });
   if (error) throw await toError(error);
   return data?.messages ?? [];
@@ -413,9 +434,9 @@ export async function confirmChange(taskId: string, patch: ProposedPatch, lang: 
 
 /** Saves a team change the user confirmed (upsert_person runs as them and enforces permissions).
  *  Throws with the server's readable reason ("You can only change people in your own team"). */
-export async function confirmOrg(patch: OrgPatch, lang: Language): Promise<ChatMessage[]> {
+export async function confirmOrg(patch: OrgPatch, lang: Language, cardId: string): Promise<ChatMessage[]> {
   const { data, error } = await supabase.functions.invoke<{ messages: ChatMessage[] }>('muntej-chat', {
-    body: { apply_org: { patch }, lang },
+    body: { apply_org: { patch }, lang, card_id: cardId },
   });
   if (error) throw await toError(error);
   return data?.messages ?? [];
@@ -428,9 +449,10 @@ export async function confirmObjective(
   objectiveId: string | null,
   patch: ObjectivePatch,
   lang: Language,
+  cardId: string,
 ): Promise<ChatMessage[]> {
   const { data, error } = await supabase.functions.invoke<{ messages: ChatMessage[] }>('muntej-chat', {
-    body: { apply_objective: { op, objective_id: objectiveId, patch }, lang },
+    body: { apply_objective: { op, objective_id: objectiveId, patch }, lang, card_id: cardId },
   });
   if (error) throw await toError(error);
   return data?.messages ?? [];
@@ -459,12 +481,16 @@ export function invalidateTeamData(qc: QueryClient) {
 
 /** Puts freshly returned rows into the cache right away (before the refetch lands). */
 export function appendToChat(qc: QueryClient, rows: ChatMessage[]) {
-  qc.setQueryData<ChatData>(chatKey, (old) => {
+  const chatId = rows.find((r) => r.chat_id)?.chat_id;
+  if (!chatId) return;
+  // the chat the rows belong to, whichever one is on screen now
+  qc.setQueriesData<ChatData>({ queryKey: [...chatKey, chatId] }, (old) => {
     const known = new Set((old?.messages ?? []).map((m) => m.id));
     return {
       messages: [...(old?.messages ?? []), ...rows.filter((r) => !known.has(r.id))],
       tasks: old?.tasks ?? {},
       gone: old?.gone ?? [],
+      more: old?.more ?? false,
     };
   });
 }

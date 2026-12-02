@@ -204,7 +204,7 @@ function AdminSetupChat() {
   // ── first task ──
   const giveTask = (said: string, source: 'text' | 'voice') =>
     run(t('thinking'), async () => {
-      const rows = await sendChat(said, source);
+      const rows = await sendChat(said, source, null, { setup: true });
       const row = rows.find((r) => r.role === 'assistant' && r.action === 'created');
       const snap = row ? taskSnapshot(row.payload) : null;
       if (!snap) return bot(t('noTask'));

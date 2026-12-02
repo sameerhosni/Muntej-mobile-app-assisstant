@@ -23,6 +23,7 @@ export type FeatureEvent = { feature_key: string; state: FeatureState; later_cou
 
 /** where "Show me" takes you, and which spotlight lights up there (none = Saree3 shows it himself) */
 export const FEATURE_PLACES: Record<string, { href?: Href; spot?: string }> = {
+  new_chat: { href: { pathname: '/02-capture', params: { mode: 'text' } } as Href, spot: 'chat.new' },
   today_home: { href: '/01-home', spot: 'home.pulse' },
   decision_finish: { href: '/04-decisions', spot: 'decisions.card' },
   tools_only_mine: { href: '/01-home', spot: 'home.needs' },

@@ -64,15 +64,15 @@ export const CORE = [
 ];
 
 /** every QA area (a change nothing below explains selects all of them) */
-export const ALL_AREAS = ['code', 'server', 'whatsapp', 'tasks', 'translation', 'hindi', 'invites', 'testing', 'team', 'rules', 'inbox', 'chat', 'numbers', 'ai', 'review', 'deletion', 'delivery', 'emails', 'screens', 'flows', 'dates', 'activity', 'late'];
+export const ALL_AREAS = ['code', 'server', 'whatsapp', 'tasks', 'translation', 'hindi', 'invites', 'testing', 'team', 'rules', 'inbox', 'chat', 'numbers', 'ai', 'review', 'deletion', 'delivery', 'emails', 'screens', 'flows', 'dates', 'activity', 'late', 'chats'];
 const SERVER_AREAS = ALL_AREAS.filter((a) => !['screens', 'flows', 'hindi'].includes(a));
 
 /** which files belong to which QA areas: a change there runs the area's other checks too */
 export const AREA_PATHS = [
-  [/^supabase\/functions\/(whatsapp|_shared\/wa|_shared\/notify|_shared\/push)/, ['whatsapp', 'delivery', 'invites', 'late']],
+  [/^supabase\/functions\/(whatsapp|_shared\/wa|_shared\/notify|_shared\/push)/, ['whatsapp', 'delivery', 'invites', 'late', 'chats']],
   [/^supabase\/functions\/_shared\/late-now/, ['late', 'server', 'whatsapp']],
   [/^supabase\/functions\/(intake|connect|sync-sources|public-api|_shared\/(intake-core|connections|providers|review))/, ['inbox', 'team']],
-  [/^supabase\/functions\/(muntej-chat|parse-task|_shared\/chat)/, ['chat', 'numbers']],
+  [/^supabase\/functions\/(muntej-chat|parse-task|_shared\/chat)/, ['chat', 'numbers', 'chats']],
   [/^supabase\/functions\/(translate|localize|_shared\/(localize|task-text))/, ['translation', 'hindi']],
   [/^supabase\/functions\/(daily-summary|send-followups|team-alerts|autopilot)/, ['server', 'numbers', 'delivery', 'emails', 'late']],
   [/^supabase\/functions\/(invite|phone-auth|delete-account)/, ['invites', 'deletion']],

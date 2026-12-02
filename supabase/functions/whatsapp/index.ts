@@ -376,6 +376,8 @@ const SAYS_REPORT = /^(ملخص|الملخص|تقرير|التقرير|تقري�
 const SAYS_NEEDS = /^(وش يحتاجني|ايش يحتاجني|إيش يحتاجني|وش علي|وش عندي|what needs me|needs me|what's waiting|whats waiting)[\s؟?!.]*$/i;
 // asking for a sign-in code (the app opens WhatsApp with this text ready to send)
 const SAYS_CODE = /^(رمز الدخول|رمز دخول|الرمز|رمز|دخول|ادخل|sign[- ]?in code|login code|code|login)[\s؟?!.]*$/i;
+/** «موضوع جديد» / «محادثة جديدة» alone, or with «:» and the first message of it */
+const NEW_TOPIC = /^(?:(?:محادثة|محادثه|موضوع)\s+جديد[ةه]?|new\s+(?:chat|topic|subject))\s*(?:[:،,.!؟-]\s*([\s\S]*))?$/i;
 const SAYS_HELP = /^(مساعدة|ساعدني|help|\?|؟|وش تقدر تسوي|what can you do)[\s؟?!.]*$/i;
 
 /** With one number in several accounts: the profile a tap is about (the decision's manager, the task's assigner /
@@ -585,6 +587,15 @@ async function handle(m: WaMessage, dry = false) {
   // ── taps ──
   const tapped = m.interactive?.button_reply?.id ?? m.interactive?.list_reply?.id ?? (m.type === 'button' ? m.button?.payload : undefined);
   if (tapped) return void (await onTap(tapped));
+  // «موضوع جديد» / «محادثة جديدة» (owner, 2 Dec 2026): a clean start here, before any waiting answer takes the words.
+  // With more words after it, the rest is the first message of the new subject. Testers first (R69)
+  const fresh = m.type === 'text' ? NEW_TOPIC.exec((m.text?.body ?? '').trim()) : null;
+  if (fresh && (await admin.rpc('feature_on_for', { p_key: 'new_chat', p_profile: me.id })).data === true) {
+    for (const p of people ?? [me]) await admin.rpc('chat_fresh', { p_profile: p.id });
+    const rest = (fresh[1] ?? '').trim();
+    if (!rest) return void (await say(ar ? 'تمام، موضوع جديد 👌 وش عندك؟' : 'Okay, a new subject 👌 What do you have?'));
+    m.text = { ...m.text, body: rest };
+  }
   // a typed answer to «رد عليه» / «رجّعها» needs no AI: it lands before the AI check
   if (m.type === 'text' && (m.text?.body ?? '').trim() && (await pendingAnswer((m.text?.body ?? '').trim()))) return;
   // what they write or say goes to the AI: only once they allowed it in the app (Apple 5.1.2)

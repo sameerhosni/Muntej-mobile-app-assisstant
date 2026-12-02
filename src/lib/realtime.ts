@@ -17,6 +17,7 @@ const TABLES = [
   'activity_log',
   'alerts',
   'chat_messages',
+  'chats',
   'profiles',
   'objectives',
   'recurring_tasks',

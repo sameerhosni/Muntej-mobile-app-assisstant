@@ -27,6 +27,7 @@ import { taskCases } from './task-cases.mjs';
 import { dateCases } from './date-cases.mjs';
 import { activityCases } from './activity-cases.mjs';
 import { lateCases } from './late-cases.mjs';
+import { chatCases } from './chat-cases.mjs';
 import { AREA_PATHS, areasFor, CORE } from './core.mjs';
 
 // the company network re-signs HTTPS; without the system certificates every call to Supabase fails ("fetch failed")
@@ -1713,6 +1714,7 @@ if (JWT && (want('server') || want('cases') || want('tasks'))) {
   await dateCases({ check, expect, fn, sql, jwt: JWT, jwtFor, rpc, ids: { QA_ACCOUNT, QA_BOSS, QA_PHONE } });
   await activityCases({ check, expect, sql, jwt: JWT, get, ids: { QA_ACCOUNT, QA_BOSS } });
   await lateCases({ check, expect, fn, sql, ids: { QA_ACCOUNT, QA_BOSS } });
+  await chatCases({ check, expect, fn, sql, jwt: JWT, ids: { QA_ACCOUNT, QA_BOSS, QA_PHONE } });
 }
 if (JWT && (want('server') || want('cases') || want('invites'))) {
   await inviteCases({ check, expect, fn, sql, jwt: JWT, jwtFor, rpc, ids: { QA_ACCOUNT, QA_BOSS } });

@@ -466,7 +466,7 @@ function TaskStep({ t, onDone }: { t: T; onDone: () => Promise<unknown> }) {
     setErr(null);
     setState('thinking');
     try {
-      const rows = await sendChat(said.trim(), source);
+      const rows = await sendChat(said.trim(), source, null, { setup: true });
       const row = rows.find((r) => r.role === 'assistant' && r.action === 'created');
       const snap = row ? taskSnapshot(row.payload) : null;
       if (snap) setMade(snap);

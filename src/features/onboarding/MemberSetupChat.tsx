@@ -169,7 +169,7 @@ export function MemberSetupChat() {
   };
   const giveTask = (said: string, source: 'text' | 'voice') =>
     run(t('thinking'), async () => {
-      const rows = await sendChat(said, source);
+      const rows = await sendChat(said, source, null, { setup: true });
       const row = rows.find((r) => r.role === 'assistant' && r.action === 'created');
       const snap = row ? taskSnapshot(row.payload) : null;
       if (!snap) return bot(t('noTask'));
@@ -234,7 +234,7 @@ export function MemberSetupChat() {
   const fixOther = (s: string) =>
     run(t('thinking'), async () => {
       const ask = lang === 'ar' ? `اطلب من ${bossName} يصحّح بياناتي في منتج: ${s}` : `Ask ${bossName} to fix my details in Muntej: ${s}`;
-      await sendChat(ask, 'text').catch(() => []);
+      await sendChat(ask, 'text', null, { setup: true }).catch(() => []);
       bot(t('m_sentWrong', { boss: bossName }));
       await markOnboarding(qc, { account_named: true });
       askReach();
