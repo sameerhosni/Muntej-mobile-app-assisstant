@@ -163,6 +163,7 @@ const ar: Translations = {
     continue: 'أرسل الرمز',
     codeTitle: 'اكتب الرمز',
     codeHint: 'أرسلته على {{to}}',
+    adminLimited: 'محاولات كثيرة، فوقّفت الدخول شوي. جرّب بعد ساعة، ولو استمر جرّب بكرة. (رقم {{ref}})',
     codeHintAdmin: 'أرسلته على إيميل المشرف',
     codeLabel: 'الرمز (٦ أرقام)',
     verify: 'دخول',

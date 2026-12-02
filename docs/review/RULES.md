@@ -661,6 +661,9 @@ Last updated: 2026-11-09.
 ### R155 · Saree3 looks formal: the Muntej mark, calm motion, status never by colour alone
 - **Why:** 19 Nov, owner: "Change Saree3 to be more formal to fit with big clients" (picked option 2: the mark, no face). The cartoon robot hopped, waved, cried and threw confetti on every screen.
 - **Check:** `Munti.tsx` draws only the orb, the bolt (R157), ring and status sign; no face, arms, tears or confetti; the only motion is a slow breathe or one glow, and none with reduce motion. Each status has its own sign as well as its colour. Nothing drawn on top of the mark (like the floating button's count badge) may cover the sign. QA: «Saree3 is the formal Muntej mark».
+### R182 · A limit on a sign-in anyone can call never locks the real owner out of their only way in
+- **Why:** 2 Dec 2026, reviewer: 20 anonymous tries, even with no code pending, would have closed the super admin's sign-in for a day, and refused calls kept extending it.
+- **Check:** only wrong tries against a live code count; refused calls are not recorded; tight limits are per address with a wider per-username cap behind them; there is a server-side unlock; the message says the real wait.
 ### R181 · When a sign-in is only a code, wrong codes are capped across codes and the answer says nothing about the owner
 - **Why:** 2 Dec 2026, owner: "let supermuntej to login using otp". Anyone can ask for a code now; each new code used to give 5 new tries, and the answer showed a masked email.
 - **Check:** the wrong-code limit counts per username, not per code; a try is taken before the code is compared; an unknown username gets the same answer; a code that couldn't be sent is never called sent; each sign-in is emailed to the owner.

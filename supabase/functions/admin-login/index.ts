@@ -1,15 +1,17 @@
 // admin-login — the super admin's own way in (owner, 2 Nov; code only since 2 Dec 2026): username (supermuntej), then a
 // 6-digit code sent to their email, nothing else. Their sign-in user has an internal address no code can reach, so
 // their real email is free for normal accounts. Table super_logins (server-only; its password_hash is no longer read).
-// Anyone can ask for a code, so: the answer never shows the email or whether the username exists, and the wrong codes
-// are capped across codes (a new code doesn't give new tries), R181.
+// Anyone can ask for a code, so: the answer never shows the email or whether the username exists, the wrong codes are
+// capped across codes (a new code doesn't give new tries, R181), and a stranger's calls don't lock the owner out: tight
+// limits are per address, a refused call or one with no live code is never counted, setup clears the counters (R182).
 //   POST { action:'start', username }            → { sent, to }         (code valid 10 min, 5 tries)
 //   POST { action:'verify', username, code }     → { token_hash }       (app: verifyOtp({ token_hash, type:'magiclink' }))
 //   POST { action:'setup', username, user_id, notify_email, notify_phone? } with x-cron-secret
 //        → moves the sign-in user to <username>@admin.muntej.invalid and emails notify_email how to sign in
 import { HttpError, json, serve } from '../_shared/http.ts';
+import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { adminClient } from '../_shared/push.ts';
-import { newPin, sha256, tooMany } from '../_shared/phone-session.ts';
+import { newPin, sha256 } from '../_shared/phone-session.ts';
 import { sendEmail } from '../_shared/email.ts';
 
 const INTERNAL_DOMAIN = 'admin.muntej.invalid';
@@ -20,6 +22,17 @@ function same(a: string, b: string) {
   let d = 0;
   for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return d === 0;
+}
+
+/** is any of these counters full? Reading never counts (a refused call must not extend the wait) */
+async function full(admin: SupabaseClient, limits: [key: string, max: number, minutes: number][]) {
+  for (const [key, max, minutes] of limits) {
+    const since = new Date(Date.now() - minutes * 60_000).toISOString();
+    const { count, error } = await admin.from('auth_attempts').select('key', { count: 'exact', head: true }).eq('key', key).gte('at', since);
+    if (error) throw new HttpError(500, 'Could not check the limit');
+    if ((count ?? 0) >= max) return true;
+  }
+  return false;
 }
 
 /** what start always answers: no email in it, not even a masked one (apps before 2 Dec 2026 print `to`) */
@@ -53,6 +66,9 @@ serve(async (req) => {
       updated_at: new Date().toISOString(),
     });
     if (error) throw new HttpError(500, error.message);
+    // the way back in when someone filled the counters
+    for (const k of ['admin', 'admin-verify']) await admin.from('auth_attempts').delete().like('key', `${k}:${username}:%`);
+    await admin.from('auth_attempts').delete().in('key', [`admin-day:${username}`, `admin-verify-day:${username}`]);
     const delivered = await sendEmail(
       notifyEmail,
       'Your Muntej super admin sign-in',
@@ -63,13 +79,15 @@ serve(async (req) => {
   }
 
   if (!username) throw new HttpError(400, 'Enter your username');
-  if (await tooMany(admin, `admin-ip:${ip}`, 20, 15)) throw new HttpError(429, 'Too many tries, wait 15 minutes');
+  const WAIT = 'Too many tries, try again in an hour';
+  if (await full(admin, [[`admin-ip:${ip}`, 20, 15]])) throw new HttpError(429, WAIT);
+  await admin.from('auth_attempts').insert({ key: `admin-ip:${ip}` });
   const { data: row } = await admin.from('super_logins').select('*').eq('username', username).maybeSingle();
 
   if (body.action === 'start') {
-    // 6 codes in 15 minutes, 30 in a day: the inbox is never flooded
-    if ((await tooMany(admin, `admin:${username}`, 6, 15)) || (await tooMany(admin, `admin-day:${username}`, 30, 1440)))
-      throw new HttpError(429, 'Too many tries, wait 15 minutes');
+    // 6 codes in 15 minutes from one address, 60 a day in all: the inbox is never flooded
+    if (await full(admin, [[`admin:${username}:${ip}`, 6, 15], [`admin-day:${username}`, 60, 1440]])) throw new HttpError(429, WAIT);
+    await admin.from('auth_attempts').insert([{ key: `admin:${username}:${ip}` }, { key: `admin-day:${username}` }]);
     if (!row) return json(SENT);
     const code = newPin();
     const { error } = await admin
@@ -88,11 +106,14 @@ serve(async (req) => {
   }
 
   if (body.action === 'verify') {
-    // across codes: a new code never gives new tries
-    if ((await tooMany(admin, `admin-verify:${username}`, 10, 60)) || (await tooMany(admin, `admin-verify-day:${username}`, 20, 1440)))
-      throw new HttpError(429, 'Too many tries, wait an hour');
     if (!row?.code_hash || !row.code_expires_at || Date.parse(row.code_expires_at) < Date.now() || row.code_tries >= 5)
       throw new HttpError(401, 'That code has expired, sign in again');
+    // across codes: a new code never gives new tries (100 a day in all, of 900,000 codes)
+    if (await full(admin, [[`admin-verify:${username}:${ip}`, 10, 60], [`admin-verify-day:${username}`, 100, 1440]])) throw new HttpError(429, WAIT);
+    const tryKeys = [`admin-verify:${username}:${ip}`, `admin-verify-day:${username}`];
+    const at = new Date().toISOString();
+    const { error: notCounted } = await admin.from('auth_attempts').insert(tryKeys.map((key) => ({ key, at })));
+    if (notCounted) throw new HttpError(500, 'Could not check the limit');
     // the try is taken before the code is compared, so tries sent together never get more than 5
     const { data: taken } = await admin
       .from('super_logins')
@@ -103,6 +124,8 @@ serve(async (req) => {
       .select('username');
     if (!taken?.length) throw new HttpError(429, 'Too many tries, wait a minute');
     if (!same(row.code_hash, await sha256(`${username}:${String(body.code ?? '').replace(/\D/g, '')}`))) throw new HttpError(401, 'That code is not right');
+    // a right code is not a wrong try
+    await admin.from('auth_attempts').delete().in('key', tryKeys).eq('at', at);
     // one sign-in per code
     const { data: used } = await admin
       .from('super_logins')

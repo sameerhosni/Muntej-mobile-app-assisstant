@@ -160,6 +160,7 @@ const en = {
     continue: 'Send code',
     codeTitle: 'Enter the code',
     codeHint: 'Sent to {{to}}',
+    adminLimited: 'Too many tries, so sign-in is paused for a while. Try again in an hour, or tomorrow if it continues. (ref {{ref}})',
     codeHintAdmin: 'Sent to the admin email',
     codeLabel: '6-digit code',
     verify: 'Sign in',

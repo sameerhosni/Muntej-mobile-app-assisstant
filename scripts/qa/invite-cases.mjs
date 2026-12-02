@@ -70,7 +70,7 @@ export async function inviteCases({ check, expect, fn, sql, jwt, ids, jwtFor, rp
     // QA username, never the real one; the emails go to Resend's own test address. (one address's calls: 8 of 20 / 15 min)
     await check('invites', 'The staff sign-in needs only the emailed code: wrong codes are capped across codes, nothing shows the email', async () => {
       const NAME = 'qa-staff';
-      const clear = () => sql(`delete from public.super_logins where username = '${NAME}'; delete from public.auth_attempts where key in ('admin:${NAME}', 'admin-day:${NAME}', 'admin-verify:${NAME}', 'admin-verify-day:${NAME}')`);
+      const clear = () => sql(`delete from public.super_logins where username = '${NAME}'; delete from public.auth_attempts where key like 'admin:${NAME}%' or key like 'admin-day:${NAME}%' or key like 'admin-verify:${NAME}%' or key like 'admin-verify-day:${NAME}%'`);
       const [{ user_id }] = await sql(`select user_id from public.profiles where id = '${QA_BOSS}'`);
       const setCode = (code) => sql(`update public.super_logins set code_hash = encode(sha256(convert_to('${NAME}:${code}', 'utf8')), 'hex'), code_expires_at = now() + interval '10 minutes', code_tries = 0 where username = '${NAME}'`);
       const verify = (code) => fn('admin-login', { action: 'verify', username: NAME, code }).catch((e) => e);
@@ -84,6 +84,11 @@ export async function inviteCases({ check, expect, fn, sql, jwt, ids, jwtFor, rp
         expect(JSON.stringify(unknown) === JSON.stringify(sent), `an unknown username is told apart: ${JSON.stringify(unknown)}`);
         const [made] = await sql(`select code_hash is not null and code_expires_at > now() as ok from public.super_logins where username = '${NAME}'`);
         expect(made.ok, 'no code was made');
+        // no live code: refused, and never counted against the owner
+        await sql(`update public.super_logins set code_hash = null, code_expires_at = null where username = '${NAME}'`);
+        expect(/401/.test((await verify('111111')).message ?? ''), 'a try with no live code was not refused');
+        const counted = async () => (await sql(`select count(*)::int n from public.auth_attempts where key = 'admin-verify-day:${NAME}'`))[0].n;
+        expect((await counted()) === 0, 'a try with no live code was counted');
         // the right code signs in, once, and it is written down
         await setCode('483920');
         const ok = await verify('483920');
@@ -94,11 +99,11 @@ export async function inviteCases({ check, expect, fn, sql, jwt, ids, jwtFor, rp
         // wrong tries count across codes: a new code doesn't give new ones
         await setCode('483921');
         expect(/401/.test((await verify('000000')).message ?? ''), 'a wrong code was not refused');
-        const [tries] = await sql(`select count(*)::int n from public.auth_attempts where key = 'admin-verify:${NAME}'`);
-        expect(tries.n === 3, `${tries.n} tries counted, not 3`);
-        await sql(`insert into public.auth_attempts (key) select 'admin-verify:${NAME}' from generate_series(1, 7)`);
+        expect((await counted()) === 1, `${await counted()} wrong tries counted, not 1 (a right code must not count)`);
+        await sql(`insert into public.auth_attempts (key) select 'admin-verify-day:${NAME}' from generate_series(1, 99)`);
         await setCode('483922');
         expect(/429/.test((await verify('483922')).message ?? ''), 'a new code gave new tries');
+        expect((await counted()) === 100, 'a refused call was counted: the wait would never end');
         return 'code only, one use, capped';
       } finally {
         await clear();
