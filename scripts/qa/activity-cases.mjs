@@ -24,18 +24,29 @@ export async function activityCases({ check, expect, sql, jwt, get, ids }) {
     // 2 Dec 2026: Home counts follow-ups; the read rule ran per row over all of them (0.6-1.2 s, up to 8 s)
     await check('activity', 'Home’s follow-ups count answers in under half a second, and shows exactly the tasks you can see', async () => {
       const [{ user_id }] = await sql(`select user_id from public.profiles where id = '${QA_BOSS}'`);
-      const asBoss = (q) => sql(`begin; set local role authenticated; select set_config('request.jwt.claims', '{"sub":"${user_id}","role":"authenticated"}', true); ${q}`);
-      const plan = await asBoss(`explain (analyze, format text) select count(*) from public.followups where status in ('sent', 'replied');`);
-      const line = (plan ?? []).map((r) => r['QUERY PLAN']).find((l) => /Execution Time/.test(l ?? '')) ?? '';
-      const ms = Number(/([d.]+) ms/.exec(line)?.[1] ?? NaN);
-      expect(ms < 500, `took ${line || JSON.stringify(plan).slice(0, 300)}`);
-      const [seen] = await asBoss(`select count(*)::int n, count(*) filter (where not public.can_see_task(task_id))::int wrong from public.followups;`);
-      const [want] = await asBoss(`select count(*)::int n from public.followups f where public.can_see_task(f.task_id);`);
-      expect(seen.wrong === 0 && seen.n === want.n, `sees ${seen.n}, should ${want.n}, ${seen.wrong} not theirs`);
-      const [them] = await sql(`select f.id from public.followups f join public.tasks t on t.id = f.task_id join public.profiles o on o.id = t.owner_id where o.account_id <> '${QA_ACCOUNT}' limit 1`);
-      const hidden = await get(`followups?select=id&id=eq.${them.id}`, jwt);
-      expect(hidden.length === 0, 'another company’s follow-up is readable');
-      return `${ms} ms`;
+      const claims = `select set_config('request.jwt.claims', '{"sub":"${user_id}","role":"authenticated"}', true);`;
+      const asBoss = (q) => sql(`begin; set local role authenticated; ${claims} ${q}`);
+      const plan = (await asBoss(`explain (analyze, verbose, format text) select count(*) from public.followups where status in ('sent', 'replied');`)).map((r) => r['QUERY PLAN'] ?? '');
+      const line = plan.find((l) => /Execution Time/.test(l)) ?? '';
+      const ms = Number(/([\d.]+) ms/.exec(line)?.[1] ?? NaN);
+      expect(ms < 500, `took ${line || plan.join(' ').slice(0, 300)}`);
+      // security definer, so never inlined: the old rule's filter names them
+      expect(!plan.some((l) => /can_see_task|is_manager_of/.test(l)), 'the read rule runs a heavy check per row again');
+      // what he should see, counted WITHOUT the rule under test (claims set, role not authenticated — R178), once per task
+      const [want] = await sql(`begin; ${claims} with v as materialized (select t.id from public.tasks t where exists (select 1 from public.followups f where f.task_id = t.id) and public.can_see_task(t.id))
+        select count(*)::int n from public.followups f join v on v.id = f.task_id;`);
+      const [seen] = await asBoss('select count(*)::int n from public.followups;');
+      expect(want.n > 0 && seen.n === want.n, `sees ${seen.n}, should ${want.n}`);
+      // another company's, made here (cancelled: the job never picks it up)
+      const [them] = await sql(`select id from public.profiles where account_id = '${DEMO}' and status <> 'deleted' limit 1`);
+      const [t] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status) values ('QA other company', '${them.id}', '${them.id}', 'cancelled') returning id`);
+      try {
+        const [f] = await sql(`insert into public.followups (task_id, recipient_id, scheduled_at, message, status) values ('${t.id}', '${them.id}', now(), 'QA', 'cancelled') returning id`);
+        expect((await get(`followups?select=id&id=eq.${f.id}`, jwt)).length === 0, 'another company’s follow-up is readable');
+      } finally {
+        await sql(`delete from public.tasks where id = '${t.id}'`);
+      }
+      return `${ms} ms, ${seen.n} follow-ups`;
     });
 
     await check('activity', 'A new activity row is filed under its company by the database, whatever the caller sends', async () => {
