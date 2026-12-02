@@ -515,7 +515,7 @@ export async function taskCases({ check, expect, fn, sql, jwt, ids, jwtFor, rpc,
         const [after] = await sql(`select status, due_at from public.tasks where id = '${t.id}'`);
         expect(after.status === 'done', `the task is ${after.status}, not done (Faisal has a boss: no review for him)`);
         expect(Date.parse(after.due_at) === Date.parse(t.due_at), 'the due date moved: it was treated as "more time"');
-        const alerts = await sql(`select title_ar from public.alerts where profile_id = '${P.ABDULLAH}' and task_id = '${t.id}'`);
+        const alerts = await sql(`select title_ar, kind from public.alerts where profile_id = '${P.ABDULLAH}' and task_id = '${t.id}'`);
         expect(!alerts.some((a) => /وقت زيادة|أخذها منك|وافق/.test(a.title_ar ?? '')), `he heard «${alerts.map((a) => a.title_ar).join(' / ')}»`);
         expect(alerts.some((a) => /قفّل/.test(a.title_ar ?? '')), 'he wasn’t told it was closed');
         const [s2] = await sql(`select status from public.decisions where id = '${d2.id}'`);
@@ -525,7 +525,7 @@ export async function taskCases({ check, expect, fn, sql, jwt, ids, jwtFor, rpc,
         const [nA] = await sql(`select count(*)::int n from public.alerts where profile_id = '${P.NOURA}' and task_id = '${t.id}'`);
         expect(nA.n === 1, `Noura (two cards) got ${nA.n} alerts`);
         // one tap, one alert (2nd review: the generic "changed for you" came too)
-        expect(alerts.length === 1, `he got ${alerts.length} alerts for one tap`);
+        expect(alerts.length === 1, `he got ${alerts.length} alerts for one tap: ${alerts.map((a) => `${a.kind} «${a.title_ar}»`).join(' / ')}`);
         // a "no owner" card: the closed task is credited to whoever closed it; another company's admin is refused
         const [o] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status) values ('QA rule finish nobody', null, '${P.FAISAL}', 'draft') returning id`);
         const [od] = await sql(`insert into public.decisions (task_id, manager_id, type, title, recommendation) values ('${o.id}', '${P.FAISAL}', 'reassignment', 'QA finish nobody', 'Give it') returning id`);

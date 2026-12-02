@@ -145,7 +145,7 @@ export function signInFailureRef(t: Translate, step: SignInStep, err: unknown, e
   void report({ ref, step, kind, message, status: statusOf(err) ?? null, email: email ?? null, client_at: new Date().toISOString(), ...deviceInfo() }).catch(() => {});
   const text =
     kind === 'rate_limited'
-      ? t('auth.rateLimitedRef', { ref })
+      ? t(step === 'admin' ? 'auth.adminLimited' : 'auth.rateLimitedRef', { ref })
       : kind === 'wrong_code'
         ? t(step === 'mfa' ? 'auth.mfaWrongRef' : 'auth.wrongCodeRef', { ref })
         : kind === 'network'

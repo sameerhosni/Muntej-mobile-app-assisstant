@@ -9,7 +9,7 @@
 //   POST { action:'setup', username, user_id, notify_email, notify_phone? } with x-cron-secret
 //        → moves the sign-in user to <username>@admin.muntej.invalid and emails notify_email how to sign in
 import { HttpError, json, serve } from '../_shared/http.ts';
-import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
+import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { adminClient } from '../_shared/push.ts';
 import { newPin, sha256 } from '../_shared/phone-session.ts';
 import { sendEmail } from '../_shared/email.ts';
