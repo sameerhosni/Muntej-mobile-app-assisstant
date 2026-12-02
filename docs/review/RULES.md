@@ -661,6 +661,9 @@ Last updated: 2026-11-09.
 ### R155 · Saree3 looks formal: the Muntej mark, calm motion, status never by colour alone
 - **Why:** 19 Nov, owner: "Change Saree3 to be more formal to fit with big clients" (picked option 2: the mark, no face). The cartoon robot hopped, waved, cried and threw confetti on every screen.
 - **Check:** `Munti.tsx` draws only the orb, the bolt (R157), ring and status sign; no face, arms, tears or confetti; the only motion is a slow breathe or one glow, and none with reduce motion. Each status has its own sign as well as its colour. Nothing drawn on top of the mark (like the floating button's count badge) may cover the sign. QA: «Saree3 is the formal Muntej mark».
+### R176 · A reason not to send counts only what happened after the moment, and every hold or skip corrects the line already queued
+- **Why:** 2 Dec 2026, reviewer (withdrawing an ACCEPT): «استلمت» an hour before the due time swallowed the due-time reminder, a message 10 minutes before it counted as the reminder, and a reminder held for quiet hours left the giver reading «أذكّره الحين».
+- **Check:** "answered recently" / "already planned" look only at or after the moment announced. Every hold, skip or close of a reminder re-words (or drops) the line queued about it, in one update with its release.
 ### R175 · Everyday words never prove that someone named a thing
 - **Why:** 2 Dec 2026, reviewer: "I finished the task" counted as naming «Prepare the sales report» because of "the", and «خلصت المهمة» as naming «مهمة التقرير»; Hindi names lost their vowel signs and never matched.
 - **Check:** a word match used as proof ignores everyday words in Arabic, English and Hindi, keeps combining marks (\p{M}), and has a QA step with an everyday-word message that must not match.

@@ -12,7 +12,7 @@ import { titleIn, translationPending } from '../_shared/task-text.ts';
 import { deliverPending, followupHold, loadPrefs, quietUntil } from '../_shared/notify.ts';
 import { ACTION_TEMPLATE, inWindow, pend, rtl, waConfigured, waList, waTemplate } from '../_shared/wa.ts';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
-import { arTasks, dueText, lateCardWa, lateNowText, planLateNow } from '../_shared/late-now.ts';
+import { arTasks, dropClosedLines, dueText, giverLine, lateCardWa, lateNowText, planLateNow } from '../_shared/late-now.ts';
 import { shortTitle } from '../_shared/wa-actions.ts';
 
 serve(async (req) => {
@@ -128,6 +128,14 @@ serve(async (req) => {
     const until = hold.until ?? (hold.skip && lateTask ? quietUntil(prefs.get(f.recipient_id)?.quiet_hours, now) : null);
     if (until) {
       await admin.from('followups').update({ scheduled_at: until.toISOString() }).eq('id', f.id);
+      // the giver hears the real time, not «now»
+      if (lateTask) {
+        const n = (a: boolean) => ((a && who?.full_name_ar) || who?.full_name || '').split(' ')[0];
+        await giverLine(admin, f.task_id, task.due_at!, {
+          body: `It was due ${dueText(task.due_at!, false)}. ${n(false)} has quiet hours on: I remind them ${dueText(until.toISOString(), false)}.`,
+          body_ar: `كان موعدها ${dueText(task.due_at!, true)}. ${n(true)} في وقت هدوئه: أذكّره ${dueText(until.toISOString(), true)}.`,
+        });
+      }
       held++;
       continue;
     }
@@ -213,8 +221,14 @@ serve(async (req) => {
       // and it isn't held to one check-in a day. Longer work: an answer in the last 24 h means on track
       const soon = !!task.due_at && Date.parse(task.due_at) - now.getTime() < DAY;
       const answeredAt = lastAnswer.get(`${f.task_id}:${f.recipient_id}`) ?? 0;
-      if (answeredAt && now.getTime() - answeredAt < (soon ? 2 * 3_600_000 : DAY)) {
+      // (late: only an answer given after the due time quiets it; «استلمت» an hour before never swallows the reminder)
+      if (answeredAt && (!lateTask || answeredAt >= Date.parse(task.due_at!)) && now.getTime() - answeredAt < (soon ? 2 * 3_600_000 : DAY)) {
         await skip(f.id, 'answered_recently');
+        if (lateTask)
+          await giverLine(admin, f.task_id, task.due_at!, {
+            body: `It was due ${dueText(task.due_at!, false)}. ${(who?.full_name ?? '').split(' ')[0]} already answered about it, so I didn't remind them again.`,
+            body_ar: `كان موعدها ${dueText(task.due_at!, true)}. ${((who?.full_name_ar || who?.full_name) ?? '').split(' ')[0]} رد عليها بعد الموعد، فما ذكّرته مرة ثانية.`,
+          });
         skipped++;
         continue;
       }
@@ -262,6 +276,8 @@ serve(async (req) => {
         assigner: task.assigner_id,
         dueAt: task.due_at!,
         recipientName: (ar && who?.full_name_ar) || who?.full_name || '',
+        nameEn: who?.full_name ?? '',
+        nameAr: who?.full_name_ar || who?.full_name || '',
       });
       lateFor.set(f.recipient_id, list);
       continue;
@@ -306,6 +322,7 @@ serve(async (req) => {
     sentCount += r.sent;
     skipped += r.skipped;
   }
+  await dropClosedLines(admin, now.toISOString());
   // every new alert (assignments, reviews, decisions, changes, team alerts) goes out from here too
   const alerts = await deliverPending(admin).catch((e) => {
     console.error('alert delivery failed', e);
@@ -326,6 +343,8 @@ type LateItem = {
   assigner: string | null;
   dueAt: string;
   recipientName: string;
+  nameEn: string;
+  nameAr: string;
 };
 
 /** one person's late reminders of this run (owner, 1 Dec 2026). One task: its own card (push with buttons + WhatsApp
@@ -375,25 +394,24 @@ async function sendLate(admin: SupabaseClient, to: string, items: LateItem[], wa
       .from('followups')
       .update(delivered ? { status: 'sent', sent_at: now.toISOString() } : { status: 'skipped', skip_reason: `${pushOff ? 'push_off' : 'no_device'},whatsapp_${wa}` })
       .eq('id', it.id);
-    // the giver's line goes out now, in this run
-    await admin.from('alerts').update({ deliver_after: null }).eq('dedupe_key', `late:${it.taskId}:${it.dueAt}`).is('delivered_at', null);
+    // the giver's line goes out now, in this run, saying what happened (one update: nothing can send it in between)
+    if (delivered)
+      await giverLine(admin, it.taskId, it.dueAt, {
+        body: `It was due ${dueText(it.dueAt, false)}. I reminded ${it.nameEn.split(' ')[0]} and I'm following it up.`,
+        body_ar: `كان موعدها ${dueText(it.dueAt, true)}. ذكّرت ${it.nameAr.split(' ')[0]} وأتابعها معه.`,
+      });
     // reached nobody: whoever gave it hears it now. The "it went late" line of this minute is corrected in place while
     // it hasn't gone out yet (one honest line, not two that disagree); otherwise one more line, once per due date
     if (!delivered && it.assigner && it.assigner !== to) {
-      const name = it.recipientName.split(' ')[0];
+      const name = it.nameEn.split(' ')[0];
+      const nameAr = it.nameAr.split(' ')[0];
       const fix = {
         title: `${name} didn't get the reminder for "${it.rawTitle}"`,
         body: `It's late, and ${why('en', name)}. Call them.`,
-        title_ar: `${name} ما وصله تذكير «${it.rawTitle}»`,
-        body_ar: `فات موعدها، و${why('ar', name)}. كلّمه.`,
+        title_ar: `${nameAr} ما وصله تذكير «${it.rawTitle}»`,
+        body_ar: `فات موعدها، و${why('ar', nameAr)}. كلّمه.`,
       };
-      const { data: fixed } = await admin
-        .from('alerts')
-        .update(fix)
-        .eq('dedupe_key', `late:${it.taskId}:${it.dueAt}`)
-        .is('delivered_at', null)
-        .select('id');
-      if (!fixed?.length)
+      if (!(await giverLine(admin, it.taskId, it.dueAt, fix)))
         await admin.from('alerts').insert({ profile_id: it.assigner, kind: 'task_late', subject_id: to, task_id: it.taskId, ...fix, dedupe_key: `unreached:${it.taskId}:${it.dueAt}` });
     }
   }

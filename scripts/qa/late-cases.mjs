@@ -95,6 +95,35 @@ export async function lateCases({ check, expect, fn, sql, ids }) {
       }
     });
 
+    await check('late', '«استلمت» an hour before the due time, or a message just before it, never swallows the late reminder', async () => {
+      const due = new Date(Date.now() - 60_000).toISOString();
+      const t = await task({ title: `QA late answered ${Date.now()}`, owner_id: them.id, assigner_id: QA_BOSS, status: 'in_progress', due_at: due, created_at: new Date(Date.now() - 5 * 3_600_000).toISOString() });
+      await sql(`insert into public.activity_log (actor_type, actor_id, subject_id, task_id, action, summary, created_at) values ('user', '${them.id}', '${them.id}', '${t.id}', 'update_received', 'QA got it', now() - interval '1 hour');
+        insert into public.followups (task_id, recipient_id, scheduled_at, channel, status, message, message_ar, sent_at) values ('${t.id}', '${them.id}', now() - interval '11 minutes', 'push', 'sent', 'QA before', 'QA قبل', now() - interval '11 minutes')`);
+      const [rem] = await until(`select summary from public.activity_log where task_id = '${t.id}' and action = 'late_reminder' limit 1`);
+      expect(!!rem, 'no late reminder');
+      return 'reminded';
+    });
+
+    await check('late', 'The doer’s quiet hours: the giver hears when I will remind, not «now»; a task closed meanwhile tells nothing', async () => {
+      const [was] = await sql(`select quiet_hours from public.notification_prefs where profile_id = '${them.id}'`);
+      await sql(`update public.notification_prefs set quiet_hours = '{"enabled": true, "after": "00:01", "prayer_times": false, "friday": false}'::jsonb where profile_id = '${them.id}'`);
+      try {
+        const t = await task({ title: `QA late quiet ${Date.now()}`, owner_id: them.id, assigner_id: QA_BOSS, status: 'in_progress', due_at: new Date(Date.now() - 60_000).toISOString() });
+        const [line] = await until(`select body_ar from public.alerts where task_id = '${t.id}' and profile_id = '${QA_BOSS}' and kind = 'task_late' and body_ar like '%وقت هدوئه%'`);
+        expect(!!line && /أذكّره .*7:00/.test(line.body_ar) && !/الحين/.test(line.body_ar), `the giver reads: ${line?.body_ar}`);
+        const c = await task({ title: `QA late closed ${Date.now()}`, owner_id: them.id, assigner_id: QA_BOSS, status: 'in_progress', due_at: new Date(Date.now() - 60_000).toISOString() });
+        await sql(`insert into public.alerts (profile_id, kind, subject_id, task_id, title, body, dedupe_key, deliver_after) values ('${QA_BOSS}', 'task_late', '${them.id}', '${c.id}', 'QA', 'QA', 'late:${c.id}:qa', now() + interval '3 minutes');
+          update public.tasks set status = 'done' where id = '${c.id}'`);
+        await run();
+        const [gone] = await sql(`select delivered_at, read_at from public.alerts where dedupe_key = 'late:${c.id}:qa'`);
+        expect(!!gone.read_at && !!gone.delivered_at, 'a closed task still tells its giver');
+        return line.body_ar;
+      } finally {
+        await sql(`update public.notification_prefs set quiet_hours = ${was?.quiet_hours ? `'${JSON.stringify(was.quiet_hours)}'::jsonb` : 'null'} where profile_id = '${them.id}'`);
+      }
+    });
+
     await check('late', 'A late task not confirmed yet still gets its late reminder after the one «got it?» push', async () => {
       const t = await task({ title: `QA late unconfirmed ${Date.now()}`, owner_id: them.id, assigner_id: QA_BOSS, status: 'assigned', due_at: new Date(Date.now() - 2 * 86_400_000).toISOString(), created_at: new Date(Date.now() - 4 * 86_400_000).toISOString() });
       await sql(`insert into public.activity_log (actor_type, subject_id, task_id, action, summary) values ('muntej', '${them.id}', '${t.id}', 'receipt_chased', 'QA asked once')`);

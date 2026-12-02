@@ -64,6 +64,31 @@ export async function lateCardWa(admin: SupabaseClient, profileId: string, taskI
   return (await waButtons(p.phone as string, rtl(ar, `${company ? `*${company}*\n` : ''}*⏰ ${title}*\n${text}`), buttons)) ? 'sent' : 'error';
 }
 
+/** the giver's line about this late task, while it hasn't gone out: what really happened to the reminder. `release` sends
+ *  it in this run. Nothing to correct (already sent, or no giver) = false */
+export async function giverLine(admin: SupabaseClient, taskId: string, dueAt: string, words: Record<string, string>, release = true): Promise<boolean> {
+  const { data } = await admin
+    .from('alerts')
+    .update({ ...words, ...(release ? { deliver_after: null } : {}) })
+    .eq('dedupe_key', `late:${taskId}:${dueAt}`)
+    .is('delivered_at', null)
+    .select('id');
+  return !!data?.length;
+}
+
+/** a task finished, sent for review or cancelled while its line was waiting: there is nothing to tell any more */
+export async function dropClosedLines(admin: SupabaseClient, nowIso: string) {
+  const { data } = await admin
+    .from('alerts')
+    .select('id, task:tasks(status)')
+    .eq('kind', 'task_late')
+    .like('dedupe_key', 'late:%')
+    .is('delivered_at', null)
+    .gte('created_at', new Date(Date.parse(nowIso) - 86_400_000).toISOString());
+  const gone = ((data ?? []) as unknown as { id: string; task: { status: string } | null }[]).filter((a) => !a.task || ['done', 'submitted', 'cancelled'].includes(a.task.status)).map((a) => a.id);
+  if (gone.length) await admin.from('alerts').update({ delivered_at: nowIso, read_at: nowIso }).in('id', gone);
+}
+
 type T = { id: string; title: string; owner_id: string | null; assigner_id: string | null; due_at: string; status: string };
 type P = { id: string; full_name: string | null; full_name_ar: string | null; manager_id: string | null; status: string; hidden: boolean | null };
 
@@ -117,7 +142,8 @@ export async function planLateNow(admin: SupabaseClient, nowMs = Date.now()): Pr
       .eq('task_id', t.id)
       .eq('recipient_id', owner!.id)
       .in('status', ['scheduled', 'sent'])
-      .gte('scheduled_at', new Date(Date.parse(t.due_at) - 15 * 60_000).toISOString())
+      // (only what comes at or after the due time: a message before it is not the late reminder)
+      .gte('scheduled_at', t.due_at)
       .lte('scheduled_at', now);
     if (!planned) await admin.from('followups').insert({ task_id: t.id, recipient_id: owner!.id, scheduled_at: now, channel: 'push', status: 'scheduled', ...lateNowText(t.due_at, self, nowMs) });
     n++;
@@ -131,9 +157,9 @@ export async function planLateNow(admin: SupabaseClient, nowMs = Date.now()): Pr
         subject_id: owner!.id,
         task_id: t.id,
         title: `"${t.title}" with ${first(owner, false)} passed its due time`,
-        body: `It was due ${dueText(t.due_at, false, nowMs)}. I'm reminding ${first(owner, false)} now and following it up.`,
+        body: `It was due ${dueText(t.due_at, false, nowMs)}. I'm following it up with ${first(owner, false)}.`,
         title_ar: `«${t.title}» عند ${first(owner, true)} فات موعدها`,
-        body_ar: `كان موعدها ${dueText(t.due_at, true, nowMs)}. أذكّره الحين وأتابعها.`,
+        body_ar: `كان موعدها ${dueText(t.due_at, true, nowMs)}. أتابعها معه.`,
         dedupe_key: key,
         // waits for the reminder's outcome (sendLate frees it in the same run, with the truth in it); if the reminder is
         // itself held, the giver still hears it after 3 minutes (QA, 2 Dec 2026: two lines when a translation held it)
