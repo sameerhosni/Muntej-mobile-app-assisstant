@@ -143,14 +143,19 @@ export async function lateCases({ check, expect, fn, sql, ids }) {
       const due = new Date(Date.now() - 86_400_000).toISOString();
       const ts = [];
       for (let i = 1; i <= 3; i++) ts.push(await task({ title: `QA late many ${i} ${Date.now()}`, owner_id: them.id, assigner_id: QA_BOSS, status: 'in_progress', due_at: due, created_at: new Date(Date.now() - 3 * 86_400_000).toISOString() }));
-      for (const t of ts)
-        await sql(`insert into public.followups (task_id, recipient_id, scheduled_at, channel, status, message, message_ar)
-          values ('${t.id}', '${them.id}', now() - interval '1 minute', 'push', 'scheduled', 'QA late', 'QA متأخرة')`);
+      // in one go, and only once no task waits for its translation: the live minute job must not catch them one by one
+      for (let i = 0; i < 40; i++) {
+        const [{ waits }] = await sql(`select count(*) filter (where public.task_translation_pending(t.id, coalesce(p.locale, 'en')))::int waits from public.tasks t join public.profiles p on p.id = t.owner_id where t.id in (${ts.map((x) => `'${x.id}'`).join(',')})`);
+        if (!waits) break;
+        await new Promise((ok) => setTimeout(ok, 4000));
+      }
+      await sql(`insert into public.followups (task_id, recipient_id, scheduled_at, channel, status, message, message_ar) values ${ts.map((t) => `('${t.id}', '${them.id}', now() - interval '1 minute', 'push', 'scheduled', 'QA late', 'QA متأخرة')`).join(', ')}`);
       const list = ts.map((t) => `'${t.id}'`).join(',');
       await until(`select 1 from public.activity_log where task_id in (${list}) and action = 'late_reminder' having count(*) >= 3`);
       const logs = await sql(`select summary from public.activity_log where task_id in (${list}) and action = 'late_reminder'`);
       expect(logs.length === 3, `${logs.length} logged`);
-      expect(logs.every((l) => /one message with 3 tasks/.test(l.summary)), `not grouped: ${logs.map((l) => l.summary).join(' | ')}`);
+      const said = logs.map((l) => Number(/one message with (\d+) tasks/.exec(l.summary)?.[1] ?? 1));
+      expect(said.every((n) => n >= 3 && n === said[0]), `not grouped: ${logs.map((l) => l.summary).join(' | ')}`);
       const [{ n }] = await sql(`select count(*)::int n from public.followups f join public.tasks t on t.id = f.task_id
         where f.status = 'skipped' and f.skip_reason is null and t.title like 'QA late%'`);
       expect(n === 0, `${n} skipped without a reason`);

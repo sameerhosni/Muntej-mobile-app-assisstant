@@ -1029,6 +1029,8 @@ function startWeb() {
 }
 
 async function screens() {
+  // the run can take over an hour, longer than one sign-in lasts (QA, 2 Dec 2026: «Not signed in» at the end)
+  if (JWT) JWT = await signIn();
   let browser;
   const web = early.web ?? startWeb();
   const server = web.proc;
