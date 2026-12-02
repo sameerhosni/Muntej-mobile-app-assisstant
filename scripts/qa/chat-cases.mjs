@@ -42,7 +42,13 @@ export async function chatCases({ check, expect, fn, sql, rpc, jwt, ids }) {
       const [t] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status, due_at) values ('${title}', '${QA_BOSS}', '${QA_BOSS}', 'in_progress', now() - interval '1 hour') returning id`);
       tasks.push(t.id);
       const [{ before }] = await sql(`select count(*)::int before from public.activity_log where actor_id = '${QA_BOSS}' and action = 'task_status_changed'`);
+      // everyday words name nothing (R111, R175)
+      const [en] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status, due_at) values ('Prepare the QA report ${Date.now()}', '${QA_BOSS}', '${QA_BOSS}', 'in_progress', now() - interval '1 hour') returning id`);
+      const [ar] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status, due_at) values ('مهمة QA ${Date.now()}', '${QA_BOSS}', '${QA_BOSS}', 'in_progress', now() - interval '1 hour') returning id`);
+      tasks.push(en.id, ar.id);
       const r = await say('خلصتها', chat());
+      await say('I finished the task', chat());
+      await say('خلصت المهمة', chat());
       const [{ after }] = await sql(`select count(*)::int after from public.activity_log where actor_id = '${QA_BOSS}' and action = 'task_status_changed'`);
       expect(after === before, 'it changed a task’s status');
       // named, it still works

@@ -661,6 +661,9 @@ Last updated: 2026-11-09.
 ### R155 · Saree3 looks formal: the Muntej mark, calm motion, status never by colour alone
 - **Why:** 19 Nov, owner: "Change Saree3 to be more formal to fit with big clients" (picked option 2: the mark, no face). The cartoon robot hopped, waved, cried and threw confetti on every screen.
 - **Check:** `Munti.tsx` draws only the orb, the bolt (R157), ring and status sign; no face, arms, tears or confetti; the only motion is a slow breathe or one glow, and none with reduce motion. Each status has its own sign as well as its colour. Nothing drawn on top of the mark (like the floating button's count badge) may cover the sign. QA: «Saree3 is the formal Muntej mark».
+### R175 · Everyday words never prove that someone named a thing
+- **Why:** 2 Dec 2026, reviewer: "I finished the task" counted as naming «Prepare the sales report» because of "the", and «خلصت المهمة» as naming «مهمة التقرير»; Hindi names lost their vowel signs and never matched.
+- **Check:** a word match used as proof ignores everyday words in Arabic, English and Hindi, keeps combining marks (\p{M}), and has a QA step with an everyday-word message that must not match.
 ### R174 · A guard against acting on the wrong item covers every verb, and a testers-first data move touches only testers
 - **Why:** 2 Dec 2026, reviewer on the new chats: «خلها الخميس» in a new chat asked first, but «خلصتها» closed a guessed task at once. And the split moved every customer's WhatsApp history while only testers read the new place.
 - **Check:** a guard names each verb that can act (update, status, cancel, bulk, approval) with one QA step per verb that acts without a card. A migration for a testers-first feature (R69) moves testers' rows only, or leaves everyone else reading the same history as before.

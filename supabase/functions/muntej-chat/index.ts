@@ -301,6 +301,10 @@ type TaskRow = {
   objective_id: string | null;
   translations: Record<string, { title?: string } | null> | null;
 };
+/** words that never name a task (R175) */
+const EVERYDAY = new Set(
+  'the and for with this that its task tasks work job done finished finish complete completed from about has have had was are now new today please mark close closed مهمة مهمه مهام شغل شغلة شغله عمل هذي هذا هذه هاذي على كل خلصت خلصتها خلاص خلص سويت سويتها انتهت انتهيت قفل قفلها اليوم يوم الحين حين عشان عند بعد قبل جديد جديدة काम कार्य टास्क पूरा पूरी हो गया गई यह वह कर दिया है'.split(' '),
+);
 const TASK_COLS =
   'id, title, owner_id, helper_id, assigner_id, status, priority, due_at, definition_of_done, budget, goal, estimate_hours, closed_at, created_at, updated_at, objective_id, translations';
 
@@ -1547,13 +1551,14 @@ serve(async (req) => {
 
   // the task this chat is about, or one the message names (a whole word of its title in any language, «و»/«ال» stripped).
   // Anything else is the model's guess: a new chat never acts on it without asking (reviewer, 2 Dec 2026, R173)
+  // everyday words name nothing («خلصت المهمة», "I finished the task"); Hindi vowel signs (\p{M}) are part of the word
   const wordsOf = (x: string) =>
     x
       .toLowerCase()
-      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
       .split(/\s+/)
-      .map((w) => (w.length > 4 ? w.replace(/^و?(?:ال|لل|ل)/, '') : w).replace(/^و(?=\p{L}{3})/u, ''))
-      .filter((w) => w.length > 2);
+      .map((w) => (w.length > 4 ? w.replace(/^و?(?:ال|لل|ل)/, '') : w).replace(/^و(?=[\p{L}\p{M}]{3})/u, ''))
+      .filter((w) => w.length > 2 && !EVERYDAY.has(w));
   const said = new Set(wordsOf(message));
   const meant = (t: TaskRow) =>
     t.id === focus?.id ||
