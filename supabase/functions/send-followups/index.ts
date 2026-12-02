@@ -375,6 +375,8 @@ async function sendLate(admin: SupabaseClient, to: string, items: LateItem[], wa
       .from('followups')
       .update(delivered ? { status: 'sent', sent_at: now.toISOString() } : { status: 'skipped', skip_reason: `${pushOff ? 'push_off' : 'no_device'},whatsapp_${wa}` })
       .eq('id', it.id);
+    // the giver's line goes out now, in this run
+    await admin.from('alerts').update({ deliver_after: null }).eq('dedupe_key', `late:${it.taskId}:${it.dueAt}`).is('delivered_at', null);
     // reached nobody: whoever gave it hears it now. The "it went late" line of this minute is corrected in place while
     // it hasn't gone out yet (one honest line, not two that disagree); otherwise one more line, once per due date
     if (!delivered && it.assigner && it.assigner !== to) {

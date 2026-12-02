@@ -74,9 +74,10 @@ export async function lateCases({ check, expect, fn, sql, ids }) {
 
     await check('late', 'Tapping a late reminder on WhatsApp opens that task, even when the login last opened another company', async () => {
       const t = await task({ title: `QA late tap ${Date.now()}`, owner_id: QA_BOSS, assigner_id: QA_BOSS, status: 'in_progress', due_at: new Date(Date.now() - 86_400_000).toISOString() });
-      const [{ user_id: bossUser, phone: hadPhone }] = await sql(`select user_id, phone from public.profiles where id = '${QA_BOSS}'`);
+      const [{ user_id: bossUser, phone: hadPhone, wa: hadWa }] = await sql(`select user_id, phone, wa_last_inbound_at wa from public.profiles where id = '${QA_BOSS}'`);
       const bossPhone = '966500000010';
-      await sql(`update public.profiles set phone = '${bossPhone}' where id = '${QA_BOSS}'`);
+      // (a simulated message doesn't open the 24 h window; a real one opens it on every seat of the number)
+      await sql(`update public.profiles set phone = '${bossPhone}', wa_last_inbound_at = now() where id = '${QA_BOSS}'`);
       const [session] = await sql(`select account_id, updated_at from public.account_sessions where user_id = '${bossUser}'`);
       const [twin] = await sql(`insert into public.profiles (account_id, full_name, role, status, user_id, phone) values ('c0000000-0000-4000-b000-000000000001', 'QA boss other seat late', 'manager', 'active', '${bossUser}', '${bossPhone}') returning id`);
       await sql(`insert into public.account_sessions (user_id, account_id, updated_at) values ('${bossUser}', 'c0000000-0000-4000-b000-000000000001', now()) on conflict (user_id) do update set account_id = excluded.account_id, updated_at = now()`);
@@ -90,7 +91,7 @@ export async function lateCases({ check, expect, fn, sql, ids }) {
         if (session) await sql(`update public.account_sessions set account_id = '${session.account_id}', updated_at = '${session.updated_at}' where user_id = '${bossUser}'`);
         else await sql(`delete from public.account_sessions where user_id = '${bossUser}'`);
         await sql(`delete from public.profiles where id = '${twin.id}'`);
-        await sql(`update public.profiles set phone = ${hadPhone ? `'${hadPhone}'` : 'null'} where id = '${QA_BOSS}'`);
+        await sql(`update public.profiles set phone = ${hadPhone ? `'${hadPhone}'` : 'null'}, wa_last_inbound_at = ${hadWa ? `'${hadWa}'` : 'null'} where id = '${QA_BOSS}'`);
       }
     });
 
@@ -114,7 +115,7 @@ export async function lateCases({ check, expect, fn, sql, ids }) {
         await sql(`insert into public.followups (task_id, recipient_id, scheduled_at, channel, status, message, message_ar)
           values ('${t.id}', '${them.id}', now() - interval '1 minute', 'push', 'scheduled', 'QA late', 'QA متأخرة')`);
       const list = ts.map((t) => `'${t.id}'`).join(',');
-      await until(`select 1 from public.activity_log where task_id in (${list}) and action = 'late_reminder' group by true having count(*) >= 3`);
+      await until(`select 1 from public.activity_log where task_id in (${list}) and action = 'late_reminder' having count(*) >= 3`);
       const logs = await sql(`select summary from public.activity_log where task_id in (${list}) and action = 'late_reminder'`);
       expect(logs.length === 3, `${logs.length} logged`);
       expect(logs.every((l) => /one message with 3 tasks/.test(l.summary)), `not grouped: ${logs.map((l) => l.summary).join(' | ')}`);

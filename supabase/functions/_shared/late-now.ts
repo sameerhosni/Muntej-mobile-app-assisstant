@@ -135,6 +135,9 @@ export async function planLateNow(admin: SupabaseClient, nowMs = Date.now()): Pr
         title_ar: `«${t.title}» عند ${first(owner, true)} فات موعدها`,
         body_ar: `كان موعدها ${dueText(t.due_at, true, nowMs)}. أذكّره الحين وأتابعها.`,
         dedupe_key: key,
+        // waits for the reminder's outcome (sendLate frees it in the same run, with the truth in it); if the reminder is
+        // itself held, the giver still hears it after 3 minutes (QA, 2 Dec 2026: two lines when a translation held it)
+        deliver_after: new Date(nowMs + 3 * 60_000).toISOString(),
       });
     }
     await admin.from('activity_log').insert({
