@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>اللي خلص يختفي</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#f3f6fb; --ink:#0f1b3d; --soft:#5b6785; --blue:#1f6feb; --tint:#e8f0fe; --red:#e5484d; --green:#15803d; --greent:#e2f6ec; --line:#dde3ee; --amber:#f59e0b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:'IBM Plex Sans Arabic',system-ui,sans-serif; line-height:1.55; padding:20px 16px 28px; }
+  h1 { font-size:23px; margin:0 0 2px; }
+  p.sub { margin:0 0 18px; color:var(--soft); font-size:14px; }
+  h2 { font-size:17px; margin:24px 0 10px; padding:9px 13px; border-radius:12px; background:var(--tint); color:var(--blue); }
+  .k { font-weight:700; margin:12px 0 6px; font-size:15px; }
+  .k.no { color:var(--red); } .k.yes { color:var(--green); }
+  .box { background:#fff; border:1px solid var(--line); border-radius:16px; padding:12px 14px; margin-bottom:8px; }
+  .top { display:flex; justify-content:space-between; font-size:13px; color:var(--soft); }
+  .badge { background:var(--amber); color:#fff; border-radius:99px; padding:0 9px; font-weight:700; }
+  .t { font-weight:700; margin:4px 0 8px; }
+  .bar { border-radius:12px; padding:9px; text-align:center; font-weight:700; background:var(--greent); color:var(--green); }
+  .bar.wait { background:#eef1f7; color:var(--soft); }
+  .bar.bad { background:#fdecec; color:var(--red); }
+  .arrow { text-align:center; color:var(--soft); font-size:14px; margin:4px 0 8px; }
+  .chat { background:#eaf0f7; border-radius:16px; padding:12px; margin-bottom:8px; display:flex; flex-direction:column; gap:7px; }
+  .m { background:#fff; border-radius:12px; padding:7px 11px; font-size:14px; max-width:86%; align-self:flex-start; }
+  .m.me { background:#d9ecff; align-self:flex-end; }
+  .m small { display:block; color:var(--soft); font-size:12px; }
+  .undo { display:inline-block; border:1px solid var(--blue); color:var(--blue); border-radius:99px; padding:4px 12px; font-size:13px; font-weight:700; margin-top:8px; }
+  .row { display:grid; grid-template-columns:30px 1fr; gap:8px; background:#fff; border:1px solid var(--line); border-radius:12px; padding:9px 11px; margin-bottom:7px; font-size:14px; }
+  .row b { color:var(--blue); }
+</style>
+</head>
+<body>
+<div id="one">
+  <h1>اللي خلص، يختفي</h1>
+  <p class="sub">رسم توضيحي، مو صورة من التطبيق. مثال: أحمد المدير، ونورة من فريقه.</p>
+
+  <h2>١. لما تخلّص طلب</h2>
+  <div class="k no">اليوم</div>
+  <div class="box"><div class="top"><span>طلب من نورة</span><span class="badge">8</span></div><div class="t">أكّد موعد التسليم</div><div class="bar">✓ تمام · بلّغت نورة</div></div>
+  <p class="sub" style="margin:0 0 8px">يبقى في الصفحة، والإشعار يبقى في الجوال، وأحياناً يقول «تمام» قبل ما ينحفظ.</p>
+  <div class="k yes">بعد التعديل</div>
+  <div class="box"><div class="top"><span>طلب من نورة</span><span class="badge">8</span></div><div class="t">أكّد موعد التسليم</div><div class="bar wait">… أحفظها</div></div>
+  <div class="arrow">↓ انحفظت</div>
+  <div class="box"><div class="top"><span>يحتاجك</span><span class="badge">7</span></div><div class="t" style="margin:4px 0 0">البطاقة اختفت، والرقم نزل، والإشعار راح من الجوال ومن قائمة التنبيهات</div></div>
+  <div class="arrow">لو ما انحفظت ↓</div>
+  <div class="box"><div class="top"><span>طلب من نورة</span><span class="badge">8</span></div><div class="t">أكّد موعد التسليم</div><div class="bar bad">ما انحفظت · حاول مرة ثانية</div></div>
+
+  <h2>٢. لما ترد في المحادثة</h2>
+  <div class="chat">
+    <div class="m"><small>نورة · 4:44 م</small>وش صار على نقل البيانات؟</div>
+    <div class="m me"><small>أحمد · 8:04 م</small>عندنا اجتماع بكرة على نفس الموضوع</div>
+    <div class="m me"><small>أحمد · 9:37 ص</small>بيكون جاهز للجميع، نبدأ بتجربة أسبوع</div>
+  </div>
+  <div class="k no">اليوم</div>
+  <div class="box">الطلب يبقى في «يحتاجك» مع إنك رديت.</div>
+  <div class="k yes">بعد التعديل</div>
+  <div class="box"><div class="top"><span>عند أحمد</span></div>الطلب يختفي لحاله، بدون إشعار.</div>
+  <div class="box"><div class="top"><span>عند نورة، داخل التطبيق</span></div>أحمد رد عليك في المحادثة: «بيكون جاهز للجميع، نبدأ بتجربة أسبوع»<br><span class="undo">↩️ رجّعها</span></div>
+</div>
+
+<div id="two">
+  <h2>٣. قبل ما يضيف أي مهمة من المحادثة</h2>
+  <div class="box">يقرأ المحادثة كلها، من الطرفين:</div>
+  <div class="row"><b>✓</b><div><b>انردّ عليها وخلصت:</b> ما يضيفها.</div></div>
+  <div class="row"><b>✓</b><div><b>نورة تقول «بغيّرها الحين»:</b> هذي شغلها، ما تصير طلب لك.</div></div>
+  <div class="row"><b>+</b><div><b>ما خلصت، أو مو متأكد:</b> يضيفها.</div></div>
+
+  <h2>المطلوب بناؤه: ✓ أو ✕</h2>
+  <div class="row"><b>1</b><div>البطاقة تختفي بعد الحفظ، وترجع لو ما انحفظت</div></div>
+  <div class="row"><b>2</b><div>التنبيه ينقرأ لحاله أول ما ينحسم الطلب، من أي مكان</div></div>
+  <div class="row"><b>3</b><div>إشعار الجوال يختفي (لو خلصته من واتساب: يختفي أول ما تفتح التطبيق)</div></div>
+  <div class="row"><b>4</b><div>ردك في المحادثة يقفل الطلب</div></div>
+  <div class="row"><b>5</b><div>يقرأ المحادثة كلها قبل ما يضيف</div></div>
+  <div class="row"><b>6</b><div>زر «↩️ رجّعها» لك ولنورة لو قفلها غلط</div></div>
+  <div class="row"><b>7</b><div>تنظيف القديم: 43 تنبيه خلص، والطلبات اللي انردّ عليها</div></div>
+  <div class="row"><b>8</b><div>(اختياري) نفس الشي للأعمال اللي راجعتها</div></div>
+</div>
+</body>
+</html>
