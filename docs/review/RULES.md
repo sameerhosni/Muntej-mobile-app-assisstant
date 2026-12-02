@@ -661,6 +661,9 @@ Last updated: 2026-11-09.
 ### R155 · Saree3 looks formal: the Muntej mark, calm motion, status never by colour alone
 - **Why:** 19 Nov, owner: "Change Saree3 to be more formal to fit with big clients" (picked option 2: the mark, no face). The cartoon robot hopped, waved, cried and threw confetti on every screen.
 - **Check:** `Munti.tsx` draws only the orb, the bolt (R157), ring and status sign; no face, arms, tears or confetti; the only motion is a slow breathe or one glow, and none with reduce motion. Each status has its own sign as well as its colour. Nothing drawn on top of the mark (like the floating button's count badge) may cover the sign. QA: «Saree3 is the formal Muntej mark».
+### R183 · A screen never waits on a count over a history that only grows
+- **Why:** 2 Dec 2026, owner's screenshot: the super admin's dashboard couldn't load; one health number read the whole scheduled-job history (190,000 rows, 23 s).
+- **Check:** a count over a log (cron.job_run_details, activity_log, alerts, followups) uses an index for its window or stops when it leaves it; timed as the real login, under its statement limit.
 ### R182 · A limit on a sign-in anyone can call never locks the real owner out of their only way in
 - **Why:** 2 Dec 2026, reviewer: 20 anonymous tries, even with no code pending, would have closed the super admin's sign-in for a day, and refused calls kept extending it.
 - **Check:** only wrong tries against a live code count; refused calls are not recorded; tight limits are per address with a wider per-username cap behind them; there is a server-side unlock; the message says the real wait.

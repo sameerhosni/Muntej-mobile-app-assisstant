@@ -56,6 +56,19 @@ export async function activityCases({ check, expect, sql, jwt, get, ids }) {
       }
     });
 
+    // 2 Dec 2026, the owner's screenshot: the super admin's dashboard said it couldn't get the numbers (23 s, cut off at 8)
+    await check('activity', 'The super admin’s dashboard numbers come back in time, and the jobs count is the last day’s', async () => {
+      const [{ user_id }] = await sql("select user_id from public.profiles where role = 'super_admin' and user_id is not null limit 1");
+      const [row] = await sql(`begin; set local role authenticated; set local statement_timeout = '8s';
+        select set_config('request.jwt.claims', '{"sub":"${user_id}","role":"authenticated"}', true);
+        with t as materialized (select clock_timestamp() as t0), o as materialized (select public.system_overview() as v from t)
+        select o.v -> 'health' ->> 'jobs_run' as jobs, o.v -> 'totals' ->> 'companies' as companies, (extract(epoch from clock_timestamp() - t.t0) * 1000)::int as ms from t, o;`);
+      expect(row.ms < 4000, `took ${row.ms} ms`);
+      const [h] = await sql("select count(*)::int n from (select start_time from cron.job_run_details order by runid desc limit 20000) x where start_time > now() - interval '24 hours'");
+      expect(Number(row.companies) > 0 && Math.abs(Number(row.jobs) - h.n) <= 30, `jobs ${row.jobs}, should be about ${h.n}`);
+      return `${row.ms} ms, ${row.jobs} jobs`;
+    });
+
     await check('activity', 'A new activity row is filed under its company by the database, whatever the caller sends', async () => {
       const other = { id: DEMO };
       const [row] = await sql(`insert into public.activity_log (actor_type, subject_id, action, summary, account_id)
