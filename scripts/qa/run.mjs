@@ -61,6 +61,28 @@ const QA_PHONE = '966500000010';
 /** SQL for "later today in Riyadh": an hour from now, or 23:59 when that would already be tomorrow (checks at night) */
 const TODAY_LATER = `least(now() + interval '1 hour', (date_trunc('day', now() at time zone 'Asia/Riyadh') + interval '23 hours 59 minutes') at time zone 'Asia/Riyadh')`;
 
+// ─── every request: a time limit, and where the minutes go (owner, 2 Dec 2026: "its 37 min, what a huge time") ────────
+// one check hung 641 s that day: nothing limited a request. A request over its limit is a failure with its name (never
+// retried: not a network blip). AI functions may take long, the rest may not
+const spent = { database: [0, 0], functions: [0, 0], other: [0, 0] };
+const plainFetch = globalThis.fetch;
+globalThis.fetch = async (url, opts = {}) => {
+  const u = String(url);
+  if (u.startsWith('http://localhost')) return plainFetch(url, opts);
+  const kind = u.includes('/database/query') ? 'database' : u.includes('/functions/v1/') ? 'functions' : 'other';
+  const limit = kind === 'functions' ? 170_000 : 75_000;
+  const t0 = Date.now();
+  try {
+    return await plainFetch(url, { ...opts, signal: opts.signal ?? AbortSignal.timeout(limit) });
+  } catch (e) {
+    if (e?.name === 'TimeoutError') throw new Error(`no reply in ${limit / 1000} s: ${new URL(u).pathname}`);
+    throw e;
+  } finally {
+    spent[kind][0] += Date.now() - t0;
+    spent[kind][1]++;
+  }
+};
+
 // ─── results ──────────────────────────────────────────────────────────────────
 const results = [];
 const ok = (area, name, detail = '') => results.push({ area, name, pass: true, detail });
@@ -175,7 +197,27 @@ const RETRY_AREAS = new Set(['inbox']);
 // «no answer from the network»: a request to our server still open after 10 s that never reached it (12 Nov: the
 // idea POST hung after its OPTIONS; the gateway log had no POST at all)
 const blip = (m) => /fetch failed|Failed to fetch|net::ERR_|ECONNRESET|socket hang up|no answer from the network|\b(502|503|504|52[0-4])\b/i.test(m);
+const RUN_STARTED = Date.now();
+const took = {};
+/** one line per check as it ends (the log was silent for 40 minutes), and qa-out/progress.txt: where it is, how long is left
+ *  (from how long each check took last time) */
+function progress(area, name, pass, secs) {
+  took[`${area}|${name}`] = secs;
+  const known = Object.entries(state.times ?? {}).filter(([k]) => runs(k.split('|')[0], k.slice(k.indexOf('|') + 1)));
+  const left = known.filter(([k]) => !(k in took)).reduce((n, [, s]) => n + s, 0);
+  const fails = results.filter((x) => !x.pass && !WARN_ONLY.has(x.area)).length;
+  const line = `${results.length}${known.length ? `/${Math.max(known.length, results.length)}` : ''} · ${area} · ${fails} failed · ${Math.round((Date.now() - RUN_STARTED) / 60_000)} min so far${known.length ? ` · about ${Math.max(1, Math.round(left / 60))} min left` : ''}`;
+  console.log(`${pass ? '✓' : '✖'} ${area} · ${name} (${secs}s)   [${line}]`);
+  try {
+    writeFileSync(join(OUT, 'progress.txt'), `${new Date().toISOString()} ${line}\n`);
+  } catch {
+    // only for reading along
+  }
+}
+let blips = 0;
 async function check(area, name, fn) {
+  // the type checks run from the start beside everything: broken types stop the run in a couple of minutes
+  if (early.broken && area !== 'code') throw new Error(early.broken);
   if (!runs(area, name)) return void (reused.has(area) ? reusedChecks.push({ area, name }) : skipped.push({ area, name }));
   const t0 = Date.now();
   for (let attempt = 1; attempt <= 2; attempt++) {
@@ -183,11 +225,18 @@ async function check(area, name, fn) {
       const d = await fn();
       if (attempt > 1) secondTry.push(name);
       ok(area, name, `${d ?? ''} (${Math.round((Date.now() - t0) / 100) / 10}s)${attempt > 1 ? ' · on the second try' : ''}`);
+      blips = 0;
+      progress(area, name, true, Math.round((Date.now() - t0) / 1000));
       return;
     } catch (e) {
       const m = String(e?.message ?? e);
-      if (attempt === 1 && (RETRY_AREAS.has(area) || blip(m))) continue;
+      if (attempt === 1 && (RETRY_AREAS.has(area) || blip(m))) {
+        // a busy server gets a moment before the one retry (it got it at once, and failed again), longer when it goes on
+        if (blip(m)) await new Promise((r) => setTimeout(r, ++blips >= 3 ? 60_000 : 15_000));
+        continue;
+      }
       bad(area, name, m);
+      progress(area, name, false, Math.round((Date.now() - t0) / 1000));
       return;
     }
   }
@@ -378,6 +427,8 @@ async function server() {
     return 'signed in as the QA manager';
   });
   if (!JWT) return;
+  // alone, before everything else: they must not measure this run's own load (789 ms once, 2 Dec 2026)
+  await activityCases({ check, expect, sql, jwt: JWT, get, ids: { QA_ACCOUNT, QA_BOSS } });
 
   await check('server', 'Saree3 chat answers a question', async () => {
     const r = await fn('muntej-chat', { message: 'وش المتأخر عند الفريق؟', source: 'text' }, JWT);
@@ -1060,6 +1111,20 @@ async function screens() {
         .filter(([, at]) => Date.now() - at > 10_000)
         .map(([r]) => `no answer from the network: ${r.method()} ${new URL(r.url()).pathname}`);
 
+    /** loaded AND quiet: no request of ours open for a second, no loader on screen; never "a text appeared" (late errors
+     *  would slip by). At most `max` */
+    const settled = async (max = 9000) => {
+      const t0 = Date.now();
+      let quietSince = 0;
+      await page.waitForTimeout(700);
+      while (Date.now() - t0 < max) {
+        const busy = inFlight.size > 0 || (await page.evaluate(() => !!document.querySelector('[role="progressbar"]') || (document.body.innerText ?? '').trim().length < 20).catch(() => true));
+        if (busy) quietSince = 0;
+        else if (!quietSince) quietSince = Date.now();
+        else if (Date.now() - quietSince >= 1000) return;
+        await page.waitForTimeout(150);
+      }
+    };
     await check('screens', 'Sign in with the test link', async () => {
       const token = await qaLinkToken();
       await page.goto(`http://localhost:8099/join?t=${token}`, { waitUntil: 'domcontentloaded', timeout: 180_000 });
@@ -1418,7 +1483,7 @@ async function screens() {
       await check('screens', `Open ${route}`, async () => {
         errors.length = 0;
         await page.goto(`http://localhost:8099${route}`, { waitUntil: 'domcontentloaded', timeout: 120_000 });
-        await page.waitForTimeout(3500);
+        await settled();
         const text = await page.evaluate(() => document.body.innerText || '');
         const name = route === '/' ? 'home' : route.replace(/^\//, '').replace(/\//g, '_');
         await page.screenshot({ path: join(OUT, `${name}.png`) });
@@ -1435,7 +1500,7 @@ async function screens() {
       await check('hindi', `Open ${route} in Hindi`, async () => {
         errors.length = 0;
         await page.goto(`http://localhost:8099${route}`, { waitUntil: 'domcontentloaded', timeout: 120_000 });
-        await page.waitForTimeout(5000);
+        await settled(12_000);
         const text = await page.evaluate(() => document.body.innerText || '');
         await page.screenshot({ path: join(OUT, `hi_${route.replace(/^\//, '')}.png`) });
         expect(!/Something went wrong|Unexpected error|undefined is not|Cannot read propert|Unmatched Route/i.test(text), `error on screen: ${text.slice(0, 200)}`);
@@ -1494,31 +1559,31 @@ async function screens() {
       const tag = Date.now().toString(36);
       const FA = 'a0000000-0000-4000-b000-000000000011';
       const made = [];
-      for (const [title, status] of [[`QA nyou review ${tag}`, 'submitted'], [`QA nyou time ${tag}`, 'in_progress'], [`QA nyou ask ${tag}`, 'in_progress'], [`QA nyou cancel ${tag}`, 'in_progress']])
+      for (const [title, status] of [[`فحص يحتاجك مراجعة ${tag}`, 'submitted'], [`فحص يحتاجك وقت ${tag}`, 'in_progress'], [`فحص يحتاجك سؤال ${tag}`, 'in_progress'], [`فحص يحتاجك إلغاء ${tag}`, 'in_progress']])
         made.push((await sql(`insert into public.tasks (title, owner_id, assigner_id, status) values ('${title}', '${FA}', '${QA_BOSS}', '${status}') returning id`))[0].id);
       await sql(`insert into public.decisions (task_id, manager_id, requested_by, type, title, status) values ('${made[1]}', '${QA_BOSS}', '${FA}', 'extension_request', 'QA nyou more time ${tag}', 'pending')`);
       // every branch of the scope (reviewer, 11 Nov): finished work someone ELSE gave, with a review round naming the
       // manager; and a comment
       const AB = 'a0000000-0000-4000-b000-000000000012';
-      made.push((await sql(`insert into public.tasks (title, owner_id, assigner_id, status) values ('QA nyou other giver ${tag}', '${FA}', '${AB}', 'submitted') returning id`))[0].id);
+      made.push((await sql(`insert into public.tasks (title, owner_id, assigner_id, status) values ('فحص يحتاجك معطي ثاني ${tag}', '${FA}', '${AB}', 'submitted') returning id`))[0].id);
       await sql(`insert into public.reviews (task_id, round, submitted_by, reviewer_id) values ('${made[4]}', 1, '${FA}', '${QA_BOSS}')`);
-      made.push((await sql(`insert into public.tasks (title, owner_id, assigner_id, status) values ('QA nyou comment ${tag}', '${FA}', '${QA_BOSS}', 'in_progress') returning id`))[0].id);
+      made.push((await sql(`insert into public.tasks (title, owner_id, assigner_id, status) values ('فحص يحتاجك تعليق ${tag}', '${FA}', '${QA_BOSS}', 'in_progress') returning id`))[0].id);
       await sql(`insert into public.alerts (profile_id, kind, task_id, subject_id, title, body, title_ar, body_ar, dedupe_key) values
         ('${QA_BOSS}', 'detail_asked', '${made[2]}', '${FA}', 'asks', 'x', 'يسأل عن الموعد', 'x', 'ask:${made[2]}:due:${tag}'),
         ('${QA_BOSS}', 'cancel_asked', '${made[3]}', '${FA}', 'cancel?', '', 'تلغيها؟ ${tag}', '', 'cancel_ask:${made[3]}:${FA}'),
         ('${QA_BOSS}', 'task_comment', '${made[5]}', '${FA}', 'comment', 'x', 'تعليق ${tag}', 'x', 'qa-nyou-c-${tag}')`);
       // the manager's own task due today: «ومهامك اليوم» on WhatsApp, never in the number
       // (due later TODAY in Riyadh: "in an hour" after 11 pm is tomorrow, and the check failed at night — QA, 20 Nov)
-      made.push((await sql(`insert into public.tasks (title, owner_id, assigner_id, status, due_at) values ('QA nyou mine ${tag}', '${QA_BOSS}', '${QA_BOSS}', 'assigned', ${TODAY_LATER}) returning id`))[0].id);
+      made.push((await sql(`insert into public.tasks (title, owner_id, assigner_id, status, due_at) values ('فحص يحتاجك مهمتي ${tag}', '${QA_BOSS}', '${QA_BOSS}', 'assigned', ${TODAY_LATER}) returning id`))[0].id);
       try {
         await page.goto('http://localhost:8099/04-decisions', { waitUntil: 'domcontentloaded' });
         const title = page.getByText(/يحتاجك · [\d٠-٩]+/).first();
         await title.waitFor({ timeout: 25_000 });
-        await page.getByText(`QA nyou review ${tag}`).first().waitFor({ timeout: 15_000 });
-        await page.getByText(`QA nyou cancel ${tag}`).first().waitFor({ timeout: 10_000 });
+        await page.getByText(`فحص يحتاجك مراجعة ${tag}`).first().waitFor({ timeout: 15_000 });
+        await page.getByText(`فحص يحتاجك إلغاء ${tag}`).first().waitFor({ timeout: 10_000 });
         const toN = (s) =>
           /شي واحد|^وحدة/.test(s) ? 1 : /شيئين|ثنتين/.test(s) ? 2 : Number((s.match(/[\d٠-٩]+/)?.[0] ?? '').replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)));
-        await page.getByText(`QA nyou other giver ${tag}`).first().waitFor({ timeout: 10_000 });
+        await page.getByText(`فحص يحتاجك معطي ثاني ${tag}`).first().waitFor({ timeout: 10_000 });
         const n = toN(await title.innerText());
         expect(n >= 6, `«يحتاجك» counts ${n}, it should hold at least the 6 made here`);
         const body = await page.evaluate(() => document.body.innerText);
@@ -1727,6 +1792,10 @@ if (uiNeeded) early.web = startWeb();
 if (want('code') && !reused.has('code')) {
   early.tsc = runAsync('npx', ['tsc', '--noEmit']);
   early.deno = runAsync('npx', DENO_ARGS(), { cwd: join(ROOT, 'supabase', 'functions'), timeout: 900_000 });
+  for (const [what, p] of [['tsc', early.tsc], ['deno', early.deno]])
+    void p.then((r) => {
+      if (r.code !== 0) early.broken = `${what} failed: ${(r.out ?? '').split('\n').filter((l) => /error|TS\d/i.test(l)).slice(0, 5).join(' · ').slice(0, 500) || (r.out ?? '').slice(-300)}`;
+    });
 }
 // a throw outside any check (a setup query) stops the run: it's reported, the web app is closed, nothing is saved as
 // green, and ship gives it no second try (reviewer, 20 Nov)
@@ -1736,7 +1805,6 @@ if (want('server') || want('ui') || want('screens') || want('cases') || want('in
 if (JWT && (want('server') || want('cases') || want('tasks'))) {
   await taskCases({ check, expect, fn, sql, jwt: JWT, jwtFor, rpc, insert, get, ids: { QA_ACCOUNT, QA_BOSS } });
   await dateCases({ check, expect, fn, sql, jwt: JWT, jwtFor, rpc, ids: { QA_ACCOUNT, QA_BOSS, QA_PHONE } });
-  await activityCases({ check, expect, sql, jwt: JWT, get, ids: { QA_ACCOUNT, QA_BOSS } });
   await lateCases({ check, expect, fn, sql, ids: { QA_ACCOUNT, QA_BOSS } });
   await chatCases({ check, expect, fn, sql, rpc, jwt: JWT, ids: { QA_ACCOUNT, QA_BOSS, QA_PHONE } });
 }
@@ -1806,6 +1874,7 @@ if (clean && !only && !crashed) {
     else if (firstAreas.has(a)) state.streak[a] = (state.streak[a] ?? 0) + 1;
   }
 }
+state.times = { ...(state.times ?? {}), ...took };
 state.last = {
   commit: HEAD,
   at: new Date().toISOString(),
@@ -1846,4 +1915,5 @@ const lines = [
 ];
 writeFileSync(join(OUT, 'report.md'), lines.join('\n'));
 console.log(lines.join('\n'));
+console.log(`\nTook ${Math.round((Date.now() - RUN_STARTED) / 60_000)} min. Waiting on: ${Object.entries(spent).map(([k, [ms, n]]) => `${k} ${(ms / 60_000).toFixed(1)} min (${n})`).join(' · ')}`);
 process.exit(failed.length ? 1 : 0);

@@ -82,6 +82,26 @@ export async function taskCases({ check, expect, fn, sql, jwt, ids, jwtFor, rpc,
       expect(fresh && fresh !== before && ARABIC.test(fresh), `got: ${fresh}`);
       return fresh;
     });
+    // 2 Dec 2026 (a deadlock in the live database): answering a decision locks it, then its task; saving a translation
+    // locked the task, then waited for the decision
+    await check('translation', 'Answering a decision while its task is being translated: neither fails', async () => {
+      const [t] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status) values ('QA lock task', '${them.id}', '${QA_BOSS}', 'assigned') returning id, title`);
+      try {
+        const [d] = await sql(`insert into public.decisions (task_id, manager_id, requested_by, type, title) values ('${t.id}', '${QA_BOSS}', '${them.id}', 'priority_question', 'QA lock') returning id`);
+        const answer = sql(`update public.decisions set recommendation = 'x' where id = '${d.id}';
+          select pg_sleep(6); update public.tasks set updated_at = now() where id = '${t.id}'; select 1 as ok`).then(() => null, (e) => String(e.message ?? e));
+        await new Promise((ok) => setTimeout(ok, 2000));
+        const saved = await sql(`select public.save_task_translation('${t.id}', 'ar', '{"title": "QA lock task"}', '{"title": "مهمة فحص القفل"}')`).then(() => null, (e) => String(e.message ?? e));
+        const answered = await answer;
+        expect(!saved && !answered, `translation: ${saved ?? 'ok'} · answer: ${answered ?? 'ok'}`);
+        const [now] = await sql(`select translations -> 'ar' ->> 'title' tr from public.tasks where id = '${t.id}'`);
+        expect(!!now.tr, 'the translation was not saved');
+        return 'both saved';
+      } finally {
+        await sql(`delete from public.decisions where task_id = '${t.id}'; delete from public.alerts where task_id = '${t.id}'; delete from public.tasks where id = '${t.id}'`);
+      }
+    });
+
     await check('translation', 'A task already in the reader’s language costs nothing', async () => {
       const [{ langs }] = await sql(`select public.task_translation_targets('${mine.id}') as langs`);
       expect(!langs?.length, `would translate into ${JSON.stringify(langs)}`);

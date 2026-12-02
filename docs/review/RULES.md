@@ -661,6 +661,9 @@ Last updated: 2026-11-09.
 ### R155 · Saree3 looks formal: the Muntej mark, calm motion, status never by colour alone
 - **Why:** 19 Nov, owner: "Change Saree3 to be more formal to fit with big clients" (picked option 2: the mark, no face). The cartoon robot hopped, waved, cried and threw confetti on every screen.
 - **Check:** `Munti.tsx` draws only the orb, the bolt (R157), ring and status sign; no face, arms, tears or confetti; the only motion is a slow breathe or one glow, and none with reduce motion. Each status has its own sign as well as its colour. Nothing drawn on top of the mark (like the floating button's count badge) may cover the sign. QA: «Saree3 is the formal Muntej mark».
+### R179 · A function that holds a row's lock never waits for a row that others lock first
+- **Why:** 2 Dec 2026: save_task_translation locked the task and then waited for its decisions; answering a decision locks it and then its task. A person's answer could fail with a deadlock or a timeout.
+- **Check:** background writers (translation, sweeps) that already hold a row use `skip locked` on rows people lock first, or lock in the same order as the triggers do. A QA check runs both sides at once.
 ### R178 · A QA check that proves «same rows» counts what it expects without the rule under test
 - **Why:** 2 Dec 2026, reviewer on the follow-ups read rule: the expected count ran as the signed-in person, so the new rule had already filtered it and it always agreed with itself.
 - **Check:** the expected rows are counted with the claims set but not as `authenticated`, and must be more than 0; the check names something only the old rule does (a function in the plan), not just a time limit.
