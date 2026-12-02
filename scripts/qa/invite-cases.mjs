@@ -66,6 +66,45 @@ export async function inviteCases({ check, expect, fn, sql, jwt, ids, jwtFor, rp
       expect(r instanceof Error && /400/.test(r.message), `answered ${r?.message ?? JSON.stringify(r)}`);
       return 'refused';
     });
+    // the owner, 2 Dec 2026: "let supermuntej to login using otp to be received in my email" (no password). Judged on a
+    // QA username, never the real one; the emails go to Resend's own test address. (one address's calls: 8 of 20 / 15 min)
+    await check('invites', 'The staff sign-in needs only the emailed code: wrong codes are capped across codes, nothing shows the email', async () => {
+      const NAME = 'qa-staff';
+      const clear = () => sql(`delete from public.super_logins where username = '${NAME}'; delete from public.auth_attempts where key in ('admin:${NAME}', 'admin-day:${NAME}', 'admin-verify:${NAME}', 'admin-verify-day:${NAME}')`);
+      const [{ user_id }] = await sql(`select user_id from public.profiles where id = '${QA_BOSS}'`);
+      const setCode = (code) => sql(`update public.super_logins set code_hash = encode(sha256(convert_to('${NAME}:${code}', 'utf8')), 'hex'), code_expires_at = now() + interval '10 minutes', code_tries = 0 where username = '${NAME}'`);
+      const verify = (code) => fn('admin-login', { action: 'verify', username: NAME, code }).catch((e) => e);
+      await clear();
+      const since = (await sql('select now() as t'))[0].t;
+      try {
+        await sql(`insert into public.super_logins (username, user_id, password_hash, notify_email, notify_phone) values ('${NAME}', '${user_id}', 'none', 'delivered@resend.dev', null)`);
+        const sent = await fn('admin-login', { action: 'start', username: NAME });
+        expect(sent.sent && !JSON.stringify(sent).includes('@'), `start answered ${JSON.stringify(sent)}`);
+        const unknown = await fn('admin-login', { action: 'start', username: 'qa-staff-nobody' });
+        expect(JSON.stringify(unknown) === JSON.stringify(sent), `an unknown username is told apart: ${JSON.stringify(unknown)}`);
+        const [made] = await sql(`select code_hash is not null and code_expires_at > now() as ok from public.super_logins where username = '${NAME}'`);
+        expect(made.ok, 'no code was made');
+        // the right code signs in, once, and it is written down
+        await setCode('483920');
+        const ok = await verify('483920');
+        expect(ok.token_hash, `the right code answered ${ok.message ?? JSON.stringify(ok)}`);
+        expect(/401/.test((await verify('483920')).message ?? ''), 'a used code signed in again');
+        const [log] = await sql(`select count(*)::int n from public.activity_log a join public.profiles p on p.id = a.actor_id where a.action = 'admin_login' and p.user_id = '${user_id}' and a.created_at >= '${since}'`);
+        expect(log.n === 1, `${log.n} sign-in rows`);
+        // wrong tries count across codes: a new code doesn't give new ones
+        await setCode('483921');
+        expect(/401/.test((await verify('000000')).message ?? ''), 'a wrong code was not refused');
+        const [tries] = await sql(`select count(*)::int n from public.auth_attempts where key = 'admin-verify:${NAME}'`);
+        expect(tries.n === 3, `${tries.n} tries counted, not 3`);
+        await sql(`insert into public.auth_attempts (key) select 'admin-verify:${NAME}' from generate_series(1, 7)`);
+        await setCode('483922');
+        expect(/429/.test((await verify('483922')).message ?? ''), 'a new code gave new tries');
+        return 'code only, one use, capped';
+      } finally {
+        await clear();
+        await sql(`delete from public.activity_log a using public.profiles p where p.id = a.actor_id and a.action = 'admin_login' and p.user_id = '${user_id}' and a.created_at >= '${since}'`);
+      }
+    });
   } finally {
     await rpc('switch_account', { p_account: DEMO }, hisJwt).catch(() => {});
     const users = nobody ? await sql(`select user_id from public.profiles where id = '${nobody}' and user_id is not null`) : [];

@@ -1,5 +1,5 @@
-// Super admin sign-in (owner, 2 Nov): typing the username instead of an email asks for the password, then a code
-// sent to the super admin's email. All checks happen in the admin-login function.
+// Super admin sign-in (owner, 2 Nov; code only since 2 Dec 2026): typing the username instead of an email sends a code
+// to the super admin's email. All checks happen in the admin-login function.
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
 
@@ -13,9 +13,8 @@ async function call<T>(body: Record<string, string>): Promise<{ data?: T; status
   return { status: error instanceof FunctionsHttpError ? (error.context as Response).status : 500 };
 }
 
-/** password check → the code goes out; returns where it was sent (masked email) */
-export const startAdminLogin = (username: string, password: string) =>
-  call<{ sent: boolean; to: string }>({ action: 'start', username, password });
+/** the code goes out to the super admin's email */
+export const startAdminLogin = (username: string) => call<{ sent: boolean }>({ action: 'start', username });
 
 /** the emailed code → signed in (true) */
 export async function verifyAdminLogin(username: string, code: string) {

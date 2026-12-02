@@ -13,7 +13,7 @@ import { AuthShell } from '@/features/auth/AuthShell';
 import { otpSchema, type OtpForm } from '@/features/auth/validation';
 import { DEMO_CODE, isDemoPhone } from '@/features/auth/demoPersonas';
 import { getPendingLogin } from '@/features/auth/pending';
-import { verifyAdminLogin } from '@/features/auth/adminLogin';
+import { startAdminLogin, verifyAdminLogin } from '@/features/auth/adminLogin';
 import { kindOf, signInFailure } from '@/features/auth/signInError';
 
 // "Paste code" needs expo-clipboard (in builds after 1.1): hidden where the native part is missing
@@ -26,7 +26,6 @@ export default function VerifyScreen() {
   const email = pending?.email ?? '';
   // super admin: the code from admin-login (sent to their email)
   const adminUser = pending?.admin ?? '';
-  const adminTo = pending?.admin ? pending.to : '';
   const demo = __DEV__ && !!phone && isDemoPhone(phone);
 
   // opened without a pending sign-in (e.g. app reloaded on this screen) → start over
@@ -81,8 +80,13 @@ export default function VerifyScreen() {
 
   const resend = async () => {
     setServerError(null);
-    // a new admin code needs the password again
-    if (adminUser) return void router.back();
+    setNotice(null);
+    if (adminUser) {
+      const { data, status } = await startAdminLogin(adminUser);
+      if (data) setNotice(t('auth.resent'));
+      else setServerError(signInFailure(t, 'admin', { name: 'AdminLogin', status, message: `admin-login resend ${status ?? ''}` }));
+      return;
+    }
     try {
       const { error } = phone
         ? await supabase.auth.signInWithOtp({ phone })
@@ -97,7 +101,7 @@ export default function VerifyScreen() {
   return (
     <AuthShell
       title={t('auth.codeTitle')}
-      hint={demo ? t('auth.demoCodeHint') : t('auth.codeHint', { to: `⁦${phone || email || adminTo}⁩` })}
+      hint={demo ? t('auth.demoCodeHint') : adminUser ? t('auth.codeHintAdmin') : t('auth.codeHint', { to: `⁦${phone || email}⁩` })}
     >
       <Controller
         control={control}

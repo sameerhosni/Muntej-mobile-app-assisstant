@@ -4,8 +4,8 @@
 export type PendingLogin =
   | { phone: string; email?: undefined; admin?: undefined }
   | { email: string; phone?: undefined; admin?: undefined }
-  /** super admin (admin-login): username + where the code went (masked email) */
-  | { admin: string; to: string; phone?: undefined; email?: undefined };
+  /** super admin (admin-login): the username; the code goes to their email */
+  | { admin: string; phone?: undefined; email?: undefined };
 
 let pending: PendingLogin | null = null;
 

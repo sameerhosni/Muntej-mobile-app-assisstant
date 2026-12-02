@@ -75,7 +75,7 @@ export const AREA_PATHS = [
   [/^supabase\/functions\/(muntej-chat|parse-task|_shared\/chat)/, ['chat', 'numbers', 'chats']],
   [/^supabase\/functions\/(translate|localize|_shared\/(localize|task-text))/, ['translation', 'hindi']],
   [/^supabase\/functions\/(daily-summary|send-followups|team-alerts|autopilot)/, ['server', 'numbers', 'delivery', 'emails', 'late']],
-  [/^supabase\/functions\/(invite|phone-auth|delete-account)/, ['invites', 'deletion']],
+  [/^supabase\/functions\/(invite|phone-auth|admin-login|delete-account)/, ['invites', 'deletion']],
   // the database and the shared basics every function reads: every server area (reviewer, 11 Nov)
   [/^supabase\/(migrations\/|functions\/_shared\/(http|ai-consent|when|invite|invite-send|email|directory|team-reader|phone-session|followup-plan)\.ts)/, SERVER_AREAS],
   [/^scripts\/qa\/seed\.sql$/, ALL_AREAS],

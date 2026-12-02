@@ -65,6 +65,9 @@ The current name, "Muntej ( Task Assisstant )", has a typo. Replace it with the 
     To delete an account: Settings → scroll down → Delete my account → Delete. You can test it with this demo login:
     it signs you out, and the same login works again afterwards in the demo company.
     Screen recording of account deletion on an iPhone: <PASTE THE RECORDING LINK>
+    Internal staff sign-in: the Muntej team signs in on the same page with a staff username and a one-time code sent to
+    the team's own email. It opens a system dashboard and the accounts for support. It has no customer features, and no
+    customer can use it.
     ```
   - Journey guide: page `support-web/journey.html`, PDF `store/journey/muntej-user-journey.pdf`. To refresh them, run
     `node scripts/store/journey.mjs`, then `node --use-system-ca scripts/store/journey-guide.mjs`, then deploy

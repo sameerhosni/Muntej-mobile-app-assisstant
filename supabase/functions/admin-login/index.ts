@@ -1,27 +1,18 @@
-// admin-login — the super admin's own way in (owner, 2 Nov): username (supermuntej) + password, then a 6-digit code
-// sent to their email (and WhatsApp as a backup). Their sign-in user has an internal address no code can reach, so
-// their real email is free for normal accounts. Table super_logins (server-only).
-//   POST { action:'start', username, password }  → { sent, to }         (code valid 10 min, 5 tries)
+// admin-login — the super admin's own way in (owner, 2 Nov; code only since 2 Dec 2026): username (supermuntej), then a
+// 6-digit code sent to their email, nothing else. Their sign-in user has an internal address no code can reach, so
+// their real email is free for normal accounts. Table super_logins (server-only; its password_hash is no longer read).
+// Anyone can ask for a code, so: the answer never shows the email or whether the username exists, and the wrong codes
+// are capped across codes (a new code doesn't give new tries), R181.
+//   POST { action:'start', username }            → { sent, to }         (code valid 10 min, 5 tries)
 //   POST { action:'verify', username, code }     → { token_hash }       (app: verifyOtp({ token_hash, type:'magiclink' }))
 //   POST { action:'setup', username, user_id, notify_email, notify_phone? } with x-cron-secret
-//        → makes a new password, emails it to notify_email, moves the sign-in user to <username>@admin.muntej.invalid
+//        → moves the sign-in user to <username>@admin.muntej.invalid and emails notify_email how to sign in
 import { HttpError, json, serve } from '../_shared/http.ts';
 import { adminClient } from '../_shared/push.ts';
-import { newPin, newToken, sha256, tooMany } from '../_shared/phone-session.ts';
+import { newPin, sha256, tooMany } from '../_shared/phone-session.ts';
 import { sendEmail } from '../_shared/email.ts';
-import { CODE_TEMPLATE, waConfigured, waTemplateWith } from '../_shared/wa.ts';
 
 const INTERNAL_DOMAIN = 'admin.muntej.invalid';
-
-async function hashPassword(password: string, salt: string) {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: 100_000 },
-    key,
-    256,
-  );
-  return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
 
 /** constant-time compare of two hex strings */
 function same(a: string, b: string) {
@@ -31,7 +22,8 @@ function same(a: string, b: string) {
   return d === 0;
 }
 
-const mask = (email: string) => email.replace(/^(.)(.*)(@.*)$/, (_m, a: string, b: string, c: string) => `${a}${'•'.repeat(Math.min(b.length, 6))}${c}`);
+/** what start always answers: no email in it, not even a masked one (apps before 2 Dec 2026 print `to`) */
+const SENT = { sent: true, to: '••••••' };
 
 serve(async (req) => {
   if (req.method !== 'POST') throw new HttpError(405, 'POST only');
@@ -46,8 +38,6 @@ serve(async (req) => {
     const userId = String(body.user_id ?? '');
     const notifyEmail = String(body.notify_email ?? '').trim().toLowerCase();
     if (!username || !userId || !notifyEmail.includes('@')) throw new HttpError(400, 'username, user_id, notify_email needed');
-    const password = newToken().replace(/[-_]/g, '').slice(0, 14);
-    const salt = newToken();
     const internal = `${username}@${INTERNAL_DOMAIN}`;
     const moved = await admin.auth.admin.updateUserById(userId, { email: internal, email_confirm: true });
     if (moved.error) throw new HttpError(500, `Could not move the sign-in: ${moved.error.message}`);
@@ -55,7 +45,7 @@ serve(async (req) => {
     const { error } = await admin.from('super_logins').upsert({
       username,
       user_id: userId,
-      password_hash: `${salt}:${await hashPassword(password, salt)}`,
+      password_hash: 'none',
       notify_email: notifyEmail,
       notify_phone: body.notify_phone ?? null,
       code_hash: null,
@@ -66,8 +56,8 @@ serve(async (req) => {
     const delivered = await sendEmail(
       notifyEmail,
       'Your Muntej super admin sign-in',
-      `<p>Your Muntej super admin sign-in:</p><p>Username: <b>${username}</b><br>Password: <b style="font-family:monospace">${password}</b></p><p>Each time you sign in, a 6-digit code is also sent to this email.</p>`,
-      `Your Muntej super admin sign-in\nUsername: ${username}\nPassword: ${password}\nEach time you sign in, a 6-digit code is also sent to this email.`,
+      `<p>Your Muntej super admin sign-in:</p><p>Username: <b>${username}</b></p><p>Each time you sign in, a 6-digit code is sent to this email.</p>`,
+      `Your Muntej super admin sign-in\nUsername: ${username}\nEach time you sign in, a 6-digit code is sent to this email.`,
     );
     return json({ ok: true, delivered });
   }
@@ -77,35 +67,50 @@ serve(async (req) => {
   const { data: row } = await admin.from('super_logins').select('*').eq('username', username).maybeSingle();
 
   if (body.action === 'start') {
-    if (await tooMany(admin, `admin:${username}`, 8, 15)) throw new HttpError(429, 'Too many tries, wait 15 minutes');
-    const [salt, hash] = String(row?.password_hash ?? ':').split(':');
-    const given = await hashPassword(String(body.password ?? ''), salt || 'none');
-    if (!row || !same(given, hash ?? '')) throw new HttpError(401, 'Wrong username or password');
+    // 6 codes in 15 minutes, 30 in a day: the inbox is never flooded
+    if ((await tooMany(admin, `admin:${username}`, 6, 15)) || (await tooMany(admin, `admin-day:${username}`, 30, 1440)))
+      throw new HttpError(429, 'Too many tries, wait 15 minutes');
+    if (!row) return json(SENT);
     const code = newPin();
-    await admin
+    const { error } = await admin
       .from('super_logins')
       .update({ code_hash: await sha256(`${username}:${code}`), code_expires_at: new Date(Date.now() + 10 * 60_000).toISOString(), code_tries: 0 })
       .eq('username', username);
+    if (error) throw new HttpError(500, 'Could not make the code');
     const mailed = await sendEmail(
       row.notify_email,
       `Muntej sign-in code: ${code}`,
-      `<p>Your Muntej super admin sign-in code:</p><p style="font-size:28px;font-weight:bold;letter-spacing:6px">${code}</p><p>It works for 10 minutes. If this wasn't you, change your password.</p>`,
-      `Your Muntej super admin sign-in code: ${code}\nIt works for 10 minutes. If this wasn't you, change your password.`,
+      `<p>Your Muntej super admin sign-in code:</p><p style="font-size:28px;font-weight:bold;letter-spacing:6px">${code}</p><p>It works for 10 minutes. If this wasn't you, ignore it: nobody gets in without the code.</p>`,
+      `Your Muntej super admin sign-in code: ${code}\nIt works for 10 minutes. If this wasn't you, ignore it: nobody gets in without the code.`,
     );
-    // backup: the same code on WhatsApp (the approved code template), so a slow inbox never locks them out
-    if (row.notify_phone && waConfigured()) await waTemplateWith(row.notify_phone, CODE_TEMPLATE(), 'ar', [code], [{ sub_type: 'url', index: 0, param: code }]);
-    if (!mailed) console.error('admin-login: code email not sent');
-    return json({ sent: true, to: mask(row.notify_email) });
+    if (!mailed) throw new HttpError(502, 'The code could not be emailed, try again');
+    return json(SENT);
   }
 
   if (body.action === 'verify') {
+    // across codes: a new code never gives new tries
+    if ((await tooMany(admin, `admin-verify:${username}`, 10, 60)) || (await tooMany(admin, `admin-verify-day:${username}`, 20, 1440)))
+      throw new HttpError(429, 'Too many tries, wait an hour');
     if (!row?.code_hash || !row.code_expires_at || Date.parse(row.code_expires_at) < Date.now() || row.code_tries >= 5)
       throw new HttpError(401, 'That code has expired, sign in again');
-    if (!same(row.code_hash, await sha256(`${username}:${String(body.code ?? '').replace(/\D/g, '')}`))) {
-      await admin.from('super_logins').update({ code_tries: row.code_tries + 1 }).eq('username', username);
-      throw new HttpError(401, 'That code is not right');
-    }
-    await admin.from('super_logins').update({ code_hash: null, code_expires_at: null, code_tries: 0 }).eq('username', username);
+    // the try is taken before the code is compared, so tries sent together never get more than 5
+    const { data: taken } = await admin
+      .from('super_logins')
+      .update({ code_tries: row.code_tries + 1 })
+      .eq('username', username)
+      .eq('code_hash', row.code_hash)
+      .eq('code_tries', row.code_tries)
+      .select('username');
+    if (!taken?.length) throw new HttpError(429, 'Too many tries, wait a minute');
+    if (!same(row.code_hash, await sha256(`${username}:${String(body.code ?? '').replace(/\D/g, '')}`))) throw new HttpError(401, 'That code is not right');
+    // one sign-in per code
+    const { data: used } = await admin
+      .from('super_logins')
+      .update({ code_hash: null, code_expires_at: null, code_tries: 0 })
+      .eq('username', username)
+      .eq('code_hash', row.code_hash)
+      .select('username');
+    if (!used?.length) throw new HttpError(401, 'That code has expired, sign in again');
     const { data: u } = await admin.auth.admin.getUserById(row.user_id);
     const email = u?.user?.email;
     if (!email) throw new HttpError(500, 'Could not sign you in');
@@ -119,11 +124,21 @@ serve(async (req) => {
         actor_id: me.id,
         subject_id: me.id,
         action: 'admin_login',
-        summary: 'Super admin signed in (password + email code)',
-        summary_ar: 'دخل المشرف العام (كلمة المرور + رمز الإيميل)',
+        summary: 'Super admin signed in (email code)',
+        summary_ar: 'دخل المشرف العام (رمز الإيميل)',
         reason: `From ${ip}`,
         undoable: false,
       });
+    // every sign-in is told to the owner's email
+    const from = ip.replace(/[^0-9a-fA-F.:]/g, '').slice(0, 45);
+    const when = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Riyadh', dateStyle: 'medium', timeStyle: 'short' }).format(new Date());
+    const told = await sendEmail(
+      row.notify_email,
+      'Muntej: the super admin signed in',
+      `<p>The super admin signed in to Muntej.</p><p>${when} (Riyadh time), from ${from}</p><p>If this wasn't you, change your email password now.</p>`,
+      `The super admin signed in to Muntej.\n${when} (Riyadh time), from ${from}\nIf this wasn't you, change your email password now.`,
+    );
+    if (!told) console.error('admin-login: sign-in alert not sent');
     return json({ token_hash: tokenHash });
   }
   throw new HttpError(400, 'Unknown action');

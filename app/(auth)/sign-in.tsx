@@ -16,7 +16,7 @@ import { isAdminUsername, startAdminLogin } from '@/features/auth/adminLogin';
 import { useBiometricSignIn } from '@/features/auth/BiometricCard';
 import { signInWithBiometric } from '@/features/auth/deviceKey';
 import { emailSchema, type EmailForm } from '@/features/auth/validation';
-import { kindOf, sendWaitingReports, signInFailure, signInFailureRef } from '@/features/auth/signInError';
+import { kindOf, sendWaitingReports, signInFailure } from '@/features/auth/signInError';
 
 export default function SignInScreen() {
   const { t } = useTranslation();
@@ -71,25 +71,18 @@ function BiometricButton() {
 function EmailSignIn() {
   const { t } = useTranslation();
   const [serverError, setServerError] = useState<string | null>(null);
-  const [password, setPassword] = useState('');
-  const { control, handleSubmit, formState, watch } = useForm<EmailForm>({
+  const { control, handleSubmit, formState } = useForm<EmailForm>({
     resolver: zodResolver(emailSchema),
     defaultValues: { email: '' },
   });
-  // the super admin types their username instead of an email: password next, then a code on their email
-  const admin = isAdminUsername(watch('email') ?? '');
 
   const onSubmit = handleSubmit(async ({ email }) => {
     setServerError(null);
+    // the super admin types their username instead of an email: a code goes to their email
     if (isAdminUsername(email)) {
-      if (!password) return void setServerError(t('auth.passwordNeeded'));
-      const { data, status } = await startAdminLogin(email, password);
-      if (!data) {
-        const failed = signInFailureRef(t, 'admin', { name: 'AdminLogin', status, message: `admin-login start ${status ?? ''}` });
-        return void setServerError(status === 401 ? t('auth.wrongPasswordRef', { ref: failed.ref }) : failed.text);
-      }
-      setPassword('');
-      setPendingLogin({ admin: email, to: data.to });
+      const { data, status } = await startAdminLogin(email);
+      if (!data) return void setServerError(signInFailure(t, 'admin', { name: 'AdminLogin', status, message: `admin-login start ${status ?? ''}` }));
+      setPendingLogin({ admin: email });
       router.push('/verify');
       return;
     }
@@ -127,27 +120,11 @@ function EmailSignIn() {
             onChangeText={field.onChange}
             onBlur={field.onBlur}
             onSubmitEditing={() => onSubmit()}
-            error={formState.errors.email?.message ? t(formState.errors.email.message) : admin ? undefined : serverError ?? undefined}
+            error={formState.errors.email?.message ? t(formState.errors.email.message) : serverError ?? undefined}
           />
         )}
       />
-      {admin && (
-        <TextField
-          label={t('auth.passwordLabel')}
-          secureTextEntry
-          textContentType="password"
-          autoComplete="current-password"
-          autoCapitalize="none"
-          autoCorrect={false}
-          autoFocus
-          ltr
-          value={password}
-          onChangeText={setPassword}
-          onSubmitEditing={() => onSubmit()}
-          error={serverError ?? undefined}
-        />
-      )}
-      <Button label={admin ? t('auth.verify') : t('auth.continue')} onPress={onSubmit} loading={formState.isSubmitting} />
+      <Button label={t('auth.continue')} onPress={onSubmit} loading={formState.isSubmitting} />
     </>
   );
 }
