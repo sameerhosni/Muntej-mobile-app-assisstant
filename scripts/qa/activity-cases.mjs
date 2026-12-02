@@ -58,7 +58,7 @@ export async function activityCases({ check, expect, sql, jwt, get, ids }) {
 
     // 2 Dec 2026, the owner's screenshot: the super admin's dashboard said it couldn't get the numbers (23 s, cut off at 8)
     await check('activity', 'The super admin’s dashboard numbers come back in time, and the jobs count is the last day’s', async () => {
-      const [{ user_id }] = await sql("select user_id from public.profiles where role = 'super_admin' and user_id is not null limit 1");
+      const [{ user_id }] = await sql("select user_id from public.profiles where role = 'super_admin' and user_id is not null and status <> 'deleted' order by created_at limit 1");
       const [row] = await sql(`begin; set local role authenticated; set local statement_timeout = '8s';
         select set_config('request.jwt.claims', '{"sub":"${user_id}","role":"authenticated"}', true);
         with t as materialized (select clock_timestamp() as t0), o as materialized (select public.system_overview() as v from t)

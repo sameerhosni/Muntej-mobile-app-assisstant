@@ -1,6 +1,9 @@
 -- Owner, 2 Dec 2026: the super admin's dashboard said «ما قدرت أجيب الأرقام». system_overview counted yesterday's scheduled
 -- jobs by reading the whole run history (190,000 rows since October, 23 s against the 8 s limit; it has no index on
--- time). Same numbers, reading from the newest run back and stopping at 24 hours. Nothing else changed.
+-- time). Same numbers (a run with no start time is still left out), reading from the newest run back and stopping at 24 hours.
+-- The 24 h alert counts are read once, on an index. Nothing else changed.
+create index if not exists alerts_delivered_idx on public.alerts (delivered_at) where delivered_at is not null;
+
 create or replace function public.system_overview()
 returns jsonb
 language plpgsql
@@ -20,6 +23,7 @@ begin
   -- pg_cron's run log (may be missing on a project without pg_cron: then 0)
   begin
     for run in execute 'select status, start_time from cron.job_run_details order by runid desc' loop
+      continue when run.start_time is null;
       exit when run.start_time <= now() - interval '24 hours';
       jobs_run := jobs_run + 1;
       if run.status = 'failed' then jobs_failed := jobs_failed + 1; end if;
@@ -29,7 +33,14 @@ begin
   end;
 
   return (
-    with seat as (
+    with al as (
+      select count(*) as n,
+             count(*) filter (where sent_push) as pushed,
+             count(*) filter (where whatsapp_status = 'sent') as wa_sent,
+             count(*) filter (where whatsapp_status = 'error') as wa_failed
+        from public.alerts where delivered_at > now() - interval '24 hours'
+    ),
+    seat as (
       select p.id, p.account_id, p.status from public.profiles p
        where not p.hidden and p.role <> 'super_admin' and p.status in ('active', 'pending')
     ),
@@ -75,10 +86,10 @@ begin
           from per_acc
       ), '[]'::jsonb),
       'health', jsonb_build_object(
-        'alerts', (select count(*) from public.alerts where delivered_at > now() - interval '24 hours'),
-        'pushed', (select count(*) from public.alerts where delivered_at > now() - interval '24 hours' and sent_push),
-        'wa_sent', (select count(*) from public.alerts where delivered_at > now() - interval '24 hours' and whatsapp_status = 'sent'),
-        'wa_failed', (select count(*) from public.alerts where delivered_at > now() - interval '24 hours' and whatsapp_status = 'error'),
+        'alerts', (select n from al),
+        'pushed', (select pushed from al),
+        'wa_sent', (select wa_sent from al),
+        'wa_failed', (select wa_failed from al),
         'reports', (select count(*) from public.daily_summaries where day = (now() at time zone 'Asia/Riyadh')::date and cardinality(channels) > 0),
         'jobs_run', jobs_run,
         'jobs_failed', jobs_failed
