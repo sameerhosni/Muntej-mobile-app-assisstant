@@ -1317,11 +1317,18 @@ async function screens() {
         if (!j || Array.isArray(j) || !j.role) return r.fulfill({ response: res });
         return r.fulfill({ response: res, json: { ...j, role: 'super_admin' } });
       };
+      // another origin: without these the page refuses the answer, and its first (OPTIONS) request too
+      const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info, content-profile, accept-profile, prefer, x-supabase-api-version' };
+      // the app puts an invisible right-to-left mark before Arabic and a no-break space after it
+      const only = (text) => new RegExp(`^[\\s\\u200f]*${text}\\s*$`);
       let broken = false;
       const numbers = (r) =>
-        broken
-          ? r.fulfill({ status: 500, json: { message: 'QA' } })
+        r.request().method() === 'OPTIONS'
+          ? r.fulfill({ status: 204, headers: CORS })
+          : broken
+          ? r.fulfill({ status: 500, headers: CORS, json: { message: 'QA' } })
           : r.fulfill({
+              headers: CORS,
               json: {
                 at: new Date().toISOString(),
                 totals: { companies: 17, new_companies_7d: 2, idle_companies_7d: 14, active: 31, invited: 16, tasks_7d: 194, tasks_prev_7d: 24, open: 320, late: 67 },
@@ -1337,20 +1344,24 @@ async function screens() {
       try {
         await page.goto('http://localhost:8099/01-home', { waitUntil: 'domcontentloaded', timeout: 120_000 });
         await page.getByText('لوحة النظام').first().waitFor({ timeout: 60_000 });
-        await page.getByText('الخميس', { exact: true }).first().waitFor({ timeout: 30_000 });
+        await page
+          .getByText(only('الخميس'))
+          .first()
+          .waitFor({ timeout: 30_000 })
+          .catch(async () => expect(false, `no chart on screen: ${(await page.evaluate(() => document.body.innerText)).slice(0, 300)}`));
         const gear = page.getByRole('button', { name: 'افتح الإعدادات', exact: true }).first();
         const box = await gear.boundingBox();
         expect(box && box.width >= 44 && box.x >= 0 && box.x + box.width <= 360, `gear at ${JSON.stringify(box)}`);
         const title = await page.getByText('لوحة النظام').first().boundingBox();
         expect(title.height < 40 && title.x + title.width <= 360, `the title is cut or wrapped: ${JSON.stringify(title)}`);
         for (const d of ['الخميس', 'الجمعة', 'السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'اليوم']) {
-          const l = page.getByText(d, { exact: true }).last();
+          const l = page.getByText(only(d)).last();
           const m = await l.evaluate((e) => ({ h: e.getBoundingClientRect().height, cut: e.scrollWidth > e.clientWidth + 1 }));
           expect(m.h < 22 && !m.cut, `«${d}»: ${JSON.stringify(m)}`);
         }
         if (process.env.QA_SHOT) await page.screenshot({ path: process.env.QA_SHOT });
         await gear.click();
-        await page.getByText('تسجيل خروج', { exact: true }).first().waitFor({ timeout: 30_000 });
+        await page.getByText(only('تسجيل خروج')).first().waitFor({ timeout: 30_000 });
         // and when the numbers fail
         broken = true;
         await page.goto('http://localhost:8099/01-home', { waitUntil: 'domcontentloaded', timeout: 120_000 });
