@@ -1227,6 +1227,7 @@ async function handle(m: WaMessage, dry = false) {
     }
     if (res === 'owned') return void (await say(ar ? `«${title}» صار لها مسؤول من قبل 👍` : `"${title}" already has an owner 👍`));
     if (res === 'closed' || res === 'gone') return void (await say(ar ? `«${title}» انقفلت من قبل 👍` : `"${title}" is already closed 👍`));
+    if (res === 'not_yours') return void (await say(ar ? `«${title}» مو من مهامك، القرار فيها لللي عطاها 🙏` : `"${title}" isn't yours to decide: whoever gave it does 🙏`));
     if (res === 'not_allowed') return void (await say(ar ? 'ما أقدر أعطيه هالمهمة: المهام تروح لفريقك أو لنفس مستواك 🙏' : 'I can’t give it to them: tasks go to your team or your level 🙏'));
     await planForNewOwner(admin, taskId, ownerId, me.id);
     if (ownerId === me.id) return void (await say(ar ? `تم، «${title}» صارت عندك 👍` : `Done: "${title}" is yours now 👍`));

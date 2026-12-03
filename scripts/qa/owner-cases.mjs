@@ -107,8 +107,12 @@ export async function ownerCases({ check, expect, fn, sql, jwt, ids }) {
       const plan = async (id) => (await sql(`select count(*)::int n from public.followups where task_id = '${id}'`))[0].n;
       // the app list: the chat's own path (no card)
       const a = await draft(`QA list mine ${Date.now()}`);
-      await fn('muntej-chat', { apply: { task_id: a.id, patch: { owner_id: QA_BOSS } }, lang: 'ar' }, jwt);
+      const listed = await fn('muntej-chat', { apply: { task_id: a.id, patch: { owner_id: QA_BOSS } }, lang: 'ar' }, jwt);
       expect((await row(a.id)).owner_id === QA_BOSS && (await plan(a.id)) > 0, 'from the list: no owner or no follow-ups');
+      expect(listed.messages?.at(-1)?.chat_id === a.chatId, 'the answer landed in another chat');
+      // an old tap after someone took it: nothing moves, and it says who has it
+      const late = await fn('muntej-chat', { apply: { task_id: a.id, patch: { owner_id: FAISAL } }, lang: 'ar' }, jwt);
+      expect((await row(a.id)).owner_id === QA_BOSS && /صار لها مسؤول/.test(late.messages?.at(-1)?.content ?? ''), `an old tap moved it: «${late.messages?.at(-1)?.content}»`);
       // WhatsApp, with the login last opened in ANOTHER company (two seats)
       const [{ s: secret }] = await sql("select decrypted_secret as s from vault.decrypted_secrets where name='cron_secret'");
       const [{ user_id: bossUser, phone: hadPhone }] = await sql(`select user_id, phone from public.profiles where id = '${QA_BOSS}'`);
@@ -128,6 +132,11 @@ export async function ownerCases({ check, expect, fn, sql, jwt, ids }) {
         expect((await row(c.id)).owner_id === FAISAL && (await plan(c.id)) > 0, `a name on WhatsApp: «${said2.slice(0, 120)}»`);
         const said3 = await tap(`om:${b.id}:me`);
         expect(/صار لها مسؤول/.test(said3), `an old button: «${said3.slice(0, 120)}»`);
+        // someone else's task: no change
+        const [other] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status, source) values ('QA not mine ${Date.now()}', null, '${FAISAL}', 'draft', 'text') returning id`);
+        made.push(other.id);
+        await tap(`om:${other.id}:me`);
+        expect(!(await row(other.id)).owner_id, 'took a task someone else gave');
       } finally {
         if (session) await sql(`update public.account_sessions set account_id = '${session.account_id}', updated_at = '${session.updated_at}' where user_id = '${bossUser}'`);
         else await sql(`delete from public.account_sessions where user_id = '${bossUser}'`);

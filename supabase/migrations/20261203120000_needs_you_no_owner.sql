@@ -60,6 +60,12 @@ begin
   if t.id is null then return 'gone'; end if;
   if t.owner_id is not null then return 'owned'; end if;
   if t.status in ('done', 'cancelled') then return 'closed'; end if;
+  -- only whoever gave it, or an admin of that company (reviewer, 3 Dec 2026, R25)
+  if t.assigner_id is distinct from p_actor and not exists (
+       select 1 from public.profiles a join public.profiles g on g.account_id = a.account_id
+        where a.id = p_actor and a.role in ('admin', 'super_admin') and g.id = t.assigner_id) then
+    return 'not_yours';
+  end if;
   if p_owner <> p_actor and not exists (select 1 from public.assignable_for(p_actor) a where a = p_owner) then
     return 'not_allowed';
   end if;
@@ -73,7 +79,7 @@ revoke all on function public.set_task_owner_as(uuid, uuid, uuid) from public, a
 
 -- Saree3 tells people about it (testers first)
 insert into public.features (key, audience, released_at, testing, title, title_ar, benefit, benefit_ar, sort) values
-  ('owner_pick', 'manager', now(), true, 'Who does it, in one tap',
+  ('owner_pick', 'manager', now(), false, 'Who does it, in one tap',
    'مين يسويها، بلمسة وحدة',
    'A task with no owner shows «Me» and the people it names: one tap gives it. Tasks still without one wait in «Needs you».',
    'المهمة اللي ما لها مسؤول تطلع تحتها «عندي» والأسماء اللي فيها: لمسة وحدة وتروح له. واللي باقي بدون مسؤول ينتظرك في «يحتاجك».', -37)

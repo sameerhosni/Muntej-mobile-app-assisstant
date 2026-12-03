@@ -499,6 +499,18 @@ serve(async (req) => {
       throw new HttpError(410, body.lang === 'ar' ? 'انتهت هالبطاقة، قلها لي من جديد.' : 'This card has expired. Tell me again.');
     chatId = card.chat_id as string;
   }
+  // «🙋 عندي» from a list (no card): its answer goes to the chat the task came from, not the newest one (reviewer, 3 Dec 2026)
+  if (!chatId && body.apply?.task_id && !body.chat_id) {
+    const { data: from } = await db
+      .from('chat_messages')
+      .select('chat_id')
+      .eq('task_id', body.apply.task_id)
+      .eq('profile_id', profileId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (from?.chat_id) chatId = from.chat_id as string;
+  }
   if (!chatId) {
     const { data: c, error: ce } = await db.rpc('chat_for', {
       p_id: body.chat_id && UUID.test(body.chat_id) ? body.chat_id : null,
@@ -912,8 +924,23 @@ serve(async (req) => {
   });
   const msgLang: 'ar' | 'en' | 'hi' = /[؀-ۿ]/.test(message) ? 'ar' : /[ऀ-ॿ]/.test(message) ? 'hi' : body.lang === 'ar' ? 'ar' : 'en';
 
+  const tapped0 = body.apply ? taskById.get(body.apply.task_id) : undefined;
+  const ownerOnlyTap = !!body.apply?.patch?.owner_id && Object.keys(body.apply.patch).every((k) => k === 'owner_id' || k === 'helper_id');
+  const takenAlready = ownerOnlyTap && tapped0?.owner_id ? tapped0 : null;
+
   let parsed: ChatOutput;
-  if (ownerAnswer) {
+  if (takenAlready) {
+    const who = (nameOf(takenAlready.owner_id) ?? '').split(' ')[0];
+    const l = body.lang === 'ar' ? 'ar' : body.lang === 'hi' ? 'hi' : 'en';
+    parsed = quiet(
+      l,
+      l === 'ar'
+        ? `«${takenAlready.title}» صار لها مسؤول من قبل (${who})، ما غيّرت شي.`
+        : l === 'hi'
+          ? `"${takenAlready.title}" का ज़िम्मेदार पहले से है (${who}), मैंने कुछ नहीं बदला।`
+          : `"${takenAlready.title}" already has an owner (${who}), so nothing changed.`,
+    );
+  } else if (ownerAnswer) {
     // the task goes to them (the first name owns it, a second one helps: owner, 3 Dec 2026 "no question")
     parsed = {
       ...quiet(msgLang, ''),
@@ -1986,6 +2013,7 @@ serve(async (req) => {
   }
 
   if (justAdd) taskId = justAdd.id;
+  if (takenAlready) taskId = takenAlready.id;
   if (alreadySo && action === 'none' && !taskId) taskId = alreadySo.id;
   if (sameDraft && action === 'none' && !taskId) taskId = sameDraft.id;
 
