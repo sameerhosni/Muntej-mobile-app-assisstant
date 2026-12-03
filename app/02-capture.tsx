@@ -978,6 +978,13 @@ function MuntejChatScreen() {
                     : undefined
                 }
                 onMissing={fillMissing}
+                ownerOptions={snap.owner_options}
+                onPickOwner={async (id) => {
+                  const rows = await confirmChange(task.id, { owner_id: id }, lang, m.id);
+                  appendToChat(qc, rows);
+                  markFresh(rows);
+                  await Promise.all([qc.invalidateQueries({ queryKey: chatKey }), invalidateTaskData(qc)]);
+                }}
                 onTalkAbout={focusTaskId === task.id ? undefined : () => talkAbout(task.id)}
                 estimateHours={snap.estimate_hours}
                 prediction={snap.prediction}

@@ -409,6 +409,10 @@ async function whoseTap(m: WaMessage, people: { id: string; account_id: string }
     // (tc = a row of the tools drop-down: the seat that owns the item — reviewer, 10 Nov)
     const { data } = await admin.from('incoming_items').select('owner_id').eq('id', a).maybeSingle();
     related = [data?.owner_id ?? null];
+  } else if (verb === 'om' && a) {
+    // «🙋 عندي» under a task with no owner: the seat that gave it
+    const { data } = await admin.from('tasks').select('assigner_id').eq('id', a).maybeSingle();
+    related = [data?.assigner_id ?? null];
   } else if ((verb === 'xc' || verb === 'xk') && a) {
     // a cancel request: the seat that gave the task decides
     const { data } = await admin.from('tasks').select('assigner_id, owner_id').eq('id', a).maybeSingle();
@@ -823,9 +827,18 @@ async function handle(m: WaMessage, dry = false) {
       await act(ar ? '↩️ تراجع' : '↩️ Undo', p.bulk_done.log_ids?.length ? { chat: { undo_log_ids: p.bulk_done.log_ids } } : { chat: { undo_log_id: p.bulk_done.log_id } });
     } else if (Array.isArray(p.created_list) && p.created_list.length) {
       lines.push('', ...p.created_list.map((t: any) => card(t)));
-    } else if (typeof p.id === 'string' && (bot.action === 'created' || bot.action === 'updated')) {
+    } else if (typeof p.id === 'string' && (bot.action === 'created' || bot.action === 'updated' || Array.isArray(p.owner_options))) {
       lines.push('', card(p as any));
       if (p.undo_log_id) await act(ar ? '↩️ تراجع' : '↩️ Undo', { chat: { undo_log_id: p.undo_log_id } });
+      // «مين المسؤول؟» in one tap, as in the app (owner, 3 Dec 2026): me first, then the people the task names
+      const owners = (Array.isArray(p.owner_options) ? p.owner_options : []) as { id: string; name: string; self: boolean }[];
+      if (owners.length && !buttons.length) {
+        const rows: WaRow[] = [];
+        for (const o of owners.slice(0, 9))
+          rows.push({ id: `c:${await pend(admin, me.id, { chat: { apply: { task_id: p.id, patch: { owner_id: o.id } } } })}`, title: o.self ? (ar ? '🙋 عندي' : '🙋 Me') : `👤 ${o.name}`.slice(0, 24) });
+        if (rows.length <= 3) for (const r of rows) buttons.push({ id: r.id, title: r.title });
+        else list = { button: ar ? 'مين المسؤول؟' : 'Who owns it?', rows };
+      }
     }
     // ideas for what to say next: a short list, only when nothing else is waiting for a tap
     if (!buttons.length && !list && Array.isArray(p.suggestions) && p.suggestions.length) {
@@ -1200,6 +1213,23 @@ async function handle(m: WaMessage, dry = false) {
     );
   }
 
+  async function pickOwner(taskId: string, ownerId: string) {
+    const { data: task } = await admin.from('tasks').select('title, status, owner_id, translations').eq('id', taskId).maybeSingle();
+    if (!task) return void (await say(ar ? 'ما لقيت هالمهمة 🤔' : 'I couldn’t find that task 🤔'));
+    const title = titleIn(task as never, ar ? 'ar' : lang);
+    if (task.owner_id) return void (await say(ar ? `«${title}» صار لها مسؤول من قبل 👍` : `"${title}" already has an owner 👍`));
+    if (task.status === 'cancelled' || task.status === 'done') return void (await say(ar ? `«${title}» انقفلت من قبل 👍` : `"${title}" is already closed 👍`));
+    const { error } = await userDb(await userToken(admin, me.user_id)).rpc('update_task_from_chat', { p_task: taskId, patch: { owner_id: ownerId } });
+    if (error) {
+      console.error('whatsapp pick owner', error.message);
+      return void (await say(ar ? 'ما قدرت أحددها الحين 😕 جرّب من التطبيق' : 'I couldn’t set that right now 😕 try in the app'));
+    }
+    if (ownerId === me.id) return void (await say(ar ? `تم، «${title}» صارت عندك 👍` : `Done: "${title}" is yours now 👍`));
+    const { data: p } = await admin.from('profiles').select('full_name, full_name_ar').eq('id', ownerId).maybeSingle();
+    const name = ((ar && p?.full_name_ar) || p?.full_name || '').split(' ')[0];
+    await say(ar ? `تم، «${title}» صارت عند ${name} وبلّغته 👍` : `Done: "${title}" is ${name}'s now; they're told 👍`);
+  }
+
   async function onTap(id: string) {
     const [verb, ...rest] = id.split(':');
     if (verb === 'x') return void (await say(ar ? 'تمام 👍 ما غيّرت شي' : 'OK 👍 nothing changed'));
@@ -1336,6 +1366,8 @@ async function handle(m: WaMessage, dry = false) {
     }
     // [ألغها] / [خلّها] under «X يقول … ما عاد لها داعي — تلغيها؟», as them (owner, 10 Nov; reviewer: settled right there)
     if ((verb === 'xc' || verb === 'xk') && rest[0]) return void (await cancelOrKeep(verb, rest[0]));
+    // «🙋 عندي» / a name under «ما لها مسؤول» (owner, 3 Dec 2026, R185): who does it, set as them
+    if (verb === 'om' && rest[0] && rest[1]) return void (await pickOwner(rest[0], rest[1] === 'me' ? me.id : rest[1]));
     if (verb === 'ok' || verb === 'no') return void (await suggestion(verb, rest[0], Number(rest[1])));
     // a found task's other choices (owner, 11 Nov: "I need to have multiple actions on it")
     if (rest[0] && ['tg', 'tw', 'tn', 'tx', 'td', 'tt', 'tu', 'tv', 'tf', 'tz'].includes(verb)) {

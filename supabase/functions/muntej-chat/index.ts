@@ -36,6 +36,7 @@ async function deliverNow() {
   await deliverPending(adminClient()).catch((e) => console.error('alert delivery failed', e));
 }
 import { buildPlan } from '../_shared/followup-plan.ts';
+import { isJustAdd, isSelfAnswer, namedIn, namesOnly } from '../_shared/owner-answer.ts';
 
 const Priority = z.enum(['low', 'medium', 'high', 'urgent']);
 // the proof the finished work must show (tasks.proof_required): checked before it can be sent for review
@@ -858,8 +859,80 @@ serve(async (req) => {
     content: m.role === 'assistant' && m.action !== 'none' ? `${m.content}\n[${m.action} task ${m.task_id}]` : m.content,
   }));
 
+  // ── "who owns it?" answered in words, read here and not by the model (owner, 3 Dec 2026: «المسؤول: خليها عندى» left
+  //    the task with nobody, «فيصل واروى» renamed it, «اضفها فقط» asked about a duplicate of itself). R185 ──
+  const ownerless = (t?: TaskRow | null): t is TaskRow =>
+    !!t && !t.owner_id && ACTIVE.includes(t.status) && (t.assigner_id === profileId || amAdmin);
+  const lastTurnTask = lastTurnTaskId ? taskById.get(lastTurnTaskId) : null;
+  const askedOwnerOf =
+    message && !body.apply && !body.apply_create
+      ? ownerless(focus)
+        ? focus
+        : ownerless(lastTurnTask)
+          ? lastTurnTask
+          : /^(?:المسؤول|المسئول|owner)s*[:：]/i.test(message)
+            ? (recentIds.map((id) => taskById.get(id)).find((t) => ownerless(t)) ?? null)
+            : null
+      : null;
+  let ownerAnswer: { task: TaskRow; ids: string[] } | null = null;
+  let justAdd: TaskRow | null = null;
+  if (askedOwnerOf) {
+    const ids = isSelfAnswer(message) ? [profileId] : namesOnly(message, team, namedIn(askedOwnerOf.title, team));
+    if (ids?.length) ownerAnswer = { task: askedOwnerOf, ids: ids.slice(0, 2) };
+    else if (isJustAdd(message)) justAdd = askedOwnerOf;
+  }
+  const quiet = (language: 'ar' | 'en' | 'hi', reply: string): ChatOutput => ({
+    language,
+    reply,
+    action: 'none',
+    task: null,
+    update: null,
+    target_task_id: null,
+    org: null,
+    objective: null,
+    status_change: null,
+    bulk: null,
+    recurring: null,
+    suggestions: [],
+    candidates: [],
+    brief: null,
+    account: null,
+    approval_text: null,
+  });
+  const msgLang: 'ar' | 'en' | 'hi' = /[؀-ۿ]/.test(message) ? 'ar' : /[ऀ-ॿ]/.test(message) ? 'hi' : body.lang === 'ar' ? 'ar' : 'en';
+
   let parsed: ChatOutput;
-  if (body.apply && taskById.has(body.apply.task_id)) {
+  if (ownerAnswer) {
+    // the task goes to them (the first name owns it, a second one helps: owner, 3 Dec 2026 "no question")
+    parsed = {
+      ...quiet(msgLang, ''),
+      action: 'update',
+      update: {
+        task_id: ownerAnswer.task.id,
+        title: null,
+        owner_id: ownerAnswer.ids[0],
+        owner_reason: null,
+        helper_id: ownerAnswer.ids[1] ?? null,
+        due_at: null,
+        priority: null,
+        goal: null,
+        definition_of_done: null,
+        budget: null,
+        objective_id: null,
+        unlink_objective: false,
+        estimate_hours: null,
+        proof: null,
+      },
+    };
+  } else if (justAdd) {
+    // «اضفها فقط»: it is already saved; say so, and what it still needs
+    parsed = quiet(
+      msgLang,
+      msgLang === 'ar'
+        ? `«${justAdd.title}» محفوظة بدون مسؤول، وبتطلع لك في «يحتاجك» لين تحدده.`
+        : `"${justAdd.title}" is saved with no owner yet. It stays in "Needs you" until you pick one.`,
+    );
+  } else if (body.apply && taskById.has(body.apply.task_id)) {
     // Confirm tapped on a proposed change: no model call, same apply path as a direct update.
     const ar = body.lang === 'ar';
     const a = body.apply.patch ?? {};
@@ -1029,6 +1102,8 @@ serve(async (req) => {
   let taskId: string | null = null;
   let ownerReason: string | null = null;
   let ownerChanged = false;
+  // an update that would change nothing: the task as it already is
+  let alreadySo: TaskRow | null = null;
   // a change to a task picked by description waits for the user's Confirm
   let proposedPatch: Record<string, unknown> | null = null;
   // cards that ask before anything is saved
@@ -1244,7 +1319,7 @@ serve(async (req) => {
   };
 
   /** same work already open? (word overlap on the title; a different named owner needs a closer match) */
-  const findDuplicate = (title: string, ownerId: string | null) => {
+  const findDuplicate = (title: string, ownerId: string | null, pool: TaskRow[] = open, bar = 0.6) => {
     const words = (x: string) =>
       new Set(
         x
@@ -1258,11 +1333,11 @@ serve(async (req) => {
     const a = words(title);
     if (a.size === 0) return null;
     let best: { t: TaskRow; score: number } | null = null;
-    for (const t of open) {
+    for (const t of pool) {
       const b = words(t.title);
       const inter = [...a].filter((w) => b.has(w)).length;
       const score = inter / (a.size + b.size - inter || 1);
-      const need = ownerId && t.owner_id && ownerId !== t.owner_id ? 0.85 : 0.6;
+      const need = ownerId && t.owner_id && ownerId !== t.owner_id ? 0.85 : bar;
       if (score >= need && (!best || score > best.score)) best = { t, score };
     }
     return best?.t ?? null;
@@ -1341,6 +1416,36 @@ serve(async (req) => {
     }
     return id;
   };
+
+  // the same work asked again in this chat while its draft has no owner yet («احتاج احد يسويلي اجتماع مع فيصل» after
+  // «احتاج اجتماع مع فيصل…»): that draft is updated, not made twice (owner, 3 Dec 2026, R185)
+  let sameDraft: TaskRow | null = null;
+  if (parsed.action === 'create' && parsed.task && !body.apply_create && !focus && (parsed.task.each ?? []).length < 2 && !(parsed.task.also_for_ids ?? []).length) {
+    const drafts = recentIds.map((id) => taskById.get(id)).filter((d): d is TaskRow => !!d && d.status === 'draft' && !d.owner_id);
+    const d = drafts.length ? findDuplicate(parsed.task.title, null, drafts, 0.35) : null;
+    if (d) {
+      const t = parsed.task;
+      sameDraft = d;
+      parsed.action = 'update';
+      parsed.update = {
+        task_id: d.id,
+        title: null,
+        owner_id: t.owner_id,
+        owner_reason: t.owner_reason,
+        helper_id: t.helper_id,
+        due_at: t.due_at,
+        priority: t.priority !== 'medium' ? t.priority : null,
+        goal: d.goal ? null : t.goal,
+        definition_of_done: d.definition_of_done ? null : t.definition_of_done,
+        budget: d.budget ? null : t.budget,
+        objective_id: null,
+        unlink_objective: false,
+        estimate_hours: null,
+        proof: null,
+      };
+      parsed.task = null;
+    }
+  }
 
   if (parsed.action === 'create' && parsed.task) {
     const { objective_id: wantObjective, also_for_ids: alsoFor, estimate_hours: estRaw, each: eachRaw, ...t } = parsed.task;
@@ -1466,12 +1571,21 @@ serve(async (req) => {
     // objective link: undefined = unchanged, string = link, null = take it out (applied with link_task, not the patch)
     const before = taskById.get(u.task_id);
     const currentObjective = before?.objective_id ?? null;
+    // «خل الاجتماع ١٠ الصبح» when it is already 10: nothing changes, and the reply says so (R185)
+    if (before && Object.keys(patch).length) {
+      for (const [k, v] of Object.entries(patch)) {
+        const old = (before as unknown as Record<string, unknown>)[k];
+        if (old === undefined) continue;
+        if (k === 'due_at' ? !!old && Date.parse(String(old)) === Date.parse(String(v)) : old === v) delete patch[k];
+      }
+      if (!Object.keys(patch).length) alreadySo = before;
+    }
     let objectiveTarget: string | null | undefined = undefined;
     if (u.unlink_objective) objectiveTarget = currentObjective ? null : undefined;
     else if (linkable(u.objective_id) && u.objective_id !== currentObjective) objectiveTarget = u.objective_id;
     const changes = Object.keys(patch).length > 0 || objectiveTarget !== undefined;
     // direct when the user picked the task (focus / Confirm) or it's the one just discussed; otherwise propose
-    const direct = !!body.apply || u.task_id === focus?.id || u.task_id === lastTurnTaskId;
+    const direct = !!body.apply || u.task_id === focus?.id || u.task_id === lastTurnTaskId || !!ownerAnswer || !!sameDraft;
     if (changes && !direct) {
       taskId = u.task_id;
       proposedPatch = {
@@ -1832,6 +1946,10 @@ serve(async (req) => {
     }
   }
 
+  if (justAdd) taskId = justAdd.id;
+  if (alreadySo && action === 'none' && !taskId) taskId = alreadySo.id;
+  if (sameDraft && action === 'none' && !taskId) taskId = sameDraft.id;
+
   // still claims it with nothing done (a bad task id, say): the truth, not a false "done"
   const asked = confirmDelete || bulkProposal || peopleChoice || duplicate || teamDraft || orgProposal || objectiveProposal || recurringProposal || proposedPatch;
   // an answer that lists what was really made ("سويت اليوم: «X» …") is the truth, not a false claim
@@ -1872,6 +1990,46 @@ serve(async (req) => {
       const t = row as TaskRow;
       const ar = parsed.language === 'ar';
       let suggestions = action === 'created' || action === 'updated' ? parsed.suggestions.slice(0, 1) : [];
+      // R185: what was really done, from the data
+      const first = (id: string | null) => (displayName(id) ?? '').split(' ')[0];
+      // a tap on «عندي» / a name under the card is the same answer
+      const ownerTap = !!body.apply?.patch?.owner_id && Object.keys(body.apply.patch).every((k) => k === 'owner_id' || k === 'helper_id');
+      if ((ownerAnswer || ownerTap) && action === 'updated') {
+        const helper = t.helper_id ? first(t.helper_id) : null;
+        parsed.reply =
+          t.owner_id === profileId
+            ? ar
+              ? `تم، «${t.title}» صارت عندك${helper ? ` و${helper} يساعدك` : ''}.`
+              : `Done: "${t.title}" is yours now${helper ? `, with ${helper} helping` : ''}.`
+            : ar
+              ? `تم، «${t.title}» صارت عند ${first(t.owner_id)}${helper ? ` و${helper} يساعد` : ''}.`
+              : `Done: "${t.title}" is ${first(t.owner_id)}'s now${helper ? `, with ${helper} helping` : ''}.`;
+        if (!t.due_at) parsed.reply += ar ? ' متى تبيها تخلص؟' : ' When should it be done?';
+        suggestions = [];
+      } else if (sameDraft && t.id === sameDraft.id) {
+        parsed.reply =
+          action === 'updated'
+            ? ar
+              ? `حدّثت «${t.title}» بدل ما أسوي مهمة ثانية لنفس الشي.`
+              : `I updated "${t.title}" instead of making a second task for the same thing.`
+            : ar
+              ? `«${t.title}» موجودة من قبل، ما سويت ثانية.`
+              : `"${t.title}" is already there, so I didn't make another.`;
+      } else if (alreadySo && t.id === alreadySo.id && action === 'none') {
+        parsed.reply = ar ? `ما احتاجت تعديل: «${t.title}» أصلاً كذا.` : `Nothing to change: "${t.title}" is already like that.`;
+        suggestions = [];
+      }
+      // a task with nobody on it says so, every time
+      if (!t.owner_id && ACTIVE.includes(t.status) && !/مسؤول|مسئول|owner/i.test(parsed.reply))
+        parsed.reply += ar ? ' لسا ما لها مسؤول.' : ' It has no owner yet.';
+      // the same work's other draft in this chat: offer to cancel it (never cancelled without asking)
+      const twin = findDuplicate(
+        t.title,
+        null,
+        recentIds.filter((id) => id !== t.id).map((id) => taskById.get(id)).filter((d): d is TaskRow => !!d && d.status === 'draft' && !d.owner_id),
+        0.35,
+      );
+      if (twin) suggestions = [ar ? `ألغِ «${twin.title}»` : `Cancel "${twin.title}"`];
       // the date was just set from the estimate: don't offer to set one
       if (estimateNote && t.due_at) suggestions = suggestions.filter((x) => !/deadline|due|موعد|تسليم/i.test(x));
       // no objective yet: offer one link when there is an obvious candidate and the model didn't already
@@ -1913,6 +2071,15 @@ serve(async (req) => {
         status: t.status,
         assigner_id: t.assigner_id,
         missing: missingOf(t),
+        // one tap "who owns it?" (owner, 3 Dec 2026, option A): me first, then the people the task names
+        ...(!t.owner_id && ACTIVE.includes(t.status) && (t.assigner_id === profileId || amAdmin)
+          ? {
+              owner_options: [
+                { id: profileId, name: ar ? 'عندي' : 'Me', self: true },
+                ...namedIn(t.title, team, [profileId]).map((id) => ({ id, name: first(id), self: false })),
+              ],
+            }
+          : {}),
         objective_id: t.objective_id,
         objective_title: objectiveTitle(t.objective_id, ar),
         estimate_hours: t.estimate_hours,

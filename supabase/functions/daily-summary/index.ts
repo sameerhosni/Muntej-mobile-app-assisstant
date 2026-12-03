@@ -47,7 +47,7 @@ type Task = {
   estimate_hours: number | null;
 };
 type Rule = { enabled?: boolean; channels?: string[]; time?: string };
-type Section = { key: 'risks' | 'wins' | 'needs' | 'support' | 'yours' | 'handled' | 'waiting' | 'new' | 'since' | 'unreached'; title: string; items: string[] };
+type Section = { key: 'risks' | 'wins' | 'needs' | 'support' | 'yours' | 'handled' | 'waiting' | 'new' | 'since' | 'unreached' | 'owner'; title: string; items: string[] };
 type Summary = {
   subject: string;
   hello: string;
@@ -635,6 +635,17 @@ async function sendOne(
   s.counts = [company, `${say(lang, `label_${kind}`)}: ${s.short}`].filter(Boolean).join(' · ');
 
   if (kind === 'daily') {
+    // tasks they made with nobody on them yet (owner, 3 Dec 2026, R185): named, so they don't get lost
+    const noOwner = (one ?? []).filter((i) => i.kind === 'owner' && i.task_id).map((i) => i.task_id as string);
+    if (noOwner.length) {
+      const { data: rows } = await admin.from('tasks').select('title').in('id', noOwner.slice(0, 3));
+      const titles = (rows ?? []).map((r) => r.title as string);
+      s.sections.push({
+        key: 'owner',
+        title: lang === 'ar' ? (noOwner.length === 1 ? 'مهمة بدون مسؤول' : noOwner.length === 2 ? 'مهمتين بدون مسؤول' : `${noOwner.length} مهام بدون مسؤول`) : `${noOwner.length} with no owner`,
+        items: titles,
+      });
+    }
     // "New for you": up to two features from the last 2 weeks this person hasn't tried (or turned down) yet
     const { data: feats } = await admin.from('features').select('key, audience, released_at, title, title_ar, benefit, benefit_ar').eq('testing', false).order('sort');
     const { data: mine } = await admin.from('feature_events').select('feature_key, state').eq('profile_id', me.id);

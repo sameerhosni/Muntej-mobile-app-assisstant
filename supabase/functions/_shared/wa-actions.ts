@@ -5,10 +5,11 @@
 //   d:ok|no|mv:<decision id>   r:ok|back:<task id>   ok|no:<incoming item id>:<index>   h:done|need_time|blocked:<task id>
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { titleIn } from './task-text.ts';
+import { namedIn } from './owner-answer.ts';
 import { rtl, waButtons, waText, type WaButton, type WaRow } from './wa.ts';
 
 export type WaCard = {
-  kind: 'decision' | 'review' | 'question' | 'comment' | 'cancel' | 'tool' | 'mine';
+  kind: 'decision' | 'review' | 'question' | 'comment' | 'cancel' | 'tool' | 'mine' | 'owner';
   body: string;
   buttons: WaButton[];
   /** the task it's about */
@@ -188,6 +189,39 @@ export async function needsYouCards(admin: SupabaseClient, meId: string, ar: boo
         { id: `r:back:${t.id}`, title: ar ? '↩️ رجّعها' : '↩️ Send back' },
       ],
     });
+  // tasks they made in the chat with nobody on them yet (owner, 3 Dec 2026, R185): «🙋 عندي» or a person the task names
+  const { data: ownerless } = await admin
+    .from('tasks')
+    .select('id, title, translations')
+    .eq('assigner_id', meId)
+    .eq('status', 'draft')
+    .is('owner_id', null)
+    .in('source', ['text', 'voice'])
+    .gte('created_at', new Date(now - 30 * DAY).toISOString())
+    .order('created_at', { ascending: false })
+    .limit(5);
+  if (ownerless?.length) {
+    const { data: crew } = await admin
+      .from('profiles')
+      .select('id, full_name, full_name_ar')
+      .eq('account_id', ((await admin.from('profiles').select('account_id').eq('id', meId).maybeSingle()).data?.account_id as string) ?? '')
+      .eq('status', 'active')
+      .eq('hidden', false)
+      .neq('id', meId);
+    for (const t of ownerless) {
+      const title = titleIn(t as never, ar ? 'ar' : 'en');
+      const named = namedIn(t.title as string, (crew ?? []) as P[]).slice(0, 2);
+      cards.push({
+        kind: 'owner',
+        taskId: t.id as string,
+        body: rtl(ar, ar ? `👤 *${title}*\nما لها مسؤول للحين. مين يسويها؟` : `👤 *${title}*\nNobody owns it yet. Who does it?`),
+        buttons: [
+          { id: `om:${t.id}:me`, title: ar ? '🙋 عندي' : '🙋 Me' },
+          ...named.map((id) => ({ id: `om:${t.id}:${id}`, title: clip(`👤 ${first(((crew ?? []) as P[]).find((p) => p.id === id), ar)}`, 20) })),
+        ],
+      });
+    }
+  }
   // questions about tasks they gave (due date, definition of done, budget) still unanswered: «✍️ جاوب» (owner, 10 Nov:
   // outside the 24 h window the "something needs you" button brought only decisions and reviews)
   const answersOn = (await admin.rpc('feature_on_for', { p_key: 'task_answers', p_profile: meId })).data === true;
@@ -512,7 +546,7 @@ export function parsePick(raw: string): Pick | null {
   return { approve, nums: [...nums] };
 }
 
-export type NeedItem = { kind: 'request' | 'cancel' | 'review' | 'question' | 'comment'; task_id: string | null; decision_id: string | null };
+export type NeedItem = { kind: 'request' | 'cancel' | 'review' | 'question' | 'comment' | 'owner'; task_id: string | null; decision_id: string | null };
 /** the shared «يحتاجك» list (needs_you_items) when one_needs_you is on for this seat, else null */
 export async function needsYouList(admin: SupabaseClient, meId: string): Promise<NeedItem[] | null> {
   if ((await admin.rpc('feature_on_for', { p_key: 'one_needs_you', p_profile: meId })).data !== true) return null;
@@ -540,6 +574,7 @@ export function waitingLine(items: NeedItem[], ar: boolean): string | null {
         [n('cancel'), arCount(n('cancel'), 'طلب إلغاء', 'طلبين إلغاء', 'طلبات إلغاء')],
         [n('question'), arCount(n('question'), 'سؤال', 'سؤالين', 'أسئلة')],
         [n('comment'), arCount(n('comment'), 'تعليق', 'تعليقين', 'تعليقات')],
+        [n('owner'), arCount(n('owner'), 'مهمة بدون مسؤول', 'مهمتين بدون مسؤول', 'مهام بدون مسؤول')],
       ]
     : [
         [n('review'), `${n('review')} to approve`],
@@ -547,6 +582,7 @@ export function waitingLine(items: NeedItem[], ar: boolean): string | null {
         [n('cancel'), `${n('cancel')} to cancel`],
         [n('question'), `${n('question')} question${n('question') > 1 ? 's' : ''}`],
         [n('comment'), `${n('comment')} comment${n('comment') > 1 ? 's' : ''}`],
+        [n('owner'), `${n('owner')} with no owner`],
       ];
   const bits = parts.filter(([k]) => k > 0).map(([, w]) => w);
   const total = items.length;

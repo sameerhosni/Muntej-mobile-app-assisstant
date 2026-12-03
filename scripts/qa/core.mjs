@@ -72,7 +72,7 @@ export const AREA_PATHS = [
   [/^supabase\/functions\/(whatsapp|_shared\/wa|_shared\/notify|_shared\/push)/, ['whatsapp', 'delivery', 'invites', 'late', 'chats']],
   [/^supabase\/functions\/_shared\/late-now/, ['late', 'server', 'whatsapp']],
   [/^supabase\/functions\/(intake|connect|sync-sources|public-api|_shared\/(intake-core|connections|providers|review))/, ['inbox', 'team']],
-  [/^supabase\/functions\/(muntej-chat|parse-task|_shared\/chat)/, ['chat', 'numbers', 'chats']],
+  [/^supabase\/functions\/(muntej-chat|parse-task|_shared\/(chat|owner-answer))/, ['chat', 'numbers', 'chats', 'whatsapp']],
   [/^supabase\/functions\/(translate|localize|_shared\/(localize|task-text))/, ['translation', 'hindi']],
   [/^supabase\/functions\/(daily-summary|send-followups|team-alerts|autopilot)/, ['server', 'numbers', 'delivery', 'emails', 'late']],
   [/^supabase\/functions\/(invite|phone-auth|admin-login|delete-account)/, ['invites', 'deletion']],

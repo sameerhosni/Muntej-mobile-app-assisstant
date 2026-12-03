@@ -50,6 +50,8 @@ export type TaskSnapshot = {
   prediction?: { at: string; confidence: number; late_days: number } | null;
   /** the receipt: Muntej's next scheduled check-in on it */
   next_check_at?: string | null;
+  /** «مين المسؤول؟» in one tap (owner, 3 Dec 2026, option A): me first, then the people the task names */
+  owner_options?: { id: string; name: string; self: boolean }[];
 };
 
 /** Fields Muntej may propose to change on a described (not focused) task. */

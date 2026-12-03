@@ -34,6 +34,9 @@ type Props = {
   /** N3: whoever gave it picks «أراجعها أنا» / «تنقفل لحالها»; absent = not theirs to pick */
   onCloseMode?: (closesItself: boolean) => Promise<void>;
   onMissing: (item: MissingItem) => void;
+  /** one tap «عندي» / a name: who owns it (absent = not theirs to pick) */
+  ownerOptions?: { id: string; name: string; self: boolean }[];
+  onPickOwner?: (ownerId: string) => Promise<void>;
   /** lock the chat on this task */
   onTalkAbout?: () => void;
   /** hours of work, when known */
@@ -58,6 +61,8 @@ export function TaskCard({
   onCancel,
   onCloseMode,
   onMissing,
+  ownerOptions,
+  onPickOwner,
   onTalkAbout,
   estimateHours,
   prediction,
@@ -87,7 +92,23 @@ export function TaskCard({
   const helperName = helper ? personName(helper, lang).split(' ')[0] : task.helper_name;
   const pr = priorityStyle[task.priority];
   // budget is optional (owner, 8 Nov): older messages may still list it
-  const missingNow = task.missing.filter((m) => m !== 'budget');
+  const pickable = !undone && !task.owner_id && !!onPickOwner && !!ownerOptions?.length;
+  // with the choices shown, «المسؤول» is not listed again under «ناقص»
+  const missingNow = task.missing.filter((m) => m !== 'budget' && !(pickable && m === 'owner'));
+  const [picking, setPicking] = useState<string | null>(null);
+  const [pickError, setPickError] = useState(false);
+  const pickOwner = async (id: string) => {
+    if (!onPickOwner || picking) return;
+    setPicking(id);
+    setPickError(false);
+    try {
+      await onPickOwner(id);
+    } catch {
+      setPickError(true);
+    } finally {
+      setPicking(null);
+    }
+  };
 
   const run = async () => {
     setWorking(true);
@@ -221,6 +242,68 @@ export function TaskCard({
                 {t('nextCheck', { when: formatDue(nextCheckAt, lang) })}
               </AppText>
             </Pill>
+          )}
+
+          {/* «مين المسؤول؟»: one tap (owner, 3 Dec 2026, option A) */}
+          {pickable && (
+            <View style={{ gap: 6 }}>
+              <AppText variant="caption" weight="bold" color="textSoft">
+                {t('whoOwns')}
+              </AppText>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {ownerOptions!.map((o) => (
+                  <Pressable
+                    key={o.id}
+                    onPress={() => void pickOwner(o.id)}
+                    disabled={!!picking}
+                    accessibilityRole="button"
+                    accessibilityLabel={o.name}
+                    style={({ pressed }) => ({
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      minHeight: sizes.touch,
+                      paddingHorizontal: spacing.lg,
+                      borderRadius: radius.pill,
+                      borderWidth: 1.5,
+                      borderColor: colors.primary,
+                      backgroundColor: o.self ? colors.primary : colors.primaryTint,
+                      opacity: pressed || (picking && picking !== o.id) ? 0.7 : 1,
+                    })}
+                  >
+                    {picking === o.id ? <ActivityIndicator size="small" color={o.self ? colors.onDark : colors.primary} /> : null}
+                    <AppText variant="small" weight="bold" color={o.self ? 'onDark' : 'primary'}>
+                      {o.name}
+                    </AppText>
+                  </Pressable>
+                ))}
+                <Pressable
+                  onPress={() => onMissing('owner')}
+                  disabled={!!picking}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('someoneElse')}
+                  style={({ pressed }) => ({
+                    justifyContent: 'center',
+                    minHeight: sizes.touch,
+                    paddingHorizontal: spacing.lg,
+                    borderRadius: radius.pill,
+                    borderWidth: 1.5,
+                    borderColor: colors.border,
+                    backgroundColor: colors.surface,
+                    opacity: pressed ? 0.7 : 1,
+                  })}
+                >
+                  <AppText variant="small" weight="semibold" color="textSoft">
+                    {t('someoneElse')}
+                  </AppText>
+                </Pressable>
+              </View>
+              {pickError && (
+                <AppText variant="caption" color="red">
+                  {t('ownerFailed')}
+                </AppText>
+              )}
+            </View>
           )}
 
           {missingNow.length > 0 && (

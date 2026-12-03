@@ -38,6 +38,10 @@ const NS = registerStrings('needsYouTab', {
     openReply: '💬 Open and reply',
     cancel: '✕ Asks you to cancel it',
     askup: '📨 A request for you',
+    owner: '👤 Has no owner',
+    ownerSub: 'Pick who does it',
+    mine: '🙋 I’ll do it',
+    pickSomeone: 'Pick someone',
     takeOn: '✓ Take it on',
     notNow: 'Not now',
     cancelIt: '✕ Cancel it',
@@ -65,6 +69,10 @@ const NS = registerStrings('needsYouTab', {
     openReply: '💬 افتحها وردّ',
     cancel: '✕ يطلب تلغيها',
     askup: '📨 طلب لك',
+    owner: '👤 ما لها مسؤول',
+    ownerSub: 'حدد مين يسويها',
+    mine: '🙋 عندي',
+    pickSomeone: 'اختر شخص',
     takeOn: '✓ أضفها لي',
     notNow: 'تجاهل',
     cancelIt: '✕ ألغها',
@@ -80,7 +88,7 @@ type AskAlert = { id: string; kind: 'detail_asked' | 'task_comment' | 'cancel_as
 
 export type NeedRow = {
   key: string;
-  kind: 'review' | 'ask' | 'comment' | 'time' | 'busy' | 'approval' | 'decision' | 'cancel' | 'askup';
+  kind: 'review' | 'ask' | 'comment' | 'time' | 'busy' | 'approval' | 'decision' | 'cancel' | 'askup' | 'owner';
   title: string;
   sub: string;
   taskId: string | null;
@@ -98,6 +106,7 @@ const TONE: Record<NeedRow['kind'], { bg: ColorToken; fg: ColorToken }> = {
   decision: { bg: 'purpleTint', fg: 'purple' },
   cancel: { bg: 'redTint', fg: 'red' },
   askup: { bg: 'primaryTint', fg: 'primary' },
+  owner: { bg: 'amberTint', fg: 'amberText' },
 };
 
 /** Everything waiting on the signed-in person (also gives the tab its count). */
@@ -149,8 +158,13 @@ export function useNeedsYou() {
     // finished work that is yours to approve: the shared list decides (you gave it, or a review round names you)
     .filter((x) => x.status === 'submitted' && x.owner_id !== meId)
     .map((x) => ({ key: `r-${x.id}`, kind: 'review' as const, title: x.title, sub: t('finished', { name: first(x.owner_id) }), taskId: x.id }));
+  // a task you made in the chat that still has nobody on it (owner, 3 Dec 2026, R185): the shared list decides which
+  const ownerless: NeedRow[] = (tasks.data ?? [])
+    .filter((x) => x.status === 'draft' && !x.owner_id && x.assigner_id === meId && (x.source === 'text' || x.source === 'voice') && Date.now() - Date.parse(x.created_at) < 30 * 86_400_000)
+    .map((x) => ({ key: `o-${x.id}`, kind: 'owner' as const, title: x.title, sub: t('ownerSub'), taskId: x.id }));
   const rowsRaw: NeedRow[] = [
     ...reviews,
+    ...ownerless,
     ...(decisions.data ?? []).map((d) => {
       const kind: NeedRow['kind'] =
         d.type === 'extension_request' ? 'time' : d.type === 'priority_question' ? 'busy' : d.type === 'approval_request' ? 'approval' : (d.type as string) === 'task_request' ? 'askup' : 'decision';
@@ -303,6 +317,22 @@ export function NeedsYouList({ only, noDecisions = false }: { only?: NeedGroup; 
                 { label: t('approve'), primary: true, onPress: () => run(r.key, () => setTaskStatus(r.taskId!, 'done')) },
                 { label: t('sendBack'), onPress: () => router.push({ pathname: '/15-review', params: { id: r.taskId! } }) },
               ]
+            : r.kind === 'owner'
+              ? [
+                  {
+                    label: t('mine'),
+                    primary: true,
+                    onPress: () =>
+                      run(r.key, async () => {
+                        const { error } = await (supabase.rpc as unknown as (fn: string, a: unknown) => Promise<{ error: { message: string } | null }>)('update_task_from_chat', {
+                          p_task: r.taskId!,
+                          patch: { owner_id: meId },
+                        });
+                        if (error) throw new Error(error.message);
+                      }),
+                  },
+                  { label: t('pickSomeone'), onPress: () => open(r) },
+                ]
             : r.kind === 'cancel'
               ? [
                   // the doer asked to cancel it: the giver settles it here (reviewer, 10 Nov)
