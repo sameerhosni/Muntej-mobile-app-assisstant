@@ -14,7 +14,7 @@ import { registerStrings, useScreenT } from '@/lib/i18n/register';
 import { supabase } from '@/lib/supabase';
 import { useDecisions, useMyProfile, useTasks, useTeam, type DecisionWithContext } from '@/lib/api';
 import { useResolveDecision } from '@/features/decisions/useResolveDecision';
-import { invalidateTaskData, keepTask, setTaskStatus } from '@/features/chat/api';
+import { invalidateTaskData, keepTask, setTaskOwner, setTaskStatus } from '@/features/chat/api';
 import { useCancelFlow } from './CancelFlow';
 import { useIncomingCount } from '@/features/incoming/api';
 
@@ -256,6 +256,7 @@ export function useOneNeedsYouOn() {
 export function NeedsYouList({ only, noDecisions = false }: { only?: NeedGroup; noDecisions?: boolean } = {}) {
   const { t } = useScreenT(NS);
   const qc = useQueryClient();
+  const { lang } = useDirection();
   const all = useNeedsYou();
   const meId = all.meId;
   // on «يحتاجك» (the Decisions tab) the decisions are the screen's own cards: the rest is listed here
@@ -323,13 +324,7 @@ export function NeedsYouList({ only, noDecisions = false }: { only?: NeedGroup; 
                     label: t('mine'),
                     primary: true,
                     onPress: () =>
-                      run(r.key, async () => {
-                        const { error } = await (supabase.rpc as unknown as (fn: string, a: unknown) => Promise<{ error: { message: string } | null }>)('update_task_from_chat', {
-                          p_task: r.taskId!,
-                          patch: { owner_id: meId },
-                        });
-                        if (error) throw new Error(error.message);
-                      }),
+                      run(r.key, () => setTaskOwner(r.taskId!, meId!, lang)),
                   },
                   { label: t('pickSomeone'), onPress: () => open(r) },
                 ]

@@ -25,6 +25,7 @@ export type FeatureEvent = { feature_key: string; state: FeatureState; later_cou
 export const FEATURE_PLACES: Record<string, { href?: Href; spot?: string }> = {
   new_chat: { href: { pathname: '/02-capture', params: { mode: 'text' } } as Href, spot: 'chat.new' },
   today_home: { href: '/01-home', spot: 'home.pulse' },
+  owner_pick: { href: '/01-home', spot: 'home.needs' },
   decision_finish: { href: '/04-decisions', spot: 'decisions.card' },
   tools_only_mine: { href: '/01-home', spot: 'home.needs' },
   task_answers: { href: '/01-home', spot: 'home.needs' },

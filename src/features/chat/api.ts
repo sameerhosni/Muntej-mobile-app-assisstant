@@ -425,6 +425,12 @@ export async function sendChat(message: string, source: ChatSource, focusTaskId?
   return data?.messages ?? [];
 }
 
+/** «🙋 عندي» from a list (no chat card): the same server path as the chat, so the follow-up plan is built (R185) */
+export async function setTaskOwner(taskId: string, ownerId: string, lang: Language): Promise<void> {
+  const { error } = await supabase.functions.invoke('muntej-chat', { body: { apply: { task_id: taskId, patch: { owner_id: ownerId } }, lang } });
+  if (error) throw await toError(error);
+}
+
 /** Applies a proposed change the user confirmed; returns the one stored assistant row. */
 export async function confirmChange(taskId: string, patch: ProposedPatch, lang: Language, cardId: string): Promise<ChatMessage[]> {
   const { data, error } = await supabase.functions.invoke<{ messages: ChatMessage[] }>('muntej-chat', {

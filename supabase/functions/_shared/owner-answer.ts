@@ -1,6 +1,9 @@
 // Answers to "who owns it?", read by the server itself (owner, 3 Dec 2026: «المسؤول: خليها عندى» left the task with
 // nobody and the model claimed it was done; «فيصل واروى» renamed the task instead of giving it). R185.
 
+import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
+import { buildPlan } from './followup-plan.ts';
+
 type Person = { id: string; full_name: string; full_name_ar: string | null };
 
 /** Arabic spelling folded: hamza forms, alef maqsura, taa marbuta, diacritics and tatweel */
@@ -108,4 +111,31 @@ export function namedIn(title: string, team: Person[], skip: string[] = []): str
     if (out.length === 3) break;
   }
   return out;
+}
+
+/** a task that just got its owner outside the chat (WhatsApp «🙋 عندي»): the follow-up plan the chat would have built,
+ *  only when it has none yet (reviewer, 3 Dec 2026: given from a list, it was never chased) */
+export async function planForNewOwner(admin: SupabaseClient, taskId: string, ownerId: string, assignerId: string) {
+  const { count } = await admin.from('followups').select('id', { count: 'exact', head: true }).eq('task_id', taskId);
+  if (count) return;
+  const { data: t } = await admin.from('tasks').select('title, due_at, priority').eq('id', taskId).maybeSingle();
+  const { data: ppl } = await admin.from('profiles').select('id, full_name, full_name_ar, locale').in('id', [ownerId, assignerId]);
+  const owner = (ppl ?? []).find((p) => p.id === ownerId);
+  const giver = (ppl ?? []).find((p) => p.id === assignerId);
+  if (!t || !owner) return;
+  const ar = owner.locale !== 'en' && owner.locale !== 'hi';
+  const firstOf = (p?: { full_name: string; full_name_ar: string | null }) => (p ? ((ar ? p.full_name_ar : null) ?? p.full_name).split(' ')[0] : null);
+  const plan = buildPlan({
+    title: t.title as string,
+    dueAt: (t.due_at as string | null) ?? null,
+    ownerFirstName: firstOf(owner),
+    ownerArabic: ar,
+    self: ownerId === assignerId,
+    assignerFirstName: firstOf(giver),
+    priority: (t.priority as string | null) ?? null,
+  });
+  const { error } = await admin
+    .from('followups')
+    .insert(plan.map((s) => ({ task_id: taskId, recipient_id: ownerId, scheduled_at: s.at, channel: s.channel, message: s.message, status: 'scheduled' })));
+  if (error) console.error('follow-up plan for new owner failed', error.message);
 }

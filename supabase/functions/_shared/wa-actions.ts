@@ -205,12 +205,14 @@ export async function needsYouCards(admin: SupabaseClient, meId: string, ar: boo
       .from('profiles')
       .select('id, full_name, full_name_ar')
       .eq('account_id', ((await admin.from('profiles').select('account_id').eq('id', meId).maybeSingle()).data?.account_id as string) ?? '')
-      .eq('status', 'active')
+      .in('status', ['active', 'pending'])
       .eq('hidden', false)
       .neq('id', meId);
+    // only people this seat may give work to (assign rule — reviewer, 3 Dec 2026)
+    const canGive = new Set((((await admin.rpc('assignable_for', { p_actor: meId })).data ?? []) as unknown[]).map((x) => (typeof x === 'string' ? x : (x as Record<string, string>).assignable_for)));
     for (const t of ownerless) {
       const title = titleIn(t as never, ar ? 'ar' : 'en');
-      const named = namedIn(t.title as string, (crew ?? []) as P[]).slice(0, 2);
+      const named = namedIn(t.title as string, (crew ?? []) as P[]).filter((id) => canGive.has(id)).slice(0, 2);
       cards.push({
         kind: 'owner',
         taskId: t.id as string,

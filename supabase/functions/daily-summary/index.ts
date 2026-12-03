@@ -638,11 +638,16 @@ async function sendOne(
     // tasks they made with nobody on them yet (owner, 3 Dec 2026, R185): named, so they don't get lost
     const noOwner = (one ?? []).filter((i) => i.kind === 'owner' && i.task_id).map((i) => i.task_id as string);
     if (noOwner.length) {
-      const { data: rows } = await admin.from('tasks').select('title').in('id', noOwner.slice(0, 3));
-      const titles = (rows ?? []).map((r) => r.title as string);
+      const { data: rows } = await admin.from('tasks').select('title, translations').in('id', noOwner.slice(0, 3));
+      const titles = (rows ?? []).map((r) => titleIn(r as never, lang));
       s.sections.push({
         key: 'owner',
-        title: lang === 'ar' ? (noOwner.length === 1 ? 'مهمة بدون مسؤول' : noOwner.length === 2 ? 'مهمتين بدون مسؤول' : `${noOwner.length} مهام بدون مسؤول`) : `${noOwner.length} with no owner`,
+        title:
+          lang === 'ar'
+            ? noOwner.length === 1 ? 'مهمة بدون مسؤول' : noOwner.length === 2 ? 'مهمتين بدون مسؤول' : `${noOwner.length} مهام بدون مسؤول`
+            : (lang as string) === 'hi'
+              ? `${noOwner.length} बिना ज़िम्मेदार`
+              : `${noOwner.length} with no owner`,
         items: titles,
       });
     }

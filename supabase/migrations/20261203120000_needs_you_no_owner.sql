@@ -38,3 +38,43 @@ as $$
      and t.created_at > now() - interval '30 days';
 $$;
 revoke all on function public.needs_you_items(uuid) from public, anon, authenticated;
+
+-- «🙋 عندي» / a name under «ما لها مسؤول» on WhatsApp, as THIS seat (whichever company the login last opened in the
+-- app — reviewer, 3 Dec 2026, R162): only someone the seat may give work to, only while the task has no owner
+create or replace function public.set_task_owner_as(p_actor uuid, p_task uuid, p_owner uuid)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  uid uuid;
+  acct uuid;
+  t record;
+begin
+  select user_id, account_id into uid, acct from public.profiles where id = p_actor;
+  if uid is null then
+    raise exception 'No signed-in user behind this profile';
+  end if;
+  select id, owner_id, assigner_id, status into t from public.tasks where id = p_task;
+  if t.id is null then return 'gone'; end if;
+  if t.owner_id is not null then return 'owned'; end if;
+  if t.status in ('done', 'cancelled') then return 'closed'; end if;
+  if p_owner <> p_actor and not exists (select 1 from public.assignable_for(p_actor) a where a = p_owner) then
+    return 'not_allowed';
+  end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'role', 'authenticated')::text, true);
+  perform set_config('muntej.acting_account', acct::text, true);
+  perform public.update_task_from_chat(p_task, jsonb_build_object('owner_id', p_owner));
+  return 'ok';
+end;
+$$;
+revoke all on function public.set_task_owner_as(uuid, uuid, uuid) from public, anon, authenticated;
+
+-- Saree3 tells people about it (testers first)
+insert into public.features (key, audience, released_at, testing, title, title_ar, benefit, benefit_ar, sort) values
+  ('owner_pick', 'manager', now(), true, 'Who does it, in one tap',
+   'مين يسويها، بلمسة وحدة',
+   'A task with no owner shows «Me» and the people it names: one tap gives it. Tasks still without one wait in «Needs you».',
+   'المهمة اللي ما لها مسؤول تطلع تحتها «عندي» والأسماء اللي فيها: لمسة وحدة وتروح له. واللي باقي بدون مسؤول ينتظرك في «يحتاجك».', -37)
+on conflict (key) do nothing;

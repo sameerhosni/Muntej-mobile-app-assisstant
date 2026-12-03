@@ -35,6 +35,7 @@ import {
   type WaButton,
   type WaRow,
 } from '../_shared/wa.ts';
+import { planForNewOwner } from '../_shared/owner-answer.ts';
 import { choicesOnFor, needsYouList, waitingLine, foundItemIds, lateTeamLines, MAX_LIST, needsYouCards, parsePick, sendCards, toolButtons, toolCardsFor, toolListButtons, toolListIntro, toolListRows, waProfileFor, whenText, shortTitle, type Pick, type WaCard } from '../_shared/wa-actions.ts';
 import { deliverPending } from '../_shared/notify.ts';
 import { dueText, lateCardWa, lateNowText } from '../_shared/late-now.ts';
@@ -1213,17 +1214,21 @@ async function handle(m: WaMessage, dry = false) {
     );
   }
 
+  /** «🙋 عندي» / a name under «ما لها مسؤول» (R185): as THIS seat (set_task_owner_as, R162), only someone it may give
+   *  work to, then the follow-up plan the chat would build (reviewer, 3 Dec 2026) */
   async function pickOwner(taskId: string, ownerId: string) {
-    const { data: task } = await admin.from('tasks').select('title, status, owner_id, translations').eq('id', taskId).maybeSingle();
+    const { data: task } = await admin.from('tasks').select('title, translations, assigner_id').eq('id', taskId).maybeSingle();
     if (!task) return void (await say(ar ? 'ما لقيت هالمهمة 🤔' : 'I couldn’t find that task 🤔'));
     const title = titleIn(task as never, ar ? 'ar' : lang);
-    if (task.owner_id) return void (await say(ar ? `«${title}» صار لها مسؤول من قبل 👍` : `"${title}" already has an owner 👍`));
-    if (task.status === 'cancelled' || task.status === 'done') return void (await say(ar ? `«${title}» انقفلت من قبل 👍` : `"${title}" is already closed 👍`));
-    const { error } = await userDb(await userToken(admin, me.user_id)).rpc('update_task_from_chat', { p_task: taskId, patch: { owner_id: ownerId } });
+    const { data: res, error } = await admin.rpc('set_task_owner_as', { p_actor: me.id, p_task: taskId, p_owner: ownerId });
     if (error) {
       console.error('whatsapp pick owner', error.message);
       return void (await say(ar ? 'ما قدرت أحددها الحين 😕 جرّب من التطبيق' : 'I couldn’t set that right now 😕 try in the app'));
     }
+    if (res === 'owned') return void (await say(ar ? `«${title}» صار لها مسؤول من قبل 👍` : `"${title}" already has an owner 👍`));
+    if (res === 'closed' || res === 'gone') return void (await say(ar ? `«${title}» انقفلت من قبل 👍` : `"${title}" is already closed 👍`));
+    if (res === 'not_allowed') return void (await say(ar ? 'ما أقدر أعطيه هالمهمة: المهام تروح لفريقك أو لنفس مستواك 🙏' : 'I can’t give it to them: tasks go to your team or your level 🙏'));
+    await planForNewOwner(admin, taskId, ownerId, me.id);
     if (ownerId === me.id) return void (await say(ar ? `تم، «${title}» صارت عندك 👍` : `Done: "${title}" is yours now 👍`));
     const { data: p } = await admin.from('profiles').select('full_name, full_name_ar').eq('id', ownerId).maybeSingle();
     const name = ((ar && p?.full_name_ar) || p?.full_name || '').split(' ')[0];

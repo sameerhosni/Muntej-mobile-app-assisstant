@@ -79,8 +79,17 @@ export async function ownerCases({ check, expect, fn, sql, jwt, ids }) {
       const [{ before }] = await sql(`select count(*)::int before from public.tasks where assigner_id = '${QA_BOSS}' and status <> 'cancelled' and created_at > now() - interval '1 hour'`);
       const r = await say('احتاج احد يسويلي اجتماع مع فيصل الأحد القادم', t.chatId);
       const [{ after }] = await sql(`select count(*)::int after from public.tasks where assigner_id = '${QA_BOSS}' and status <> 'cancelled' and created_at > now() - interval '1 hour'`);
-      expect(after === before, `a second task: «${r.messages?.at(-1)?.content}»`);
-      return r.messages?.at(-1)?.content;
+      const bot = r.messages?.at(-1);
+      expect(after === before, `a second task: «${bot?.content}»`);
+      expect(!bot?.payload?.duplicate && bot?.task_id === t.id, `not its draft: task ${bot?.task_id}, duplicate card ${!!bot?.payload?.duplicate}`);
+      // different work with the same person is still its own task («تقرير» is not «اجتماع»)
+      const r2 = await say('احتاج تقرير المبيعات من فيصل يوم الخميس', t.chatId);
+      const [{ n }] = await sql(`select count(*)::int n from public.tasks where assigner_id = '${QA_BOSS}' and status <> 'cancelled' and created_at > now() - interval '1 hour'`);
+      const made2 = (await sql(`select id from public.tasks where assigner_id = '${QA_BOSS}' and created_at > now() - interval '2 minutes' and title ilike '%تقرير%'`)).map((x) => x.id);
+      made.push(...made2);
+      expect(n === after + 1 && !(await row(t.id)).owner_id, `the report went onto the meeting draft: «${r2.messages?.at(-1)?.content}»`);
+      expect(!(r2.messages?.at(-1)?.payload?.suggestions ?? []).some((x) => x.includes(t.title)), 'offers to cancel the unrelated meeting draft');
+      return bot.content;
     });
 
     await check('chats', '«خل الاجتماع ١٠ الصبح» when it is already 10 says so, never «عدّلت»', async () => {
@@ -90,13 +99,47 @@ export async function ownerCases({ check, expect, fn, sql, jwt, ids }) {
       const bot = r.messages?.at(-1);
       expect(Date.parse(now.due_at) === Date.parse(t.due_at), `the time moved to ${now.due_at}`);
       expect(!/^(تم|عدلت|عدّلت|غيرت|غيّرت)/.test((bot?.content ?? '').trim()), `claims a change: «${bot?.content}»`);
+      expect(/أصلا|أصلاً|اصلا|already/.test(bot?.content ?? ''), `doesn't say it is already so: «${bot?.content}»`);
       return bot.content;
     });
 
+    await check('chats', '«🙋 عندي» from «يحتاجك» and on WhatsApp: as the right company, and the task gets its follow-ups', async () => {
+      const plan = async (id) => (await sql(`select count(*)::int n from public.followups where task_id = '${id}'`))[0].n;
+      // the app list: the chat's own path (no card)
+      const a = await draft(`QA list mine ${Date.now()}`);
+      await fn('muntej-chat', { apply: { task_id: a.id, patch: { owner_id: QA_BOSS } }, lang: 'ar' }, jwt);
+      expect((await row(a.id)).owner_id === QA_BOSS && (await plan(a.id)) > 0, 'from the list: no owner or no follow-ups');
+      // WhatsApp, with the login last opened in ANOTHER company (two seats)
+      const [{ s: secret }] = await sql("select decrypted_secret as s from vault.decrypted_secrets where name='cron_secret'");
+      const [{ user_id: bossUser, phone: hadPhone }] = await sql(`select user_id, phone from public.profiles where id = '${QA_BOSS}'`);
+      const phone = '966500000010';
+      const [session] = await sql(`select account_id, updated_at from public.account_sessions where user_id = '${bossUser}'`);
+      await sql(`update public.profiles set phone = '${phone}' where id = '${QA_BOSS}'`);
+      const [twin] = await sql(`insert into public.profiles (account_id, full_name, role, status, user_id) values ('c0000000-0000-4000-b000-000000000001', 'QA boss other seat owner', 'manager', 'active', '${bossUser}') returning id`);
+      await sql(`insert into public.account_sessions (user_id, account_id, updated_at) values ('${bossUser}', 'c0000000-0000-4000-b000-000000000001', now()) on conflict (user_id) do update set account_id = excluded.account_id, updated_at = now()`);
+      const tap = async (id) => ((await fn('whatsapp', { simulate: { from: phone, tap: id } }, null, { 'x-cron-secret': secret })).sent ?? []).map((m) => m.text?.body ?? m.interactive?.body?.text ?? '').join(' | ');
+      try {
+        const b = await draft(`QA wa mine ${Date.now()}`);
+        const c = await draft(`QA wa فيصل ${Date.now()}`);
+        const said1 = await tap(`om:${b.id}:me`);
+        expect((await row(b.id)).owner_id === QA_BOSS && (await plan(b.id)) > 0, `«عندي» on WhatsApp: «${said1.slice(0, 120)}»`);
+        expect(/صارت عندك/.test(said1), `reply «${said1.slice(0, 120)}»`);
+        const said2 = await tap(`om:${c.id}:${FAISAL}`);
+        expect((await row(c.id)).owner_id === FAISAL && (await plan(c.id)) > 0, `a name on WhatsApp: «${said2.slice(0, 120)}»`);
+        const said3 = await tap(`om:${b.id}:me`);
+        expect(/صار لها مسؤول/.test(said3), `an old button: «${said3.slice(0, 120)}»`);
+      } finally {
+        if (session) await sql(`update public.account_sessions set account_id = '${session.account_id}', updated_at = '${session.updated_at}' where user_id = '${bossUser}'`);
+        else await sql(`delete from public.account_sessions where user_id = '${bossUser}'`);
+        await sql(`delete from public.profiles where id = '${twin.id}'`);
+        await sql(`update public.profiles set phone = ${hadPhone ? `'${hadPhone}'` : 'null'} where id = '${QA_BOSS}'`);
+      }
+      return 'list, WhatsApp (other company open), old button';
+    });
   } finally {
     if (made.length) {
       const list = made.map((x) => `'${x}'`).join(',');
-      await sql(`delete from public.alerts where task_id in (${list}); delete from public.tasks where id in (${list})`);
+      await sql(`delete from public.alerts where task_id in (${list}); delete from public.followups where task_id in (${list}); delete from public.tasks where id in (${list})`);
     }
     if (chats.length) await sql(`delete from public.chats where id in (${chats.map((x) => `'${x}'`).join(',')})`);
   }

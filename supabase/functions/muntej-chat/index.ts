@@ -36,7 +36,8 @@ async function deliverNow() {
   await deliverPending(adminClient()).catch((e) => console.error('alert delivery failed', e));
 }
 import { buildPlan } from '../_shared/followup-plan.ts';
-import { isJustAdd, isSelfAnswer, namedIn, namesOnly } from '../_shared/owner-answer.ts';
+import { fold, isJustAdd, isSelfAnswer, namedIn, namesOnly } from '../_shared/owner-answer.ts';
+import { assignableIds } from '../_shared/intake-core.ts';
 
 const Priority = z.enum(['low', 'medium', 'high', 'urgent']);
 // the proof the finished work must show (tasks.proof_required): checked before it can be sent for review
@@ -302,6 +303,10 @@ type TaskRow = {
   objective_id: string | null;
   translations: Record<string, { title?: string } | null> | null;
 };
+/** days, times and joining words: never what a task is about (R185) */
+const SMALL_WORDS = new Set(
+  'رتب ابي ابغي ابغى احتاج اريد سوي سو جهز حط ضيف اضف خل خلي احد مع في من الى على عن يوم احد اثنين ثلاثاء اربعاء خميس جمعه سبت قادم جاي بكره بكرا اليوم ساعه صباحا صباح مساء الصبح صبح عصر ظهر ليل نص الاسبوع اسبوع with for the on at next this sunday monday tuesday wednesday thursday friday saturday tomorrow today morning evening pm am'.split(' '),
+);
 /** words that never name a task (R175) */
 const EVERYDAY = new Set(
   'the and for with this that its task tasks work job done finished finish complete completed from about has have had was are now new today please mark close closed مهمة مهمه مهام شغل شغلة شغله عمل هذي هذا هذه هاذي على كل خلصت خلصتها خلاص خلص سويت سويتها انتهت انتهيت قفل قفلها اليوم يوم الحين حين عشان عند بعد قبل جديد جديدة काम कार्य टास्क पूरा पूरी हो गया गई यह वह कर दिया है'.split(' '),
@@ -870,15 +875,21 @@ serve(async (req) => {
         ? focus
         : ownerless(lastTurnTask)
           ? lastTurnTask
-          : /^(?:المسؤول|المسئول|owner)s*[:：]/i.test(message)
+          : /^(?:المسؤول|المسئول|owner)\s*[:：]/i.test(message)
             ? (recentIds.map((id) => taskById.get(id)).find((t) => ownerless(t)) ?? null)
             : null
       : null;
   let ownerAnswer: { task: TaskRow; ids: string[] } | null = null;
   let justAdd: TaskRow | null = null;
+  // who this seat may give work to (the assign rule): never offered or set past it (reviewer, 3 Dec 2026, R142)
+  const mayGive = new Set(await assignableIds(adminClient(), profileId).catch(() => [] as string[]));
+  mayGive.add(profileId);
+  let refusedName: string | null = null;
   if (askedOwnerOf) {
     const ids = isSelfAnswer(message) ? [profileId] : namesOnly(message, team, namedIn(askedOwnerOf.title, team));
-    if (ids?.length) ownerAnswer = { task: askedOwnerOf, ids: ids.slice(0, 2) };
+    const no = (ids ?? []).find((id) => !mayGive.has(id));
+    if (no) refusedName = (team.find((p) => p.id === no)?.full_name_ar ?? team.find((p) => p.id === no)?.full_name ?? '').split(' ')[0];
+    else if (ids?.length) ownerAnswer = { task: askedOwnerOf, ids: ids.slice(0, 2) };
     else if (isJustAdd(message)) justAdd = askedOwnerOf;
   }
   const quiet = (language: 'ar' | 'en' | 'hi', reply: string): ChatOutput => ({
@@ -924,13 +935,24 @@ serve(async (req) => {
         proof: null,
       },
     };
+  } else if (refusedName && askedOwnerOf) {
+    parsed = quiet(
+      msgLang,
+      msgLang === 'ar'
+        ? `ما أقدر أعطي ${refusedName} مهمة (المهام تروح لفريقك أو لنفس مستواك). اختر من فريقك أو خلها عندك.`
+        : msgLang === 'hi'
+          ? `मैं ${refusedName} को काम नहीं दे सकता (काम आपकी टीम या आपके स्तर पर जाते हैं)। अपनी टीम से चुनें या इसे अपने पास रखें।`
+          : `I can't give ${refusedName} a task (tasks go to your team or your level). Pick someone on your team, or keep it.`,
+    );
   } else if (justAdd) {
     // «اضفها فقط»: it is already saved; say so, and what it still needs
     parsed = quiet(
       msgLang,
       msgLang === 'ar'
         ? `«${justAdd.title}» محفوظة بدون مسؤول، وبتطلع لك في «يحتاجك» لين تحدده.`
-        : `"${justAdd.title}" is saved with no owner yet. It stays in "Needs you" until you pick one.`,
+        : msgLang === 'hi'
+          ? `"${justAdd.title}" बिना ज़िम्मेदार के सेव है। जब तक आप किसी को नहीं चुनते, यह "आपकी ज़रूरत" में रहेगा।`
+          : `"${justAdd.title}" is saved with no owner yet. It stays in "Needs you" until you pick one.`,
     );
   } else if (body.apply && taskById.has(body.apply.task_id)) {
     // Confirm tapped on a proposed change: no model call, same apply path as a direct update.
@@ -1419,10 +1441,27 @@ serve(async (req) => {
 
   // the same work asked again in this chat while its draft has no owner yet («احتاج احد يسويلي اجتماع مع فيصل» after
   // «احتاج اجتماع مع فيصل…»): that draft is updated, not made twice (owner, 3 Dec 2026, R185)
+  // the work itself: names, days, times, numbers and little words left out («اجتماع» = «رتب اجتماع»; «تقرير مع فيصل» is not
+  // «اجتماع مع فيصل» — reviewer, 3 Dec 2026)
+  const teamWords = new Set(team.flatMap((p) => [p.full_name, p.full_name_ar ?? ''].join(' ').split(/\s+/)).map((w) => fold(w).replace(/^ال/, '')).filter((w) => w.length > 1));
+  const coreWords = (x: string) =>
+    new Set(
+      fold(x)
+        .replace(/[^\p{L}\s]/gu, ' ')
+        .split(/\s+/)
+        .map((w) => (w.length > 4 ? w.replace(/^و?(?:ال|لل|ل)/, '') : w.replace(/^و(?=\p{L}{3})/u, '')))
+        .filter((w) => w.length > 2 && !EVERYDAY.has(w) && !SMALL_WORDS.has(w) && !teamWords.has(w) && !teamWords.has(w.replace(/^و/, ''))),
+    );
+  const sameWork = (a: string, b: string) => {
+    const x = coreWords(a);
+    const y = coreWords(b);
+    const both = [...x].filter((w) => y.has(w)).length;
+    return both >= 1 && both / (x.size + y.size - both || 1) >= 0.5;
+  };
   let sameDraft: TaskRow | null = null;
   if (parsed.action === 'create' && parsed.task && !body.apply_create && !focus && (parsed.task.each ?? []).length < 2 && !(parsed.task.also_for_ids ?? []).length) {
     const drafts = recentIds.map((id) => taskById.get(id)).filter((d): d is TaskRow => !!d && d.status === 'draft' && !d.owner_id);
-    const d = drafts.length ? findDuplicate(parsed.task.title, null, drafts, 0.35) : null;
+    const d = drafts.find((x) => sameWork(x.title, parsed.task!.title)) ?? null;
     if (d) {
       const t = parsed.task;
       sameDraft = d;
@@ -1547,7 +1586,7 @@ serve(async (req) => {
   } else if (parsed.action === 'update' && parsed.update && (focus || taskIds.has(parsed.update.task_id))) {
     const u = parsed.update;
     // the user opened the chat on a task: that task is the target, whatever the model picked
-    if (focus && !body.apply) u.task_id = focus.id;
+    if (focus && !body.apply && !ownerAnswer) u.task_id = focus.id;
     const patch: Record<string, unknown> = {};
     if (u.title) patch.title = u.title;
     if (person(u.owner_id)) patch.owner_id = u.owner_id;
@@ -1992,6 +2031,7 @@ serve(async (req) => {
       let suggestions = action === 'created' || action === 'updated' ? parsed.suggestions.slice(0, 1) : [];
       // R185: what was really done, from the data
       const first = (id: string | null) => (displayName(id) ?? '').split(' ')[0];
+      const hi = parsed.language === 'hi';
       // a tap on «عندي» / a name under the card is the same answer
       const ownerTap = !!body.apply?.patch?.owner_id && Object.keys(body.apply.patch).every((k) => k === 'owner_id' || k === 'helper_id');
       if ((ownerAnswer || ownerTap) && action === 'updated') {
@@ -2000,36 +2040,43 @@ serve(async (req) => {
           t.owner_id === profileId
             ? ar
               ? `تم، «${t.title}» صارت عندك${helper ? ` و${helper} يساعدك` : ''}.`
-              : `Done: "${t.title}" is yours now${helper ? `, with ${helper} helping` : ''}.`
+              : hi
+                ? `हो गया: "${t.title}" अब आपकी है${helper ? `, ${helper} मदद करेंगे` : ''}।`
+                : `Done: "${t.title}" is yours now${helper ? `, with ${helper} helping` : ''}.`
             : ar
               ? `تم، «${t.title}» صارت عند ${first(t.owner_id)}${helper ? ` و${helper} يساعد` : ''}.`
-              : `Done: "${t.title}" is ${first(t.owner_id)}'s now${helper ? `, with ${helper} helping` : ''}.`;
-        if (!t.due_at) parsed.reply += ar ? ' متى تبيها تخلص؟' : ' When should it be done?';
+              : hi
+                ? `हो गया: "${t.title}" अब ${first(t.owner_id)} की है${helper ? `, ${helper} मदद करेंगे` : ''}।`
+                : `Done: "${t.title}" is ${first(t.owner_id)}'s now${helper ? `, with ${helper} helping` : ''}.`;
+        if (!t.due_at) parsed.reply += ar ? ' متى تبيها تخلص؟' : hi ? ' यह कब तक पूरा होना चाहिए?' : ' When should it be done?';
         suggestions = [];
       } else if (sameDraft && t.id === sameDraft.id) {
         parsed.reply =
           action === 'updated'
             ? ar
               ? `حدّثت «${t.title}» بدل ما أسوي مهمة ثانية لنفس الشي.`
-              : `I updated "${t.title}" instead of making a second task for the same thing.`
+              : hi
+                ? `मैंने "${t.title}" को अपडेट किया, उसी काम के लिए दूसरी नहीं बनाई।`
+                : `I updated "${t.title}" instead of making a second task for the same thing.`
             : ar
               ? `«${t.title}» موجودة من قبل، ما سويت ثانية.`
-              : `"${t.title}" is already there, so I didn't make another.`;
+              : hi
+                ? `"${t.title}" पहले से है, इसलिए मैंने दूसरी नहीं बनाई।`
+                : `"${t.title}" is already there, so I didn't make another.`;
       } else if (alreadySo && t.id === alreadySo.id && action === 'none') {
-        parsed.reply = ar ? `ما احتاجت تعديل: «${t.title}» أصلاً كذا.` : `Nothing to change: "${t.title}" is already like that.`;
+        parsed.reply = ar ? `ما احتاجت تعديل: «${t.title}» أصلاً كذا.` : hi ? `बदलने को कुछ नहीं: "${t.title}" पहले से ऐसी ही है।` : `Nothing to change: "${t.title}" is already like that.`;
         suggestions = [];
       }
       // a task with nobody on it says so, every time
-      if (!t.owner_id && ACTIVE.includes(t.status) && !/مسؤول|مسئول|owner/i.test(parsed.reply))
-        parsed.reply += ar ? ' لسا ما لها مسؤول.' : ' It has no owner yet.';
+      if (!t.owner_id && ACTIVE.includes(t.status) && !/مسؤول|مسئول|owner|ज़िम्मेदार/i.test(parsed.reply))
+        parsed.reply += ar ? ' لسا ما لها مسؤول.' : hi ? ' इसका अभी कोई ज़िम्मेदार नहीं है।' : ' It has no owner yet.';
       // the same work's other draft in this chat: offer to cancel it (never cancelled without asking)
-      const twin = findDuplicate(
-        t.title,
-        null,
-        recentIds.filter((id) => id !== t.id).map((id) => taskById.get(id)).filter((d): d is TaskRow => !!d && d.status === 'draft' && !d.owner_id),
-        0.35,
-      );
-      if (twin) suggestions = [ar ? `ألغِ «${twin.title}»` : `Cancel "${twin.title}"`];
+      const twin =
+        recentIds
+          .filter((id) => id !== t.id)
+          .map((id) => taskById.get(id))
+          .find((d): d is TaskRow => !!d && d.status === 'draft' && !d.owner_id && sameWork(d.title, t.title)) ?? null;
+      if (twin) suggestions = [ar ? `ألغِ «${twin.title}»` : hi ? `"${twin.title}" रद्द करो` : `Cancel "${twin.title}"`];
       // the date was just set from the estimate: don't offer to set one
       if (estimateNote && t.due_at) suggestions = suggestions.filter((x) => !/deadline|due|موعد|تسليم/i.test(x));
       // no objective yet: offer one link when there is an obvious candidate and the model didn't already
@@ -2075,8 +2122,8 @@ serve(async (req) => {
         ...(!t.owner_id && ACTIVE.includes(t.status) && (t.assigner_id === profileId || amAdmin)
           ? {
               owner_options: [
-                { id: profileId, name: ar ? 'عندي' : 'Me', self: true },
-                ...namedIn(t.title, team, [profileId]).map((id) => ({ id, name: first(id), self: false })),
+                { id: profileId, name: ar ? 'عندي' : hi ? 'मैं' : 'Me', self: true },
+                ...namedIn(t.title, team, [profileId]).filter((id) => mayGive.has(id)).map((id) => ({ id, name: first(id), self: false })),
               ],
             }
           : {}),
