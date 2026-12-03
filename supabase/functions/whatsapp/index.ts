@@ -836,7 +836,7 @@ async function handle(m: WaMessage, dry = false) {
       if (owners.length && !buttons.length) {
         const rows: WaRow[] = [];
         for (const o of owners.slice(0, 9))
-          rows.push({ id: `c:${await pend(admin, me.id, { chat: { apply: { task_id: p.id, patch: { owner_id: o.id } } } })}`, title: o.self ? (ar ? '🙋 عندي' : '🙋 Me') : `👤 ${o.name}`.slice(0, 24) });
+          rows.push({ id: `c:${await pend(admin, me.id, { chat: { apply: { task_id: p.id, patch: { owner_id: o.id }, if_unowned: true } } })}`, title: o.self ? (ar ? '🙋 عندي' : '🙋 Me') : `👤 ${o.name}`.slice(0, 24) });
         if (rows.length <= 3) for (const r of rows) buttons.push({ id: r.id, title: r.title });
         else list = { button: ar ? 'مين المسؤول؟' : 'Who owns it?', rows };
       }

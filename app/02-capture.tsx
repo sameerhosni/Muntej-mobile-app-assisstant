@@ -980,7 +980,7 @@ function MuntejChatScreen() {
                 onMissing={fillMissing}
                 ownerOptions={snap.owner_options}
                 onPickOwner={async (id) => {
-                  const rows = await confirmChange(task.id, { owner_id: id }, lang, m.id);
+                  const rows = await confirmChange(task.id, { owner_id: id }, lang, m.id, true);
                   appendToChat(qc, rows);
                   markFresh(rows);
                   await Promise.all([qc.invalidateQueries({ queryKey: chatKey }), invalidateTaskData(qc)]);

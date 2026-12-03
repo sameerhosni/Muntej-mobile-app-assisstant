@@ -456,7 +456,8 @@ serve(async (req) => {
     /** the chat was opened on this task (Tasks list / row mic): changes go straight to it */
     focus_task_id?: string;
     /** the user tapped Confirm on a proposed change: apply it without asking the model */
-    apply?: { task_id: string; patch: Record<string, unknown> };
+    /** if_unowned: a «who owns it?» tap (card chips, «يحتاجك», WhatsApp rows) — only while the task still has no owner */
+    apply?: { task_id: string; patch: Record<string, unknown>; if_unowned?: boolean };
     /** the user tapped Confirm on a proposed team change: run upsert_person as them */
     apply_org?: { patch: Record<string, unknown> };
     /** the user tapped Confirm on a proposed objective change: run upsert/cancel/distribute as them */
@@ -500,7 +501,7 @@ serve(async (req) => {
     chatId = card.chat_id as string;
   }
   // «🙋 عندي» from a list (no card): its answer goes to the chat the task came from, not the newest one (reviewer, 3 Dec 2026)
-  if (!chatId && body.apply?.task_id && !body.chat_id) {
+  if (!chatId && body.apply?.if_unowned && !body.chat_id && !viaWhatsApp) {
     const { data: from } = await db
       .from('chat_messages')
       .select('chat_id')
@@ -926,7 +927,8 @@ serve(async (req) => {
 
   const tapped0 = body.apply ? taskById.get(body.apply.task_id) : undefined;
   const ownerOnlyTap = !!body.apply?.patch?.owner_id && Object.keys(body.apply.patch).every((k) => k === 'owner_id' || k === 'helper_id');
-  const takenAlready = ownerOnlyTap && tapped0?.owner_id ? tapped0 : null;
+  // only a «who owns it?» tap; confirming «خل سعد يسويها بدل فيصل» still moves it (reviewer, 3 Dec 2026)
+  const takenAlready = ownerOnlyTap && body.apply?.if_unowned && tapped0?.owner_id ? tapped0 : null;
 
   let parsed: ChatOutput;
   if (takenAlready) {

@@ -107,12 +107,15 @@ export async function ownerCases({ check, expect, fn, sql, jwt, ids }) {
       const plan = async (id) => (await sql(`select count(*)::int n from public.followups where task_id = '${id}'`))[0].n;
       // the app list: the chat's own path (no card)
       const a = await draft(`QA list mine ${Date.now()}`);
-      const listed = await fn('muntej-chat', { apply: { task_id: a.id, patch: { owner_id: QA_BOSS } }, lang: 'ar' }, jwt);
+      const listed = await fn('muntej-chat', { apply: { task_id: a.id, patch: { owner_id: QA_BOSS }, if_unowned: true }, lang: 'ar' }, jwt);
       expect((await row(a.id)).owner_id === QA_BOSS && (await plan(a.id)) > 0, 'from the list: no owner or no follow-ups');
       expect(listed.messages?.at(-1)?.chat_id === a.chatId, 'the answer landed in another chat');
       // an old tap after someone took it: nothing moves, and it says who has it
-      const late = await fn('muntej-chat', { apply: { task_id: a.id, patch: { owner_id: FAISAL } }, lang: 'ar' }, jwt);
+      const late = await fn('muntej-chat', { apply: { task_id: a.id, patch: { owner_id: FAISAL }, if_unowned: true }, lang: 'ar' }, jwt);
       expect((await row(a.id)).owner_id === QA_BOSS && /صار لها مسؤول/.test(late.messages?.at(-1)?.content ?? ''), `an old tap moved it: «${late.messages?.at(-1)?.content}»`);
+      // confirming a proposed move («خل فيصل يسويها بدل…») still moves an owned task
+      await fn('muntej-chat', { apply: { task_id: a.id, patch: { owner_id: FAISAL } }, lang: 'ar' }, jwt);
+      expect((await row(a.id)).owner_id === FAISAL, 'a confirmed move no longer moves it');
       // WhatsApp, with the login last opened in ANOTHER company (two seats)
       const [{ s: secret }] = await sql("select decrypted_secret as s from vault.decrypted_secrets where name='cron_secret'");
       const [{ user_id: bossUser, phone: hadPhone }] = await sql(`select user_id, phone from public.profiles where id = '${QA_BOSS}'`);
