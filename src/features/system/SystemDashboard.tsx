@@ -392,9 +392,9 @@ function Bars({ days, lang, todayLabel }: { days: { day: string; n: number }[]; 
           </View>
         ))}
       </View>
-      <View style={{ flexDirection: 'row', gap: 2 }}>
+      <View style={{ flexDirection: 'row' }}>
         {days.map((x, i) => (
-          <AppText key={x.day} variant="caption" color="textMuted" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ flex: 1, textAlign: 'center', fontSize: 9, paddingHorizontal: 0 }}>
+          <AppText key={x.day} variant="caption" color="textMuted" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ flex: 1, textAlign: 'center', fontSize: 9, paddingHorizontal: 1 }}>
             {i === days.length - 1 ? todayLabel : new Date(`${x.day}T12:00:00Z`).toLocaleDateString(intlTag(lang, 'ar-SA-u-ca-gregory-nu-latn', 'en-GB'), { weekday: 'short' })}
           </AppText>
         ))}

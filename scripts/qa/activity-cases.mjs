@@ -67,8 +67,10 @@ export async function activityCases({ check, expect, sql, jwt, get, ids }) {
       const [h] = await sql("select count(*)::int n from (select start_time from cron.job_run_details order by runid desc limit 20000) x where start_time > now() - interval '24 hours'");
       expect(Number(row.companies) > 0 && Math.abs(Number(row.jobs) - h.n) <= 30, `jobs ${row.jobs}, should be about ${h.n}`);
       // the owner, 2 Dec 2026: our test company and the Super account stay out of the numbers (counted apart from the function)
-      const ours = `'00000000-0000-4000-a000-000000000001', 'a0000000-0000-4000-b000-000000000001'`;
-      expect(!row.list.some((c) => ours.includes(c.id)), 'our own company is in the list');
+      const [{ ids }] = await sql("select array_agg(distinct account_id) as ids from public.profiles where role = 'super_admin' and not hidden and status <> 'deleted'");
+      const left = [...ids, QA_ACCOUNT];
+      const ours = left.map((x) => `'${x}'`).join(', ');
+      expect(ids.length === 1 && !row.list.some((c) => left.includes(c.id)), `super accounts: ${ids.length}; our own company in the list: ${row.list.filter((c) => left.includes(c.id)).map((c) => c.name).join(', ')}`);
       const [w] = await sql(`select (select count(*) from public.profiles where not hidden and role <> 'super_admin' and status = 'active' and account_id not in (${ours}))::int active,
         (select count(*) from public.profiles where not hidden and role <> 'super_admin' and status = 'pending' and account_id not in (${ours}))::int invited,
         (select count(*) from public.tasks t left join public.profiles p on p.id = coalesce(t.assigner_id, t.owner_id) where t.status <> 'cancelled' and t.created_at > now() - interval '14 days' and t.created_at <= now() - interval '7 days' and (p.account_id is null or p.account_id not in (${ours})))::int prev,

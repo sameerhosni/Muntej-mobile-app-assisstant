@@ -1,5 +1,5 @@
 -- Owner, 2 Dec 2026: "leave our test company and the Super account out of the dashboard numbers: yes". Every number about
--- companies, people, tasks, alerts and reports counts real companies only. The scheduled jobs count is the server's, so
+-- companies, people, tasks, alerts and reports leaves those two out (the store demo company still counts). The scheduled jobs count is the server's, so
 -- it stays whole. Nothing else changed from 20261202180000.
 create or replace function public.system_overview()
 returns jsonb

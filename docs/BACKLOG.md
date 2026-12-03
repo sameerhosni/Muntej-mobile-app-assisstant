@@ -106,7 +106,7 @@ Build: `scripts/build-android.ps1` (needs an Expo token in the Terminal).
 | 3.00h | **supermuntej signs in with an emailed code only (2 Dec 2026, server live, app in testing):** no password, no WhatsApp backup; each sign-in is emailed. A stranger with many addresses could still pause it: `setup` in admin-login unlocks. Apple note wording changed, waits for the owner. |
 | 3.00i | **Email when a task reached someone by neither push nor WhatsApp (approved 2 Dec 2026):** the giver is still told too. Not built. |
 | 3.00j | **Super admin dashboard couldn't load (owner's screenshot, 2 Dec 2026):** the jobs count read the whole run history (23 s, limit 8). Fixed and live 2 Dec (last day only; alert counts on an index): 0.5 s first time, 0.03 s after, as the super admin. |
-| 3.00k | **Super admin dashboard: gear to Settings / sign out, real companies only, «الخميس» on one line (owner, 2 Dec 2026):** built; the migration waits to be applied. |
+| 3.00k | **Super admin dashboard: gear to Settings / sign out, numbers without the QA company and the Super account (the store demo, Horizon Trading, still counts: owner asked), «الخميس» on one line (owner, 2 Dec 2026):** built; the migration waits to be applied. |
 | 3.01 | **Arabic and English on a real Android phone:** Arabic on the right, English sentences on the left, no cut letters ("مدير"), Reject all shows its bar. Checked on the web build only |
 | 3.1 | Saree3's setup guide (owner + invited member), the setup bar on main screens, the 10:00 setup reminder |
 | 3.2 | One-time screen tips (Home, Chat, Tasks, Tasks from email, task page, Team, Decisions, More) |

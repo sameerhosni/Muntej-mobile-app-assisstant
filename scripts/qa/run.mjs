@@ -1366,6 +1366,7 @@ async function screens() {
         broken = true;
         await page.goto('http://localhost:8099/01-home', { waitUntil: 'domcontentloaded', timeout: 120_000 });
         await page.getByText('لوحة النظام').first().waitFor({ timeout: 60_000 });
+        await page.getByText('ما قدرت أجيب الأرقام').first().waitFor({ timeout: 60_000 });
         expect(await page.getByRole('button', { name: 'افتح الإعدادات', exact: true }).first().isVisible(), 'no gear when the numbers fail');
         return 'gear, sign out, one line each';
       } finally {

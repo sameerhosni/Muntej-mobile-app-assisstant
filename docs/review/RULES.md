@@ -663,7 +663,7 @@ Last updated: 2026-11-09.
 - **Check:** `Munti.tsx` draws only the orb, the bolt (R157), ring and status sign; no face, arms, tears or confetti; the only motion is a slow breathe or one glow, and none with reduce motion. Each status has its own sign as well as its colour. Nothing drawn on top of the mark (like the floating button's count badge) may cover the sign. QA: «Saree3 is the formal Muntej mark».
 ### R184 · Every Home a role lands on has a way to Settings and sign out
 - **Why:** 2 Dec 2026, owner on the super admin's dashboard: "Where is logout or home". That Home replaced the normal one and had no avatar, so nothing opened Settings.
-- **Check:** a screen that replaces Home for a role keeps a button to /settings (44 px); numbers on a system screen leave out our own test companies.
+- **Check:** a screen that replaces Home for a role keeps a button to /settings (44 px); text says a company is left out of numbers only when it is; the QA case works the left-out ids out from the data, not from a copy of the list.
 ### R183 · A screen never waits on a count over a history that only grows
 - **Why:** 2 Dec 2026, owner's screenshot: the super admin's dashboard couldn't load; one health number read the whole scheduled-job history (190,000 rows, 23 s).
 - **Check:** a count over a log (cron.job_run_details, activity_log, alerts, followups) uses an index for its window or stops when it leaves it; timed as the real login, under its statement limit. A count rewritten as a loop treats NULL times as the old filter did.
