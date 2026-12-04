@@ -9,7 +9,10 @@ import { supabase } from '@/lib/supabase';
 import { toError } from '@/features/capture/api';
 import type { ChatMessage } from './api';
 
-export type MeetingAttendee = { profile_id?: string | null; name: string; email: string; kind: 'team' | 'outside'; seen?: 'free' | 'busy' | 'unknown' };
+/** name = first name; full = the full name on the card; check = the domain this email is one typo away from */
+export type MeetingAttendee = { profile_id?: string | null; name: string; full?: string; email: string; kind: 'team' | 'outside'; seen?: 'free' | 'busy' | 'unknown'; check?: string | null };
+/** «عدّل»: emails / names to remove, names or emails to add, the description (absent = unchanged) */
+export type MeetingEdit = { remove: string[]; add: string[]; description?: string | null };
 export type MeetingStatus = 'proposed' | 'awaiting_permission' | 'sending' | 'sent' | 'dismissed' | 'cancelled' | 'failed';
 export type MeetingSnap = {
   id: string;
@@ -17,6 +20,8 @@ export type MeetingSnap = {
   starts_at: string;
   ends_at: string;
   attendees: MeetingAttendee[];
+  description?: string | null;
+  duration_min?: number;
   from: string | null;
   meet: boolean;
   clash: { start: string; end: string }[];
@@ -65,10 +70,10 @@ export function useMeetingRow(id: string | null | undefined) {
   return useQuery({
     queryKey: ['meeting', id],
     enabled: !!id,
-    queryFn: async (): Promise<Pick<MeetingSnap, 'status' | 'starts_at' | 'ends_at' | 'html_link' | 'free_slots' | 'attendees' | 'clash'> | null> => {
+    queryFn: async (): Promise<Pick<MeetingSnap, 'status' | 'starts_at' | 'ends_at' | 'html_link' | 'free_slots' | 'attendees' | 'clash' | 'description'> | null> => {
       const { data, error } = await untyped
         .from('meetings')
-        .select('status, starts_at, ends_at, html_link, free_slots, attendees, clash')
+        .select('status, starts_at, ends_at, html_link, free_slots, attendees, clash, description')
         .eq('id', id)
         .maybeSingle();
       if (error) throw new Error(error.message);
@@ -78,7 +83,7 @@ export function useMeetingRow(id: string | null | undefined) {
   });
 }
 
-export type MeetingOp = 'send' | 'times' | 'retime' | 'not_now' | 'reschedule' | 'cancel';
+export type MeetingOp = 'send' | 'times' | 'retime' | 'not_now' | 'reschedule' | 'cancel' | 'edit';
 
 /** one tap on the card; the stored result message comes back (its chat gets it) */
 export async function applyMeetingOp(
@@ -86,7 +91,7 @@ export async function applyMeetingOp(
   op: MeetingOp,
   lang: Language,
   cardId: string,
-  extra: { starts_at?: string | null; confirmed?: boolean } = {},
+  extra: { starts_at?: string | null; confirmed?: boolean; edit?: MeetingEdit } = {},
 ): Promise<ChatMessage[]> {
   // after «اسمح بالإرسال» Google sends the person back into the chat
   const redirect = ExpoLinking.createURL('/02-capture');

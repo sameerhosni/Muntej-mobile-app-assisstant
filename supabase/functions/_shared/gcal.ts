@@ -34,14 +34,16 @@ export function calErrorKind(msg: string): CalErrorKind {
 export const eventIdOf = (meetingId: string) => `mtj${meetingId.replace(/-/g, '').toLowerCase()}`;
 
 export type Busy = { start: string; end: string };
-export type Attendee = { profile_id?: string | null; name: string; email: string; kind: 'team' | 'outside'; seen?: 'free' | 'busy' | 'unknown' };
+/** name = the first name (for sentences); full = the full name on the card; check = a domain this email is one typo
+ *  away from («تأكد من إيميل علي: exampel.com»), set by meetings.ts emailChecks */
+export type Attendee = { profile_id?: string | null; name: string; full?: string; email: string; kind: 'team' | 'outside'; seen?: 'free' | 'busy' | 'unknown'; check?: string | null };
 export type Inserted = { id: string; htmlLink: string | null; meetLink: string | null };
 
 export interface Cal {
   /** busy times of each address ('primary' = the person), and the addresses whose calendar Google won't show */
   freeBusy(emails: string[], from: Date, to: Date): Promise<{ busy: Record<string, Busy[]>; hidden: Set<string> }>;
-  insert(o: { id: string; requestId: string; title: string; start: string; end: string; attendees: string[] }): Promise<Inserted>;
-  patch(id: string, o: { start: string; end: string }): Promise<void>;
+  insert(o: { id: string; requestId: string; title: string; start: string; end: string; attendees: string[]; description?: string | null }): Promise<Inserted>;
+  patch(id: string, o: { start?: string; end?: string; attendees?: string[]; description?: string | null }): Promise<void>;
   remove(id: string): Promise<void>;
 }
 
@@ -93,6 +95,7 @@ export function googleCal(t: Tokens): Cal {
         {
           id: o.id,
           summary: o.title,
+          ...(o.description ? { description: o.description } : {}),
           start: { dateTime: o.start, timeZone: 'Asia/Riyadh' },
           end: { dateTime: o.end, timeZone: 'Asia/Riyadh' },
           attendees: o.attendees.map((email) => ({ email })),
@@ -103,8 +106,10 @@ export function googleCal(t: Tokens): Cal {
     },
     async patch(id, o) {
       await call(t, 'PATCH', `${CAL}/calendars/primary/events/${encodeURIComponent(id)}?sendUpdates=all`, {
-        start: { dateTime: o.start, timeZone: 'Asia/Riyadh' },
-        end: { dateTime: o.end, timeZone: 'Asia/Riyadh' },
+        ...(o.start ? { start: { dateTime: o.start, timeZone: 'Asia/Riyadh' } } : {}),
+        ...(o.end ? { end: { dateTime: o.end, timeZone: 'Asia/Riyadh' } } : {}),
+        ...(o.attendees ? { attendees: o.attendees.map((email) => ({ email })) } : {}),
+        ...(o.description !== undefined ? { description: o.description ?? '' } : {}),
       });
     },
     async remove(id) {
@@ -150,12 +155,12 @@ export function fakeCal(admin: SupabaseClient, connId: string, cursor: Record<st
       return { busy, hidden };
     },
     async insert(o) {
-      const before = await record({ op: 'insert', id: o.id, title: o.title, start: o.start, attendees: o.attendees });
+      const before = await record({ op: 'insert', id: o.id, title: o.title, start: o.start, attendees: o.attendees, description: o.description ?? null });
       if (before.some((c) => c.op === 'insert' && c.id === o.id)) throw new GcalError(409, 'Google 409: already exists');
       return { id: o.id, htmlLink: `https://calendar.google.com/calendar/event?eid=${o.id}`, meetLink: 'https://meet.google.com/qaa-test-mtj' };
     },
     async patch(id, o) {
-      await record({ op: 'patch', id, start: o.start, end: o.end });
+      await record({ op: 'patch', id, ...o });
     },
     async remove(id) {
       await record({ op: 'delete', id });

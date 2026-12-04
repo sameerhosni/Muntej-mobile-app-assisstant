@@ -1968,7 +1968,7 @@ if (JWT && (want('server') || want('cases') || want('tasks'))) {
   await lateCases({ check, expect, fn, sql, ids: { QA_ACCOUNT, QA_BOSS } });
   await chatCases({ check, expect, fn, sql, rpc, jwt: JWT, ids: { QA_ACCOUNT, QA_BOSS, QA_PHONE } });
   await ownerCases({ check, expect, fn, sql, jwt: JWT, ids: { QA_BOSS } });
-  await calendarCases({ check, expect, fn, sql, jwt: JWT, ids: { QA_ACCOUNT, QA_BOSS } });
+  await calendarCases({ check, expect, fn, sql, jwt: JWT, ids: { QA_ACCOUNT, QA_BOSS, QA_PHONE } });
   await doneEvidenceCases({ check, expect, fn, sql, rpc, get, jwt: JWT, jwtFor, ids: { QA_ACCOUNT, QA_BOSS } });
 }
 if (JWT && (want('server') || want('cases') || want('invites'))) {

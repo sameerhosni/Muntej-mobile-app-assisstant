@@ -4,7 +4,7 @@
 // التقويم», «ألغها»), the confirm card for moving / cancelling a sent one, and «اربط تقويمك» when Google isn't connected.
 // Nothing is sent before the tap; every result comes back as a chat message from the server (what really happened).
 import { useState, type ReactNode } from 'react';
-import { Linking, Pressable, View } from 'react-native';
+import { Linking, Pressable, TextInput, View } from 'react-native';
 import { router, type Href } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, Video } from 'lucide-react-native';
@@ -17,7 +17,7 @@ import { errorText } from '@/lib/errors';
 import { TourTarget } from '@/features/walkthrough/TourTarget';
 import { appendToChat, invalidateTaskData, undoTaskChange, type ChatMessage } from './api';
 import { MEETING_NS } from './meetingStrings';
-import { applyMeetingOp, useMeetingRow, type MeetingAttendee, type MeetingOp, type MeetingParts, type MeetingSnap } from './meetingApi';
+import { applyMeetingOp, useMeetingRow, type MeetingAttendee, type MeetingEdit, type MeetingOp, type MeetingParts, type MeetingSnap } from './meetingApi';
 
 /** «الخميس 3 ديسمبر · 10:00 - 10:30» (Gregorian, 0–9 digits) */
 const tagOf = (lang: string) => intlTag(lang, 'ar-SA-u-ca-gregory-nu-latn', 'en-GB');
@@ -27,6 +27,13 @@ function whenText(lang: string, start: string, end?: string) {
   const t = (x: string) => new Intl.DateTimeFormat(tag, { timeZone: 'Asia/Riyadh', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(x));
   return `${day} · ${t(start)}${end ? ` - ${t(end)}` : ''}`;
 }
+/** «30 دقيقة، توقيت الرياض» */
+function lengthText(t: (k: string, o?: Record<string, unknown>) => string, start: string, end: string) {
+  const min = Math.round((Date.parse(end) - Date.parse(start)) / 60_000);
+  if (min >= 60 && min % 60 === 0) return min === 60 ? t('lengthOneHour') : min === 120 ? t('lengthTwoHours') : t('lengthHours', { count: min / 60 });
+  return t('lengthMin', { count: min });
+}
+
 /** «نورة وسعد» (never two names with only punctuation between them) */
 function names(xs: string[], ar: boolean) {
   if (xs.length <= 1) return xs[0] ?? '';
@@ -52,8 +59,9 @@ function useMeetingTap(cardId: string) {
   const { lang } = useDirection();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const run = async (key: string, call: () => Promise<ChatMessage[]>, meetingId?: string) => {
-    if (busy) return;
+  /** true when it worked */
+  const run = async (key: string, call: () => Promise<ChatMessage[]>, meetingId?: string): Promise<boolean> => {
+    if (busy) return false;
     setBusy(key);
     setError(null);
     try {
@@ -62,13 +70,15 @@ function useMeetingTap(cardId: string) {
       void qc.invalidateQueries({ queryKey: ['meeting', meetingId] });
       void qc.invalidateQueries({ queryKey: ['chat'] });
       void invalidateTaskData(qc);
+      return true;
     } catch (e) {
       setError(errorText(e) || t('error'));
+      return false;
     } finally {
       setBusy(null);
     }
   };
-  const op = (meetingId: string, o: MeetingOp, extra: { starts_at?: string | null; confirmed?: boolean } = {}) =>
+  const op = (meetingId: string, o: MeetingOp, extra: { starts_at?: string | null; confirmed?: boolean; edit?: MeetingEdit } = {}) =>
     run(o, () => applyMeetingOp(meetingId, o, lang, cardId, extra), meetingId);
   return { busy, error, run, op, t, lang };
 }
@@ -78,6 +88,7 @@ function MeetingCard({ snap, grantUrl, taskClosed, cardId }: { snap: MeetingSnap
   const ar = lang === 'ar';
   const live = useMeetingRow(snap.id).data;
   const [picking, setPicking] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [undone, setUndone] = useState(false);
   const status = live?.status ?? snap.status;
   const startsAt = live?.starts_at ?? snap.starts_at;
@@ -86,12 +97,10 @@ function MeetingCard({ snap, grantUrl, taskClosed, cardId }: { snap: MeetingSnap
   const clash = live?.clash ?? snap.clash;
   const slots = live?.free_slots ?? snap.free_slots;
   const htmlLink = live?.html_link ?? snap.html_link;
+  const description = live ? (live.description ?? null) : (snap.description ?? null);
   // only the newest card of this meeting acts: an older one shows what happened since, without buttons
   const current = !live || (live.status === snap.status && live.starts_at === snap.starts_at);
   const waiting = status === 'proposed' || status === 'failed' || status === 'awaiting_permission';
-  const who = attendees.map((a) => (a.kind === 'outside' ? `${a.name} (${t('outside')})` : a.name));
-  const hidden = attendees.filter((a) => a.seen === 'unknown').map((a) => a.name);
-  const busyPeople = attendees.filter((a) => a.seen === 'busy').map((a) => a.name);
 
   if (status === 'sent' && current)
     return (
@@ -150,16 +159,67 @@ function MeetingCard({ snap, grantUrl, taskClosed, cardId }: { snap: MeetingSnap
       <AppText variant="cardTitle" weight="extrabold">
         {snap.title}
       </AppText>
-      <AppText color="textSoft">{whenText(lang, startsAt, endsAt)}</AppText>
-      <AppText color="textSoft">{t('with', { names: names(who, ar) })}</AppText>
+      <AppText color="textSoft">{`${whenText(lang, startsAt, endsAt)} (${lengthText(t, startsAt, endsAt)})`}</AppText>
+      {/* one line per person: full name, team / outside, email, and what their calendar shows (owner, 5 Dec 2026) */}
+      <AppText variant="caption" weight="bold" color="textSoft">
+        {t('invitees', { count: attendees.length })}
+      </AppText>
+      <View style={{ gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceMuted }}>
+        {attendees.map((a) => (
+          <View key={a.email} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexWrap: 'wrap' }}>
+                <AppText weight="bold">{a.full ?? a.name}</AppText>
+                <View style={{ paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: a.kind === 'outside' ? colors.amberTint : colors.primaryTint }}>
+                  <AppText variant="caption" weight="bold" color={a.kind === 'outside' ? 'amberStrong' : 'primary'}>
+                    {a.kind === 'outside' ? t('tagOutside') : t('tagTeam')}
+                  </AppText>
+                </View>
+              </View>
+              <AppText variant="caption" color="textMuted" style={{ writingDirection: 'ltr', textAlign: ar ? 'right' : 'left' }}>
+                {a.email}
+              </AppText>
+            </View>
+            {waiting && (
+              <AppText variant="caption" weight="bold" color={a.seen === 'free' ? 'greenText' : a.seen === 'busy' ? 'amberStrong' : 'textMuted'}>
+                {a.seen === 'free' ? t('seenFree') : a.seen === 'busy' ? t('seenBusy') : t('seenUnknown')}
+              </AppText>
+            )}
+          </View>
+        ))}
+      </View>
+      {waiting &&
+        attendees
+          .filter((a) => !!a.check)
+          .map((a) => (
+            <View key={`chk-${a.email}`} style={{ padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.amberTint }}>
+              <AppText weight="bold" color="amberStrong">
+                {t('checkEmail', { name: a.full ?? a.name, domain: a.email.split('@')[1] ?? '' })}
+              </AppText>
+            </View>
+          ))}
+      {!!description && (
+        <AppText color="textSoft">
+          <AppText color="textMuted">{t('descLabel')}</AppText>
+          {description}
+        </AppText>
+      )}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
         <Video size={16} color={colors.textSoft} />
         <AppText color="textSoft">{t('meet')}</AppText>
       </View>
-      {!!snap.from && (
-        <AppText variant="caption" color="textMuted">
-          {t('from', { email: snap.from })}
-        </AppText>
+      {waiting && !!snap.from ? (
+        <View style={{ padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceMuted }}>
+          <AppText variant="caption" color="textSoft">
+            {t('googleLine', { email: snap.from })}
+          </AppText>
+        </View>
+      ) : (
+        !!snap.from && (
+          <AppText variant="caption" color="textMuted">
+            {t('from', { email: snap.from })}
+          </AppText>
+        )
       )}
       {waiting && clash.length > 0 && (
         <View style={{ padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.amberTint }}>
@@ -167,16 +227,6 @@ function MeetingCard({ snap, grantUrl, taskClosed, cardId }: { snap: MeetingSnap
             {t('clash', { time: new Intl.DateTimeFormat(tagOf(lang), { timeZone: 'Asia/Riyadh', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(clash[0].start)) })}
           </AppText>
         </View>
-      )}
-      {waiting && busyPeople.length > 0 && (
-        <AppText variant="caption" color="amberStrong">
-          {t('busy', { names: names(busyPeople, ar) })}
-        </AppText>
-      )}
-      {waiting && hidden.length > 0 && (
-        <AppText variant="caption" color="textMuted">
-          {t('hidden', { names: names(hidden, ar) })}
-        </AppText>
       )}
       {stateLine && (
         <AppText weight="bold" color={status === 'sent' ? 'greenText' : status === 'failed' ? 'red' : 'textMuted'}>
@@ -194,11 +244,23 @@ function MeetingCard({ snap, grantUrl, taskClosed, cardId }: { snap: MeetingSnap
         waiting &&
         current && (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-            <Button label={t('send')} size="md" loading={busy === 'send'} disabled={!!busy} onPress={() => op(snap.id, 'send')} />
+            <Button label={t('send')} size="md" loading={busy === 'send'} disabled={!!busy || editing} onPress={() => op(snap.id, 'send')} />
+            <Button label={t('edit')} variant="outline" size="md" disabled={!!busy} onPress={() => setEditing((x) => !x)} />
             <Button label={t('changeTime')} variant="outline" size="md" disabled={!!busy} onPress={() => setPicking((x) => !x)} />
             <Button label={t('notNow')} variant="outline" size="md" loading={busy === 'not_now'} disabled={!!busy} onPress={() => op(snap.id, 'not_now')} />
           </View>
         )
+      )}
+      {editing && waiting && current && (
+        <EditPanel
+          attendees={attendees}
+          description={description}
+          busy={busy === 'edit'}
+          onSave={async (edit) => {
+            const ok = await op(snap.id, 'edit', { edit });
+            if (ok) setEditing(false);
+          }}
+        />
       )}
       {picking && waiting && current && (
         <View style={{ gap: spacing.xs }}>
@@ -299,5 +361,63 @@ function Chip({ label, onPress, disabled }: { label: string; onPress: () => void
         {label}
       </AppText>
     </Pressable>
+  );
+}
+
+/** «عدّل» (owner, 5 Dec 2026): «✕ شيل» on each person, add a teammate by name or any typed email, change the description.
+ *  «احفظ» changes the SAME card (the server re-checks who is free); nothing is sent */
+function EditPanel({ attendees, description, busy, onSave }: { attendees: MeetingAttendee[]; description: string | null; busy: boolean; onSave: (e: MeetingEdit) => void }) {
+  const { t } = useScreenT(MEETING_NS);
+  const { lang } = useDirection();
+  const [gone, setGone] = useState<string[]>([]);
+  const [add, setAdd] = useState('');
+  const [desc, setDesc] = useState(description ?? '');
+  const field = { minHeight: sizes.touch, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, color: colors.text, textAlign: lang === 'ar' ? 'right' : 'left' } as const;
+  const changed = gone.length > 0 || add.trim().length > 0 || desc.trim() !== (description ?? '').trim();
+  return (
+    <View style={{ gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border }}>
+      <AppText weight="bold">{t('editTitle')}</AppText>
+      {attendees.map((a) => {
+        const off = gone.includes(a.email);
+        return (
+          <View key={a.email} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, opacity: off ? 0.5 : 1 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <AppText weight="bold" style={{ textDecorationLine: off ? 'line-through' : 'none' }}>
+                {a.full ?? a.name}
+              </AppText>
+              <AppText variant="caption" color="textMuted" style={{ writingDirection: 'ltr', textAlign: lang === 'ar' ? 'right' : 'left' }}>
+                {a.email}
+              </AppText>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setGone((g) => (off ? g.filter((x) => x !== a.email) : [...g, a.email]))}
+              style={{ minHeight: sizes.touch, justifyContent: 'center', paddingHorizontal: spacing.md }}
+            >
+              <View style={{ paddingHorizontal: spacing.sm, paddingVertical: 4, borderRadius: radius.pill, backgroundColor: off ? colors.chip : colors.amberTint }}>
+                <AppText variant="small" weight="bold" color={off ? 'textSoft' : 'amberStrong'}>
+                  {off ? t('keep') : t('remove')}
+                </AppText>
+              </View>
+            </Pressable>
+          </View>
+        );
+      })}
+      <TextInput value={add} onChangeText={setAdd} placeholder={t('addPlaceholder')} placeholderTextColor={colors.textFaint} autoCapitalize="none" style={field} accessibilityLabel={t('addPlaceholder')} />
+      <TextInput value={desc} onChangeText={setDesc} placeholder={t('descPlaceholder')} placeholderTextColor={colors.textFaint} multiline style={[field, { paddingVertical: spacing.sm }]} accessibilityLabel={t('descPlaceholder')} />
+      <Button
+        label={t('save')}
+        size="md"
+        loading={busy}
+        disabled={busy || !changed}
+        onPress={() =>
+          onSave({
+            remove: gone,
+            add: add.split(/[،,\n]+/).map((x) => x.trim()).filter(Boolean),
+            ...(desc.trim() !== (description ?? '').trim() ? { description: desc.trim() || null } : {}),
+          })
+        }
+      />
+    </View>
   );
 }

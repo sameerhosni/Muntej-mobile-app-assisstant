@@ -17,6 +17,7 @@ const q = (o) => `'${JSON.stringify(o).replace(/'/g, "''")}'::jsonb`;
 
 export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
   const { QA_ACCOUNT, QA_BOSS } = ids;
+  const QA_PHONE = ids.QA_PHONE ?? '966500000010';
   const NOURA_EMAIL = 'qa-noura@qa.muntej.test';
   const SAAD_EMAIL = 'qa-saad@qa.muntej.test';
   const LABEL = 'qa-manager@qa.muntej.test';
@@ -108,6 +109,87 @@ export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
       sentId = m.id;
       sentChat = chatId;
       return lines.join(' | ');
+    });
+
+    await check('chat', 'Meetings: the card shows each person (email, team / outside, free / busy), the Google line, the description and a typo warning; «عدّل» changes the same card', async () => {
+      const chatId = await newChat();
+      const r = await say('حط اجتماع مع نورة بكرة 10 ومع ali@exampel.com', chatId);
+      const bot = r.messages?.at(-1);
+      const rows = await meetingsIn(chatId);
+      expect(rows.length === 1, `${rows.length} rows: «${bot?.content}»`);
+      const card = bot?.payload?.meeting;
+      const noura = card?.attendees?.find((a) => a.email === NOURA_EMAIL);
+      const ali = card?.attendees?.find((a) => a.email === 'ali@exampel.com');
+      expect(noura?.kind === 'team' && !!noura.full && ['free', 'busy', 'unknown'].includes(noura.seen), `Noura ${JSON.stringify(noura)}`);
+      expect(ali?.kind === 'outside' && ['free', 'busy', 'unknown'].includes(ali.seen), `Ali ${JSON.stringify(ali)}`);
+      expect(ali.check === 'example.com' && !noura.check, `typo warning ${ali.check} / ${noura.check}`);
+      expect(card.from === LABEL && card.duration_min === 30, `from ${card.from}, ${card.duration_min} min`);
+      expect(!!card.description && !!rows[0].description, `description «${card.description}»`);
+      // typed while the card waits: the same row changes, no new card
+      await say('ضيف qa-saad@qa.muntej.test', chatId);
+      let m = (await meetingsIn(chatId))[0];
+      expect(m.attendees.some((a) => a.email === SAAD_EMAIL), `typed add: ${JSON.stringify(m.attendees.map((a) => a.email))}`);
+      await say('شيل سعد', chatId);
+      m = (await meetingsIn(chatId))[0];
+      expect(!m.attendees.some((a) => a.email === SAAD_EMAIL), `typed remove: ${JSON.stringify(m.attendees.map((a) => a.email))}`);
+      // someone invited only by email is named by the part before @ («شيل ALI», any case)
+      await say('شيل ALI', chatId);
+      m = (await meetingsIn(chatId))[0];
+      expect(!m.attendees.some((a) => a.email === 'ali@exampel.com'), `«شيل ALI»: ${JSON.stringify(m.attendees.map((a) => a.email))}`);
+      // «عدّل» (the button): add Saad, then remove him — the same row, logged
+      await tap(m.id, 'edit', chatId, { edit: { remove: [], add: ['qa-saad@qa.muntej.test'] } });
+      m = (await meetingsIn(chatId))[0];
+      expect(m.attendees.some((a) => a.email === SAAD_EMAIL), 'the «عدّل» add did nothing');
+      const e = await tap(m.id, 'edit', chatId, { edit: { remove: ['qa-saad@qa.muntej.test'], add: [] } });
+      const after = await meetingsIn(chatId);
+      expect(after.length === 1 && after[0].id === m.id, `${after.length} rows after the edit`);
+      expect(after[0].attendees.map((a) => a.email).join(',') === NOURA_EMAIL, `attendees ${JSON.stringify(after[0].attendees.map((a) => a.email))}`);
+      expect(!e.messages?.at(-1)?.payload?.meeting, 'the app got a second card');
+      const [{ n }] = await sql(`select count(*)::int n from public.activity_log where action = 'meeting_edited' and reason = 'meeting ${m.id}'`);
+      expect(n >= 5, `${n} meeting_edited lines`);
+      // sent: only Noura, with the description
+      await setCursor({ qa_scope: `openid email ${WRITE}` });
+      await tap(m.id, 'send', chatId);
+      const ins = (await calls()).filter((c) => c.op === 'insert' && c.title === after[0].title && ms(c.start) === ms(after[0].starts_at));
+      expect(ins.length === 1 && ins[0].attendees.join(',') === NOURA_EMAIL && ins[0].description === after[0].description, `insert ${JSON.stringify(ins)}`);
+      // out of the way for the checks below
+      await tap(m.id, 'cancel', chatId, { confirmed: true });
+      return `${bot.content} · ${e.messages?.at(-1)?.content}`;
+    });
+
+    await check('whatsapp', 'Meetings on WhatsApp: «⋯ خيارات» lists the free times; a row moves the same card there; «خلها …» typed moves it too', async () => {
+      const secret = (await sql("select decrypted_secret as s from vault.decrypted_secrets where name='cron_secret'"))[0]?.s;
+      const sim = async (o) => (await fn('whatsapp', { simulate: { from: QA_PHONE, ...o } }, null, { 'x-cron-secret': secret })).sent ?? [];
+      const buttonsOf = (msgs) => msgs.flatMap((x) => x.interactive?.action?.buttons?.map((b) => b.reply) ?? []);
+      const rowsOf = (msgs) => msgs.flatMap((x) => x.interactive?.action?.sections?.flatMap((sec) => sec.rows ?? []) ?? []);
+      const before = new Date().toISOString();
+      const card = await sim({ text: 'حط اجتماع مع نورة بكرة 11' });
+      const btns = buttonsOf(card);
+      expect(btns.length === 3 && new Set(btns.map((b) => b.id)).size === 3, `buttons ${JSON.stringify(btns)}`);
+      const opts = btns.find((b) => /خيارات/.test(b.title));
+      expect(!!opts && btns.some((b) => /أرسل الدعوة/.test(b.title)) && btns.some((b) => /عدّل المدعوين/.test(b.title)), `buttons ${JSON.stringify(btns)}`);
+      const [m] = await sql(`select * from public.meetings where profile_id = '${QA_BOSS}' and created_at >= '${before}' order by created_at desc limit 1`);
+      expect(!!m && m.status === 'proposed', 'no card row');
+      const list = await sim({ tap: opts.id });
+      const rows = rowsOf(list);
+      const times = rows.filter((x) => x.title.startsWith('🕒'));
+      expect(times.length === m.free_slots.length && times.length > 0 && rows.some((x) => /مو الحين/.test(x.title)) && new Set(rows.map((x) => x.id)).size === rows.length, `rows ${JSON.stringify(rows)}`);
+      await sim({ tap: times[0].id });
+      const moved = (await sql(`select * from public.meetings where id = '${m.id}'`))[0];
+      expect(ms(moved.starts_at) === ms(m.free_slots[0]) && moved.status === 'proposed', `row moved to ${moved.starts_at}`);
+      // a new time typed while the card waits moves the same card
+      await sim({ text: 'خلها 2 الظهر' });
+      const typed = (await sql(`select * from public.meetings where id = '${m.id}'`))[0];
+      expect(riyadhHour(typed.starts_at) === 14, `«خلها 2 الظهر» left ${typed.starts_at}`);
+      const [{ c }] = await sql(`select count(*)::int c from public.meetings where profile_id = '${QA_BOSS}' and created_at >= '${before}'`);
+      expect(c === 1, `${c} cards`);
+      await sim({ tap: rows.find((x) => /مو الحين/.test(x.title)).id });
+      expect((await sql(`select status from public.meetings where id = '${m.id}'`))[0].status === 'dismissed', 'not dismissed');
+      // an old row tapped after «مو الحين»: says so, changes nothing (R133)
+      await sim({ tap: times[1]?.id ?? times[0].id });
+      const late = (await sql(`select * from public.meetings where id = '${m.id}'`))[0];
+      expect(late.status === 'dismissed' && ms(late.starts_at) === ms(typed.starts_at), 'an old row changed a dismissed card');
+      return `${rows.length} rows`;
     });
 
     await check('chat', 'Meetings: the meeting task closes once the invite is sent, with «✓ قفّلت … أرسلت الدعوة» and undo', async () => {

@@ -39,7 +39,7 @@ import { buildPlan } from '../_shared/followup-plan.ts';
 import { fold, isJustAdd, isSelfAnswer, namedIn, namesOnly } from '../_shared/owner-answer.ts';
 import { assignableIds } from '../_shared/intake-core.ts';
 import { findDoneEvidence, looksDoneWords } from '../_shared/done-evidence.ts';
-import { applyMeeting, googleConnFor, isMeetingAsk, meetingsOn, meetingTurn, type Reply as MeetingReply } from '../_shared/meetings.ts';
+import { applyMeeting, editTurn, googleConnFor, isMeetingAsk, isMeetingRetime, MEETING_EDIT, meetingsOn, meetingTurn, type Reply as MeetingReply } from '../_shared/meetings.ts';
 import { readWhen } from '../_shared/when.ts';
 
 const Priority = z.enum(['low', 'medium', 'high', 'urgent']);
@@ -573,7 +573,7 @@ serve(async (req) => {
     /** one-tap fix(es) on a team brief row: "Move to Faisal", "+2 days" (Undo for 5 minutes) */
     apply_brief?: { source_id: string; items: BriefApplyItem[] };
     /** a tap on a meeting card (backlog 3.00f): send / times / retime / not_now / reschedule / cancel */
-    apply_meeting?: { meeting_id: string; op: string; starts_at?: string | null; confirmed?: boolean; redirect?: string | null };
+    apply_meeting?: { meeting_id: string; op: string; starts_at?: string | null; confirmed?: boolean; redirect?: string | null; edit?: { remove?: unknown[]; add?: unknown[]; description?: unknown } };
     /** Undo after "Do all" on a brief (one log per change) */
     undo_log_ids?: string[];
     lang?: string;
@@ -642,9 +642,10 @@ serve(async (req) => {
   let connectCalendar = false;
   const meetingOn = !!message && !tapped && !body.setup && (await meetingsOn(adminClient(), profileId));
   let calendarLinked = meetingOn && !!(await googleConnFor(adminClient(), profileId));
-  const meetingFollowUp = meetingOn && (await lastMeetingAsk(db, chatId));
-  if (meetingOn && (isMeetingAsk(message) || meetingFollowUp)) {
-    const turn = await runMeetingTurn(db, profileId, chatId, message, body.focus_task_id ?? null, viaWhatsApp);
+  const meetingFollowUp = meetingOn ? await lastMeetingAsk(db, chatId) : null;
+  // also a typed edit while a card waits («شيل علي», «ضيف sara@x.com»; owner, 5 Dec 2026)
+  if (meetingOn && (isMeetingAsk(message) || !!meetingFollowUp || MEETING_EDIT.test(message) || isMeetingRetime(message))) {
+    const turn = await runMeetingTurn(db, profileId, chatId, message, body.focus_task_id ?? null, viaWhatsApp, meetingFollowUp);
     if (turn === null) connectCalendar = isMeetingAsk(message);
     else if (turn !== 'pass') return turn;
     // not a calendar meeting after all («الغ اجتماع نورة» with nothing sent = the task): the model never routes it back
@@ -2925,9 +2926,10 @@ function proposeRecurring(
 // (function declarations: the handler calls them before these lines, R137)
 
 /** the last line in this chat is the meeting's one question (who / which email / which one), under 30 minutes old */
-async function lastMeetingAsk(db: Caller['db'], chatId: string): Promise<boolean> {
+async function lastMeetingAsk(db: Caller['db'], chatId: string): Promise<Record<string, unknown> | null> {
   const { data } = await db.from('chat_messages').select('role, payload, created_at').eq('chat_id', chatId).order('created_at', { ascending: false }).limit(1).maybeSingle();
-  return !!data && data.role === 'assistant' && !!(data.payload as Record<string, unknown> | null)?.meeting_ask && Date.now() - Date.parse(data.created_at as string) < 30 * 60_000;
+  const p = (data?.payload ?? null) as Record<string, unknown> | null;
+  return !!data && data.role === 'assistant' && !!p?.meeting_ask && Date.now() - Date.parse(data.created_at as string) < 30 * 60_000 ? p : null;
 }
 
 /** a message about a meeting → its card or its one question. null = Google not connected; 'pass' = not a meeting */
@@ -2938,9 +2940,27 @@ async function runMeetingTurn(
   message: string,
   focusTaskId: string | null,
   viaWhatsApp: boolean,
+  lastAsk: Record<string, unknown> | null = null,
 ): Promise<Response | null | 'pass'> {
   const admin = adminClient();
   const ar = /[؀-ۿ]/.test(message);
+  // «عدّل» by words: the waiting card of this chat (or the one WhatsApp's «مين تشيل أو تضيف؟» asked about) changes in
+  // place; WhatsApp gets the card again, the app's card updates where it is
+  const editAsked = lastAsk?.meeting_ask === 'edit';
+  if (editAsked || MEETING_EDIT.test(message) || isMeetingRetime(message)) {
+    let e: MeetingReply | null = null;
+    try {
+      e = await editTurn(admin, { profileId, chatId, message, ar, meetingId: editAsked && typeof lastAsk?.meeting_edit === 'string' ? lastAsk.meeting_edit : null, resend: viaWhatsApp });
+    } catch (x) {
+      console.error('meeting edit', (x as Error).message);
+      e = { reply: ar ? 'ما قدرت أعدّل الدعوة الحين، وما تغيّر شي. جرّب مرة ثانية.' : "I couldn't edit the invite right now; nothing changed. Try again.", payload: null };
+    }
+    if (e) return await saveMeetingTurn(db, profileId, chatId, message, e, viaWhatsApp);
+    if (editAsked)
+      return await saveMeetingTurn(db, profileId, chatId, message, { reply: ar ? 'ما فهمت مين تشيل أو تضيف. اكتب الاسم أو الإيميل، مثل «شيل فلان».' : 'I didn’t get who to remove or add. Type the name or the email.', payload: { meeting_ask: 'edit', meeting_edit: lastAsk?.meeting_edit ?? null } }, viaWhatsApp);
+    // not an edit after all (no waiting card here): the chat goes on as before
+    if (!isMeetingAsk(message) && !lastAsk) return 'pass';
+  }
   const { data: lines } = await db
     .from('chat_messages')
     .select('role, content, created_at')
@@ -2966,11 +2986,11 @@ async function meetingTap(
   db: Caller['db'],
   profileId: string,
   chatId: string,
-  raw: { meeting_id: string; op: string; starts_at?: string | null; confirmed?: boolean; redirect?: string | null },
+  raw: { meeting_id: string; op: string; starts_at?: string | null; confirmed?: boolean; redirect?: string | null; edit?: { remove?: unknown[]; add?: unknown[]; description?: unknown } },
   ar: boolean,
   viaWhatsApp: boolean,
 ): Promise<Response> {
-  const ops = ['send', 'times', 'retime', 'not_now', 'reschedule', 'cancel'] as const;
+  const ops = ['send', 'times', 'retime', 'not_now', 'reschedule', 'cancel', 'edit', 'edit_ask', 'options'] as const;
   const op = ops.find((o) => o === raw?.op);
   if (!raw?.meeting_id || !UUID.test(raw.meeting_id) || !op) throw new HttpError(400, 'Nothing to do');
   const admin = adminClient();
@@ -2981,6 +3001,16 @@ async function meetingTap(
     op,
     startsAt: typeof raw.starts_at === 'string' ? raw.starts_at : null,
     confirmed: raw.confirmed === true,
+    // «عدّل»: names / emails to remove and add, and the description (strings only)
+    edit:
+      raw.edit && typeof raw.edit === 'object'
+        ? {
+            remove: Array.isArray(raw.edit.remove) ? raw.edit.remove.filter((x): x is string => typeof x === 'string').slice(0, 20) : [],
+            add: Array.isArray(raw.edit.add) ? raw.edit.add.filter((x): x is string => typeof x === 'string').slice(0, 20) : [],
+            ...('description' in raw.edit ? { description: typeof raw.edit.description === 'string' ? raw.edit.description : null } : {}),
+          }
+        : undefined,
+    resend: viaWhatsApp,
     redirect: typeof raw.redirect === 'string' ? raw.redirect.slice(0, 300) : null,
     ar,
   });

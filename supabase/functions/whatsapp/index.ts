@@ -36,7 +36,7 @@ import {
   type WaButton,
   type WaRow,
 } from '../_shared/wa.ts';
-import { hhmm, namesText, whenLine } from '../_shared/meetings.ts';
+import { hhmm, waCardLines } from '../_shared/meetings.ts';
 import { planForNewOwner } from '../_shared/owner-answer.ts';
 import { choicesOnFor, needsYouList, waitingLine, foundItemIds, lateTeamLines, MAX_LIST, needsYouCards, parsePick, sendCards, toolButtons, toolCardsFor, toolListButtons, toolListIntro, toolListRows, waProfileFor, whenText, shortTitle, type Pick, type WaCard } from '../_shared/wa-actions.ts';
 import { deliverPending } from '../_shared/notify.ts';
@@ -772,6 +772,19 @@ async function handle(m: WaMessage, dry = false) {
       const c = p.meeting_change;
       await meetingAct(ar ? '✅ أكّد' : '✅ Confirm', { meeting_id: c.meeting_id, op: c.op, starts_at: c.starts_at ?? null, confirmed: true });
       no();
+    } else if (p.meeting_options) {
+      // «⋯ خيارات»: each free time is a row that moves the card there, then «مو الحين» (one pend key per row, R123)
+      const o = p.meeting_options;
+      const rows: WaRow[] = [];
+      for (const s of (o.slots ?? []) as string[])
+        rows.push({
+          id: `c:${await pend(admin, me.id, { chat: { apply_meeting: { meeting_id: o.meeting_id, op: 'retime', starts_at: s } } })}`,
+          title: `🕒 ${new Intl.DateTimeFormat(ar ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB', { timeZone: 'Asia/Riyadh', weekday: 'short' }).format(new Date(s))} ${hhmm(s)}`,
+          description: ar ? 'غيّر الوقت لهذا' : 'Change the time to this',
+        });
+      rows.push({ id: `c:${await pend(admin, me.id, { chat: { apply_meeting: { meeting_id: o.meeting_id, op: 'not_now' } } })}`, title: ar ? '✖️ مو الحين' : '✖️ Not now' });
+      if (!(o.slots ?? []).length) lines.push('', ar ? 'ما لقيت وقت فاضي للكل بالأيام الجاية. اكتب الوقت اللي تبيه، مثل «خلها 11».' : 'No time everyone is free in the next days. Type the time you want.');
+      list = { button: ar ? '⋯ خيارات' : '⋯ Options', rows };
     } else if (p.meeting_times) {
       for (const s of (p.meeting_times.slots ?? []) as string[]) {
         const day = new Intl.DateTimeFormat(ar ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB', { timeZone: 'Asia/Riyadh', weekday: 'short' }).format(new Date(s));
@@ -779,13 +792,16 @@ async function handle(m: WaMessage, dry = false) {
       }
     } else if (p.meeting) {
       const m = p.meeting;
-      const who = (m.attendees ?? []).map((a: any) => (a.kind === 'outside' ? `${a.name} (${a.email})` : a.name));
-      lines.push('', `📅 *${m.title}*`, `🕐 ${whenLine(m.starts_at, ar, m.ends_at)}`, `👥 ${namesText(who, ar)}`, ...(m.from ? [`✉️ ${ar ? 'من' : 'From'}: ${m.from}`] : []));
+      // one line per person (email, team / outside, free / busy / unseen), the description, the typo warning, and whose
+      // Google email it comes from (owner, 5 Dec 2026)
+      lines.push('', ...waCardLines(m, ar));
       if (m.status === 'sent' && m.html_link) lines.push(`📆 ${ar ? 'افتح في التقويم' : 'Open in Calendar'}: ${m.html_link}`);
       if (['proposed', 'failed', 'awaiting_permission'].includes(m.status) && !p.meeting_grant) {
         await meetingAct(ar ? '📨 أرسل الدعوة' : '📨 Send invite', { meeting_id: m.id, op: 'send' });
-        await meetingAct(ar ? '🕐 غيّر الوقت' : '🕐 Change time', { meeting_id: m.id, op: 'times' });
-        await meetingAct(ar ? '✖️ مو الحين' : '✖️ Not now', { meeting_id: m.id, op: 'not_now' });
+        // «✏️ عدّل المدعوين» → «مين تشيل أو تضيف؟»; the next message edits the same card. Three reply buttons only, so
+        // «غيّر الوقت» (the 3 free times) and «مو الحين» sit in «⋯ خيارات» (owner, 5 Dec 2026); «خلها 11» typed works too
+        await meetingAct(ar ? '✏️ عدّل المدعوين' : '✏️ Edit invitees', { meeting_id: m.id, op: 'edit_ask' });
+        await meetingAct(ar ? '⋯ خيارات' : '⋯ Options', { meeting_id: m.id, op: 'options' });
       } else if (m.status === 'sent') {
         await meetingAct(ar ? '🛑 ألغها' : '🛑 Cancel it', { meeting_id: m.id, op: 'cancel' });
         if (p.task_closed?.log_id) await act(ar ? '↩️ رجّع المهمة' : '↩️ Reopen the task', { chat: { undo_log_id: p.task_closed.log_id } });
