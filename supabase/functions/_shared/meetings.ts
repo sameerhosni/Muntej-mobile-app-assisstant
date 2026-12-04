@@ -210,6 +210,49 @@ async function readAsk(message: string, earlier: string[], team: Person[]): Prom
   return JSON.parse(out.choices?.[0]?.message?.content ?? '{}') as Ask;
 }
 
+/** the time the message itself says, read in code (R5: QA, 4 Dec 2026, the reader dropped the «5» of «الأحد 5» and the
+ *  card said 10:00): «الأحد 5», «الساعة 3:30», «بكرة 1 الظهر», «10 الصبح», "at 4pm". null when no time is said. A number
+ *  that is a date («5 ديسمبر»), a duration («ساعة», «3 أيام») or part of an email is not a time. */
+export function timeFromText(message: string): { hour: number; minute: number; am_pm_said: boolean } | null {
+  const s = message
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/\S+@\S+/g, ' ');
+  const AM = 'الصبح|الصباح|صباحا|صباحاً|الفجر|ص|am|a\\.m\\.';
+  const PM = 'الظهر|الضهر|العصر|المغرب|العشا|العشاء|مساء|مساءً|المسا|بالليل|الليل|م|pm|p\\.m\\.';
+  const LEAD = 'الساعة|الساعه|ساعة|الأحد|الاحد|الاثنين|الإثنين|الثنين|الثلاثاء|الثلاثا|الأربعاء|الاربعاء|الاربعا|الخميس|الجمعة|الجمعه|السبت|بكرة|بكره|باكر|اليوم|الحين|at|on\\s+\\w+';
+  const NOT_TIME = /^\s*(?:يناير|فبراير|مارس|أبريل|ابريل|مايو|يونيو|يوليو|أغسطس|اغسطس|سبتمبر|أكتوبر|اكتوبر|نوفمبر|ديسمبر|يوم|أيام|ايام|ساعات|ساعة|دقيقة|دقايق|دقائق|اسبوع|أسبوع|شهر|days?|hours?|minutes?|weeks?|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
+  const tries = [
+    // a time with its am / pm word: «10 الصبح», «1 الظهر», "4pm"
+    new RegExp(`(?:^|[^\\d:])(\\d{1,2})(?:[:.٫](\\d{2}))?\\s*(${AM}|${PM})(?![\\p{L}])`, 'iu'),
+    // after a day / «الساعة»: «الأحد 5», «الساعة 3:30», "at 16:00"
+    new RegExp(`(?:${LEAD})\\s+(?:الساعة\\s*|الساعه\\s*)?(\\d{1,2})(?:[:.٫](\\d{2}))?(?!\\d)`, 'iu'),
+    // a clock time anywhere: «14:30»
+    /(?:^|[^\d])(\d{1,2})[:٫](\d{2})(?!\d)/u,
+  ];
+  for (const re of tries) {
+    const m = re.exec(s);
+    if (!m) continue;
+    const after = s.slice((m.index ?? 0) + m[0].length);
+    if (NOT_TIME.test(after) && !m[3]) continue;
+    let hour = Number(m[1]);
+    const minute = m[2] ? Number(m[2]) : 0;
+    if (hour > 23 || minute > 59) continue;
+    const word = (m[3] ?? '').toLowerCase();
+    let ampm = /:/.test(m[0]) && hour >= 13;
+    if (word && new RegExp(`^(?:${PM})$`, 'i').test(word)) {
+      ampm = true;
+      // «12 الظهر» is noon; «1 الظهر» / «4 العصر» / «8 بالليل» are afternoon / evening
+      if (hour < 12) hour += 12;
+    } else if (word) {
+      ampm = true;
+      if (hour === 12) hour = 0;
+    }
+    return { hour, minute, am_pm_said: ampm };
+  }
+  return null;
+}
+
 /** the start, decided in code: «الأحد 5» with no am/pm is work hours (17:00); no time = 10:00; no day = the next
  *  work day that still has that time ahead */
 export function startOf(ask: Pick<Ask, 'date' | 'hour' | 'minute' | 'am_pm_said'>, now = Date.now()): string {
@@ -316,6 +359,10 @@ export async function meetingTurn(admin: SupabaseClient, input: TurnInput): Prom
     .eq('hidden', false);
   const team = (people ?? []) as Person[];
   const ask = await readAsk(input.message, input.earlier, team);
+  // the time the message says is read here, not trusted to the model (R5); none in this message (an email answer) =
+  // the reader's, from the earlier lines
+  const said = timeFromText(input.message);
+  if (said) Object.assign(ask, said);
   if (ask.op === 'reschedule' || ask.op === 'cancel') return await changeTurn(admin, input, ask);
   // not a meeting to put in the calendar after all («ابي اجتماعات اليوم»): the chat answers it as before
   if (ask.op !== 'create') return 'pass';

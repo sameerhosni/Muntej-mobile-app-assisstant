@@ -240,6 +240,14 @@ const ChatOutput = z.object({
 type ChatOutput = z.infer<typeof ChatOutput>;
 
 const { $schema: _ignored, ...RESPONSE_SCHEMA } = z.toJSONSchema(ChatOutput) as Record<string, unknown>;
+/** the same, without the "meeting" action: with no calendar connected the model can't pick it at all (QA, 4 Dec 2026:
+ *  it picked it anyway and the reminder task was never made) */
+const RESPONSE_SCHEMA_NO_MEETING = (() => {
+  const s = JSON.parse(JSON.stringify(RESPONSE_SCHEMA)) as { properties?: { action?: { enum?: string[] } } };
+  const act = s.properties?.action;
+  if (act?.enum) act.enum = act.enum.filter((a) => a !== 'meeting');
+  return s;
+})();
 
 // Frozen system prompt (no per-request data) so the provider can cache the prefix.
 const SYSTEM = `You are Muntej, a friendly, sharp AI task assistant for people in Saudi companies. You chat with ONE user (anyone: manager or employee; employees can manage others too). Promise: "create it and forget it" — they talk normally, you turn work into tasks, pick the right person, and follow up for them.
@@ -1218,7 +1226,7 @@ serve(async (req) => {
                 : message,
             },
           ],
-          response_format: { type: 'json_schema', json_schema: { name: 'muntej_chat', strict: true, schema: RESPONSE_SCHEMA } },
+          response_format: { type: 'json_schema', json_schema: { name: 'muntej_chat', strict: true, schema: calendarLinked ? RESPONSE_SCHEMA : RESPONSE_SCHEMA_NO_MEETING } },
         }),
       });
       if (!res.ok) {

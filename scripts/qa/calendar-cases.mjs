@@ -11,6 +11,8 @@ const riyadhDate = (ms) => new Date(ms + RIYADH).toISOString().slice(0, 10);
 const at = (date, h, m = 0) => new Date(`${date}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00+03:00`).toISOString();
 const riyadhHour = (iso) => new Date(Date.parse(iso) + RIYADH).getUTCHours();
 const riyadhDow = (iso) => new Date(Date.parse(iso) + RIYADH).getUTCDay();
+// Postgres gives timestamptz as «2026-12-06 07:00:00+00»: compare instants, never the text
+const ms = (x) => Date.parse(String(x).replace(' ', 'T').replace(/\+00$/, 'Z'));
 const q = (o) => `'${JSON.stringify(o).replace(/'/g, "''")}'::jsonb`;
 
 export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
@@ -74,7 +76,7 @@ export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
       // «غيّر الوقت» → a chip: the card moves, still unsent
       await tap(m.id, 'retime', chatId, { starts_at: m.free_slots[0] });
       const after = await row(m.id);
-      expect(after.starts_at === new Date(m.free_slots[0]).toISOString() && after.status === 'proposed', `retime left ${after.starts_at} / ${after.status}`);
+      expect(ms(after.starts_at) === ms(m.free_slots[0]) && after.status === 'proposed', `retime left ${after.starts_at} / ${after.status}`);
       return bot.content;
     });
 
@@ -179,7 +181,7 @@ export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
       const to = at(riyadhDate(Date.parse(m.starts_at)), 15);
       await tap(m.id, 'reschedule', sentChat, { starts_at: to, confirmed: true });
       const moved = await row(m.id);
-      expect(moved.starts_at === to && (await calls()).some((c) => c.op === 'patch' && c.id === m.google_event_id), `moved to ${moved.starts_at}`);
+      expect(ms(moved.starts_at) === ms(to) && (await calls()).some((c) => c.op === 'patch' && c.id === m.google_event_id), `moved to ${moved.starts_at}`);
       // by words in the chat too: «ألغ اجتماع نورة» → the confirm card
       const words = await say('ألغ اجتماع نورة', sentChat);
       const change = words.messages?.at(-1)?.payload?.meeting_change;
@@ -193,7 +195,9 @@ export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
     });
 
     await check('chat', 'Meetings: «الغ اجتماع نورة» with no sent invite is about the task: it cancels it or asks, never «ما لقيت اجتماع»', async () => {
-      // (every invite to Noura above is cancelled by now, R188: the task is named by its id and chat)
+      // its own clean state: no invite of the QA seat is still out (an earlier check that stopped half-way leaves one);
+      // kept, marked cancelled (R71). The task is named by its id and chat (R188)
+      await sql(`update public.meetings set status = 'cancelled', cancelled_at = now() where profile_id = '${QA_BOSS}' and status in ('sent', 'sending', 'proposed', 'awaiting_permission', 'failed')`);
       const title = `QA اجتماع مع نورة ${Date.now()}`;
       const [t] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status, source, due_at)
         values ('${title}', '${QA_BOSS}', '${QA_BOSS}', 'assigned', 'text', now() + interval '2 days') returning id`);
@@ -241,8 +245,8 @@ export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
       const events = [
         { id: `${tag}s_1`, recurringEventId: `${tag}s`, summary: 'Weekly sync', description: notes, organizer: partner, attendees: [me, partner], start: { dateTime: ago(50) }, end: { dateTime: ago(49) } },
         { id: `${tag}s_2`, recurringEventId: `${tag}s`, summary: 'Weekly sync', description: notes, organizer: partner, attendees: [me, partner], start: { dateTime: ago(3) }, end: { dateTime: ago(2) } },
-        { id: `${tag}p`, summary: 'Private', visibility: 'private', description: notes, organizer: { email: LABEL, self: true }, start: { dateTime: ago(5) }, end: { dateTime: ago(4) } },
-        { id: `${tag}d`, summary: 'Declined', description: notes, organizer: { email: 'x@other.example' }, attendees: [{ ...me, responseStatus: 'declined' }], start: { dateTime: ago(7) }, end: { dateTime: ago(6) } },
+        { id: `${tag}priv`, summary: 'Private', visibility: 'private', description: notes, organizer: { email: LABEL, self: true }, start: { dateTime: ago(5) }, end: { dateTime: ago(4) } },
+        { id: `${tag}decl`, summary: 'Declined', description: notes, organizer: { email: 'x@other.example' }, attendees: [{ ...me, responseStatus: 'declined' }], start: { dateTime: ago(7) }, end: { dateTime: ago(6) } },
         { id: `${tag}plain`, summary: 'Coffee', organizer: { email: 'x@other.example' }, attendees: [me], start: { dateTime: ahead(30) }, end: { dateTime: ahead(31) } },
         { id: `${tag}prep`, summary: 'Pricing review', description: agenda, organizer: partner, attendees: [me, partner], start: { dateTime: ahead(20) }, end: { dateTime: ahead(21) } },
         { id: `${tag}inv`, summary: 'Budget meeting', organizer: { email: 'saad@other.example', displayName: 'Saad Partner' }, attendees: [{ ...me, responseStatus: 'needsAction' }], start: { dateTime: ahead(50) }, end: { dateTime: ahead(51) } },
@@ -251,7 +255,8 @@ export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
       const r = await sync();
       expect(!r.error, `read failed: ${r.error}`);
       expect((await items(`cal:${tag}s:%`)).length === 1, 'the weekly repeat was read twice (or not at all)');
-      for (const x of ['p', 'd', 'plain']) expect((await items(`%${tag}${x}%`)).length === 0, `«${x}» was read`);
+      // (ids that no other fixture's id contains: «p» matched «prep»)
+      for (const x of ['priv', 'decl', 'plain']) expect((await items(`%${tag}${x}%`)).length === 0, `«${x}» was read`);
       const inv = await items(`calinv:${tag}inv`);
       expect(inv.length === 1 && inv[0].suggestions.length === 1 && inv[0].suggestions[0].state === 'new' && /Budget meeting/.test(inv[0].suggestions[0].title), `invite ${JSON.stringify(inv)}`);
       expect(!!inv[0].suggestions[0].due_at && Math.abs(Date.parse(inv[0].suggestions[0].due_at) - Date.parse(ahead(50))) < 60_000, 'not due when it starts');
