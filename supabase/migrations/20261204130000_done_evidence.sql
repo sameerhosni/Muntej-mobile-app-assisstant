@@ -415,7 +415,7 @@ returns integer
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $$
 declare
   uid uuid;
   acct uuid;
@@ -426,7 +426,7 @@ begin
   perform set_config('muntej.acting_account', acct::text, true);
   return public.undo_task_changes(p_log);
 end;
-$;
+$$;
 revoke all on function public.undo_task_changes_as(uuid, uuid) from public, anon, authenticated;
 
 -- ─── undo: the note follows it, the giver is told it came back ────────────────
