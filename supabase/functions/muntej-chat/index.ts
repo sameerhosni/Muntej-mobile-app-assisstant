@@ -40,6 +40,7 @@ import { fold, isJustAdd, isSelfAnswer, namedIn, namesOnly } from '../_shared/ow
 import { assignableIds } from '../_shared/intake-core.ts';
 import { findDoneEvidence, looksDoneWords } from '../_shared/done-evidence.ts';
 import { applyMeeting, googleConnFor, isMeetingAsk, meetingsOn, meetingTurn, type Reply as MeetingReply } from '../_shared/meetings.ts';
+import { readWhen } from '../_shared/when.ts';
 
 const Priority = z.enum(['low', 'medium', 'high', 'urgent']);
 // the proof the finished work must show (tasks.proof_required): checked before it can be sent for review
@@ -1278,17 +1279,20 @@ serve(async (req) => {
 
   // a meeting ask with no calendar connected: the reminder task as before (backlog 3.00f), even when the model only
   // talked («بجهز لك اجتماع…» with nothing made, QA 4 Dec 2026). Only this case, nothing else (R189)
+  let noCalReminder: string | null = null;
   if (connectCalendar && parsed.action === 'none' && !parsed.candidates.length && !parsed.brief?.rows.length) {
     const what = message.trim().replace(/^(لو سمحت\s+)?(حط|حطي|رتب|رتّب|سو|سوّ|سوي|احجز|ضيف|اضف|أضف|set up|schedule|book|arrange)\s+(لي\s+)?/i, '').slice(0, 90);
     const ar = parsed.language === 'ar' || /[؀-ۿ]/.test(message);
+    // the day and time he said («بكرة 10») are the task's due time, read from his words (R5)
+    const due = await readWhen(message).catch(() => null);
     parsed.action = 'create';
     parsed.task = {
       title: ar ? `ترتيب ${what}` : `Arrange ${what}`,
-      owner_id: profileId, owner_reason: null, helper_id: null, helper_reason: null, due_at: null,
+      owner_id: profileId, owner_reason: null, helper_id: null, helper_reason: null, due_at: due,
       priority: 'medium', goal: null, definition_of_done: null, budget: null, workspace_id: null, objective_id: null,
       also_for_ids: [], each: [], estimate_hours: null, proof: 'none',
     };
-    parsed.reply = ar ? `سجلت لك مهمة «ترتيب ${what}». اربط تقويمك وأرسل الدعوة أنا بنفسي.` : `I added a task «Arrange ${what}». Connect your calendar and I'll send the invite myself.`;
+    noCalReminder = ar ? `سجلت لك مهمة «ترتيب ${what}». اربط تقويمك وأرسل الدعوة أنا بنفسي.` : `I added a task «Arrange ${what}». Connect your calendar and I'll send the invite myself.`;
   }
 
   // ── act ──
@@ -2617,6 +2621,8 @@ serve(async (req) => {
 
   // a meeting asked for with no Google Calendar connected: the reminder as before, and the one tap to connect it
   if (connectCalendar) payload = { ...(payload ?? {}), connect_calendar: true };
+  // the server's own reminder: its words only once the task really exists (a duplicate / which-person card keeps its own reply, R1)
+  if (noCalReminder && action === 'created' && taskId) parsed.reply = noCalReminder;
 
   // ── save both messages (user first, so ordering is stable) ──
   // a Confirm tap / card choice has no user message of its own

@@ -224,6 +224,9 @@ export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
         expect(bot?.payload?.connect_calendar === true, `no connect button: ${JSON.stringify(bot?.payload)}`);
         if (bot?.task_id) tasks.push(bot.task_id);
         expect(!!bot?.task_id, `no reminder task: «${bot?.content}»`);
+        // «بكرة 10» is its due time: tomorrow 10:00 Riyadh, never no date (reviewer, 4 Dec)
+        const [t] = await sql(`select to_char(due_at at time zone 'Asia/Riyadh', 'YYYY-MM-DD HH24:MI') as due, to_char((now() at time zone 'Asia/Riyadh') + interval '1 day', 'YYYY-MM-DD') as tomorrow from public.tasks where id = '${bot.task_id}'`);
+        expect(t?.due === `${t?.tomorrow} 10:00`, `due ${t?.due}, expected ${t?.tomorrow} 10:00`);
         return bot.content;
       } finally {
         await sql(`update public.connections set status = 'connected' where id = '${conn.id}'`);
