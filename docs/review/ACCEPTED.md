@@ -66,3 +66,4 @@ Line format: ``- `<commit>` · <date> · ACCEPT · <what was reviewed>``
 - `936f310` · 2026-12-04 · ACCEPT · QA: inbox chat lines and the meeting header dated from now (fixed November dates had aged into stale asks). R190. 2 passes: 1 finding fixed.
 - `02eaf47` · 2026-12-04 · ACCEPT · Google Calendar both ways (meeting card sent after the tap, clashes and free times, change/cancel, invites/prep/notes in, reading fixes) + «✓ يبان إنها خلصت» note (option B). R191–R194. 4 passes: 10 + 1 + 1 findings fixed.
 - `a82c776` · 2026-12-04 · ACCEPT · Calendar QA failures after deploy: the meeting time read in code («الأحد 5» → 17:00), no meeting action without a calendar; 4 check fixes (instants, clean start, fixture ids). 1 pass.
+- `58c83af` · 2026-12-04 · ACCEPT · No-calendar meeting ask: the reminder task is made by the server when the model only talked, with the asked day and time, and its reply only once the task exists. R195. 2 passes.
