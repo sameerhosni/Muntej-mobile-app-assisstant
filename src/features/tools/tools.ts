@@ -41,7 +41,7 @@ export const TOOLS: Tool[] = [
   { key: 'meet', sources: ['meet', 'meeting'], provider: 'google', part: 'meet', letter: 'M', bg: 'greenTint', fg: colors.green },
   { key: 'google_chat', sources: ['google_chat'], provider: 'google', part: 'chat', letter: 'C', bg: 'greenTint', fg: colors.green },
   { key: 'calendar', sources: ['calendar'], provider: 'google', part: 'calendar', letter: 'C', bg: 'primaryTint', fg: colors.primary },
-  { key: 'microsoft', sources: ['outlook', 'teams'], provider: 'microsoft', letter: 'M', bg: 'primaryTint', fg: colors.primary },
+  { key: 'microsoft', sources: ['outlook', 'teams', 'outlook_calendar'], provider: 'microsoft', letter: 'M', bg: 'primaryTint', fg: colors.primary },
   { key: 'slack', sources: ['slack'], provider: 'slack', letter: 'S', bg: 'purpleTint', fg: colors.purple },
   { key: 'jira', sources: ['jira'], provider: 'jira', letter: 'J', bg: 'primaryTint', fg: colors.primary },
   { key: 'clickup', sources: ['clickup'], provider: 'clickup', letter: 'C', bg: 'purpleTint', fg: colors.purple },
@@ -61,6 +61,7 @@ export function toolForConnection(c: Connection): ToolKey {
   const cur = (c.cursor ?? {}) as Record<string, unknown>;
   if (cur.meet_error || cur.tx_error) return 'meet';
   if (cur.chat_error) return 'google_chat';
+  if (cur.calendar_error) return 'calendar';
   return 'gmail';
 }
 
@@ -78,6 +79,8 @@ export function problemOf(tool: Tool, conns: Connection[]): string | null {
     if (tool.part === 'meet' && typeof cur.meet_error === 'string') return cur.meet_error;
     if (tool.part === 'meet' && typeof cur.tx_error === 'string') return cur.tx_error;
     if (tool.part === 'chat' && typeof cur.chat_error === 'string') return cur.chat_error;
+    // the calendar read failed (its own line since 3.00f; it used to fail silently)
+    if ((tool.part === 'calendar' || tool.key === 'microsoft') && typeof cur.calendar_error === 'string' && cur.calendar_error) return cur.calendar_error;
   }
   return null;
 }

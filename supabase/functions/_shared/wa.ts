@@ -93,6 +93,13 @@ export const waButtons = (phone: string, body: string, buttons: WaButton[], foot
     },
   });
 
+/** one button that opens a link (a CTA URL message; the label ≤ 20 characters) */
+export const waCta = (phone: string, body: string, label: string, url: string) =>
+  send(phone, {
+    type: 'interactive',
+    interactive: { type: 'cta_url', body: { text: body.slice(0, 1024) }, action: { name: 'cta_url', parameters: { display_text: label.slice(0, 20), url } } },
+  });
+
 /** a "choose one" list (up to 10 rows; title ≤ 24, description ≤ 72) behind one button */
 export const waList = (phone: string, body: string, button: string, rows: WaRow[], footer?: string) =>
   send(phone, {

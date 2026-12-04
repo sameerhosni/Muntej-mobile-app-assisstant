@@ -8,6 +8,7 @@
 //   Teams     chat messages that @mention you
 //   Calendar  meetings that just ended and have notes / an agenda in the invite
 import { tokenRequest, type Fetched, type Provider, type Tokens } from '../connections.ts';
+import { hashText } from '../gcal.ts';
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const SCOPES = 'offline_access openid profile email User.Read Mail.Read Chat.Read Calendars.Read';
@@ -56,8 +57,12 @@ type ChatMsg = {
 };
 type Event = {
   id: string;
+  seriesMasterId?: string | null;
+  sensitivity?: string;
   subject: string | null;
   organizer?: { emailAddress?: { name?: string } };
+  attendees?: { emailAddress?: { name?: string; address?: string }; status?: { response?: string } }[];
+  responseStatus?: { response?: string };
   body?: { content?: string };
   end?: { dateTime?: string };
 };
@@ -201,32 +206,63 @@ export const microsoft: Provider = {
       console.warn('teams', (e as Error).message);
     }
 
-    // Calendar: meetings that ended since the last check and carry notes / an agenda
+    // Calendar: meetings that ended since the last check and carry notes / an agenda. A failed read is kept on the
+    // connection (calendar_error → problemOf / the tool page), cleared on the next read that works (as on Google)
+    let calendarError: string | null = null;
     try {
       const events = await graph<{ value: Event[] }>(
         t,
-        `/me/calendarView?startDateTime=${encodeURIComponent(new Date(Date.parse(since) - 8 * 3_600_000).toISOString())}&endDateTime=${encodeURIComponent(now.toISOString())}&$select=id,subject,organizer,body,end&$top=20`,
+        `/me/calendarView?startDateTime=${encodeURIComponent(new Date(Date.parse(since) - 8 * 3_600_000).toISOString())}&endDateTime=${encodeURIComponent(now.toISOString())}&$select=id,seriesMasterId,sensitivity,subject,organizer,attendees,responseStatus,body,end&$top=20`,
         textBody,
       );
+      const seen = new Set<string>();
       for (const ev of events.value) {
+        // private meetings and ones the person declined are not read (as on Google)
+        if (ev.sensitivity === 'private' || ev.sensitivity === 'confidential' || ev.responseStatus?.response === 'declined') continue;
         const end = ev.end?.dateTime ? Date.parse(`${ev.end.dateTime}Z`) : NaN;
         if (Number.isNaN(end) || end < Date.parse(since) || end > now.getTime()) continue;
         const notes = plain(ev.body?.content ?? '');
-        if (notes.length < 80) continue; // an empty invite has nothing to act on
+        const invitedNames = (ev.attendees ?? []).map((a) => a.emailAddress?.name || a.emailAddress?.address || '').filter(Boolean).slice(0, 30);
+        if (notes.length < 80) {
+          // no notes: never a task, but it took place, so the task to hold it hears so (findMeetingHeld): once per instance
+          const held = `ocalheld:${ev.id}`;
+          if (!seen.has(held)) {
+            seen.add(held);
+            items.push({
+              externalId: held,
+              source: 'outlook_calendar',
+              text: [`Meeting: ${ev.subject ?? ''}`, `Organiser: ${ev.organizer?.emailAddress?.name ?? ''}`, ...(invitedNames.length ? [`Invited: ${invitedNames.join(', ')}`] : [])].join('\n'),
+              sender: ev.organizer?.emailAddress?.name,
+              subject: ev.subject,
+              receivedAt: new Date(end).toISOString(),
+              heldOnly: true,
+            });
+          }
+          continue;
+        }
+        // a weekly repeat with the same notes is read once (series id + the notes)
+        const key = `ocal:${ev.seriesMasterId ?? ev.id}:${hashText(notes)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const invited = (ev.attendees ?? []).map((a) => a.emailAddress?.name || a.emailAddress?.address || '').filter(Boolean).slice(0, 30);
         items.push({
-          externalId: ev.id,
-          source: 'calendar',
-          text: `Meeting: ${ev.subject ?? ''}\nOrganizer: ${ev.organizer?.emailAddress?.name ?? ''}\n\n${notes}`.slice(0, 8000),
+          externalId: key,
+          // its own source: the Google Calendar tile never shows Outlook meetings
+          source: 'outlook_calendar',
+          // Organiser / Invited: the lines intake-core's meetingPeople() reads (work only for people in the meeting)
+          text: [`Meeting: ${ev.subject ?? ''}`, `Organiser: ${ev.organizer?.emailAddress?.name ?? ''}`, ...(invited.length ? [`Invited: ${invited.join(', ')}`] : []), '', 'Notes:', notes].join('\n').slice(0, 8000),
           sender: ev.organizer?.emailAddress?.name,
           subject: ev.subject,
           receivedAt: new Date(end).toISOString(),
         });
       }
     } catch (e) {
-      console.warn('calendar', (e as Error).message);
+      if ((e as Error).message === 'Sign in again') throw e;
+      calendarError = (e as Error).message.slice(0, 200);
+      console.warn('calendar', calendarError);
     }
 
     // a little overlap: the same message is never read twice (external id), so nothing slips between runs
-    return { items, cursor: { ...cursor, me_id: meId, since: new Date(now.getTime() - 2 * 60_000).toISOString() } };
+    return { items, cursor: { ...cursor, me_id: meId, calendar_error: calendarError, since: new Date(now.getTime() - 2 * 60_000).toISOString() } };
   },
 };

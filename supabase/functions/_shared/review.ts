@@ -7,6 +7,7 @@ import { z } from 'npm:zod@4.6.7';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { requireEnv } from './http.ts';
 import type { IngestInput, Suggestion } from './intake-core.ts';
+import { evidenceOn, quoteIn } from './done-evidence.ts';
 
 const Review = z.object({
   decisions: z.array(
@@ -17,6 +18,10 @@ const Review = z.object({
         .enum(['keep', 'not_a_request', 'not_for_you', 'your_own_update', 'already_done', 'stale', 'duplicate', 'like_ignored'])
         .describe('keep, or why it is dropped'),
       note: z.string().describe('one short line, in the message language'),
+      done_quote: z
+        .string()
+        .describe('already_done only: the exact words of the later line that show it finished, copied character for character from the message (max 160); else empty'),
+      done_by: z.string().describe('already_done only: who wrote those words, as the message names them; else empty'),
     }),
   ),
   merged: z
@@ -118,7 +123,25 @@ export async function review(admin: SupabaseClient, input: IngestInput, body: st
     if (m.description) list[first].description = m.description;
     for (const i of rest) drop(list[i], 'duplicate', 'merged');
   }
-  for (const d of parsed.data.decisions) if (!d.keep && list[d.index]) drop(list[d.index], d.reason, d.note);
+  // «✓ يبان إنها خلصت» (owner, 4 Dec 2026, testers first): already-done work is no longer hidden. It stays on the list
+  // with the words that show it finished, and asks «سجّلها خلصت ✓» / «لا، أضفها» / «تجاهل». Only with a quote that is
+  // really in the message (R5); without one it is dropped as before
+  const shows = parsed.data.decisions.some((d) => !d.keep && d.reason === 'already_done') && (await evidenceOn(admin, input.profileId));
+  for (const d of parsed.data.decisions) {
+    const x = list[d.index];
+    if (d.keep || !x) continue;
+    if (shows && d.reason === 'already_done' && x.state === 'new' && quoteIn(body, d.done_quote)) {
+      x.looks_done = {
+        quote: d.done_quote.trim().slice(0, 200),
+        by: d.done_by.trim() || input.sender || null,
+        at: input.receivedAt ?? now.toISOString(),
+        source: input.source,
+      };
+      counts.looks_done = (counts.looks_done ?? 0) + 1;
+      continue;
+    }
+    drop(x, d.reason, d.note);
+  }
   const kept = list.filter((x) => x.state === 'new').length;
   const why = Object.entries(counts)
     .map(([k, v]) => `${v} ${k}`)

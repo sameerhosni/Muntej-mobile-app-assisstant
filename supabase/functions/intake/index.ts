@@ -68,8 +68,9 @@ serve(async (req) => {
       const text = String(body.text ?? '');
       // read it as if it came from one of the caller's own connected accounts (QA, and "read this mail again"): only
       // their own connection, and only mail / chat
+      // (Outlook mail, Teams and an ended calendar meeting too: the same reading the sync job does — owner, 4 Dec 2026)
       const viaConn =
-        typeof body.connection_id === 'string' && (body.source === 'gmail' || body.source === 'google_chat')
+        typeof body.connection_id === 'string' && ['gmail', 'google_chat', 'outlook', 'teams', 'calendar', 'outlook_calendar'].includes(String(body.source))
           ? (await admin.from('connections').select('id').eq('id', body.connection_id).eq('profile_id', profileId).maybeSingle()).data
           : null;
       const source = viaConn ? (body.source as string) : body.source === 'share' || body.source === 'meeting' ? body.source : 'paste';
@@ -92,8 +93,11 @@ serve(async (req) => {
           connectionId: viaConn?.id ?? null,
           // the tool's conversation id (a thread / space), only with the caller's own connection
           conversation: viaConn && typeof body.conversation === 'string' ? body.conversation.slice(0, 200) : null,
+          // when it was sent / when the meeting ended (only a past time, from the caller's own connection)
+          receivedAt:
+            viaConn && typeof body.received_at === 'string' && Date.parse(body.received_at) <= Date.now() ? new Date(Date.parse(body.received_at)).toISOString() : null,
           // mail waits for an OK, as the Gmail reader does (a hand-off to a teammate still goes by itself)
-          confirmFirst: source === 'gmail',
+          confirmFirst: source === 'gmail' || source === 'outlook',
         }),
       );
     }
@@ -123,7 +127,8 @@ serve(async (req) => {
     case 'accept_all': {
       const item = await loadItem(admin, profileId, body.id);
       for (const s of item.suggestions) {
-        if (s.state !== 'new' || s.duplicate_of) continue;
+        // (one that looks finished waits for its own answer: «سجّلها خلصت ✓» / «لا، أضفها» — owner, 4 Dec 2026)
+        if (s.state !== 'new' || s.duplicate_of || s.looks_done) continue;
         s.task_id = await createFromSuggestion(admin, profileId, item, s, create);
         s.state = 'accepted';
         await linkToTool(admin, profileId, item, s.task_id);
@@ -155,10 +160,12 @@ serve(async (req) => {
 
     // «خلصتها قبل» (owner, 11 Nov): on the record as done, nothing to follow up
     case 'done_before': {
-      await choicesOn();
       const item = await loadItem(admin, profileId, body.id);
       const s = item.suggestions[Number(body.index)];
       if (!s || s.state !== 'new') throw new HttpError(409, 'Already handled');
+      // «سجّلها خلصت ✓» under «✓ يبان إنها خلصت» is for whoever sees the note (owner, 4 Dec 2026); the plain choice
+      // stays testers first
+      if (!s.looks_done) await choicesOn();
       // closed the normal way, as them (set_task_status)
       await doneBefore(admin, profileId, item, s, create, async (taskId) => {
         const { data, error } = await db.rpc('set_task_status', { p_task: taskId, p_status: 'done' });
@@ -187,10 +194,11 @@ serve(async (req) => {
 
     // «رجّعها» after Add or «خلصتها قبل»: only what that tap did, in the last 5 minutes, untouched since
     case 'undo_found': {
-      await choicesOn();
       const item = await loadItem(admin, profileId, body.id);
       const s = item.suggestions[Number(body.index)];
       if (!s || s.state !== 'accepted' || !s.task_id) throw new HttpError(409, 'Nothing to undo');
+      // the undo of «سجّلها خلصت ✓» goes with it (owner, 4 Dec 2026)
+      if (!s.looks_done) await choicesOn();
       const { error } = await db.rpc('undo_found_task', { p_task: s.task_id });
       if (error) throw new HttpError(409, /moved_on/.test(error.message) ? 'moved_on' : error.message);
       s.state = 'new';

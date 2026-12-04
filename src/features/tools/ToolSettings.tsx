@@ -9,6 +9,7 @@ import { useConnectionActions, useConnections, type Connection, type ProviderId,
 import { CONN_NS } from '@/features/sources/connStrings';
 import { useFeatureOn } from '@/lib/useFeatureOn';
 import { errorText } from '@/lib/errors';
+import { TourTarget } from '@/features/walkthrough/TourTarget';
 
 export const GOOGLE_PARTS = ['gmail', 'calendar', 'meet', 'chat'] as const;
 export type GooglePart = (typeof GOOGLE_PARTS)[number];
@@ -258,11 +259,42 @@ export function GoogleParts({ onNote, part: only }: { onNote: (n: { tone: 'green
                 )}
               </View>
               {part === 'meet' && allowed && c.features?.meet !== false && <MeetWhy c={c} onAllow={() => actions.connect('google').catch(() => {})} />}
+              {part === 'calendar' && c.features?.calendar !== false && <CalendarSend c={c} />}
               </View>
             );
           })}
         </View>
       ))}
+    </View>
+  );
+}
+
+/** the calendar's two ears (owner-approved picture «الخيار أ», backlog 3.00f): a failed read in plain words, and whether
+ *  Muntej may send invites for this account (asked on the first «أرسل الدعوة», never here; testers first) */
+function CalendarSend({ c }: { c: Connection }) {
+  const { t } = useScreenT(CONN_NS);
+  const on = useFeatureOn('calendar_meetings');
+  const cur = (c.cursor ?? {}) as { calendar_error?: string | null; cal_write_ok?: boolean };
+  return (
+    <View style={{ gap: 4, paddingBottom: spacing.xs }}>
+      {!!cur.calendar_error && (
+        <AppText variant="caption" color="red">
+          {t('calError', { error: cur.calendar_error })}
+        </AppText>
+      )}
+      {on && (
+        <TourTarget id="tool.calendar.send">
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 52 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <AppText weight="bold">{t('calSend')}</AppText>
+              <AppText variant="caption" color="textMuted">
+                {cur.cal_write_ok === true ? t('calSendHint') : t('calSendAsk')}
+              </AppText>
+            </View>
+            <Toggle value={cur.cal_write_ok === true} onValueChange={() => {}} disabled accessibilityLabel={t('calSend')} />
+          </View>
+        </TourTarget>
+      )}
     </View>
   );
 }

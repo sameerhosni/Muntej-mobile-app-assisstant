@@ -30,7 +30,8 @@ export type Suggestion = {
   confidence: number;
   quote: string;
   duplicate_of: { id: string; title: string } | null;
-  /** filtered: Saree3's own check dropped it (stale, already done, your own update…): never shown */
+  /** filtered: Saree3's own check dropped it (stale, your own update…): never shown. Already done is shown with
+   *  looks_done instead (owner, 4 Dec 2026) */
   /** requested: sent to your manager to decide (someone you can't give work to directly, owner 11 Nov) */
   state: 'new' | 'accepted' | 'ignored' | 'filtered' | 'requested';
   request_id?: string;
@@ -45,6 +46,8 @@ export type Suggestion = {
   done_before?: boolean;
   /** how it closed: 'done', or 'submitted' (gone to the manager to approve) */
   done_status?: string;
+  /** «✓ يبان إنها خلصت» (owner, 4 Dec 2026): a later line shows it finished; the words, who, when and where */
+  looks_done?: { quote: string; by: string | null; at: string | null; source: string } | null;
 };
 
 /** a found task's new choices (already done, a date in Edit, «رجّعها»): testers first (feature found_task_choices) */

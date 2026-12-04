@@ -40,6 +40,8 @@ export const CORE = [
   // chat
   'One task for each person, each in their field',
   '“Update Saad’s task” changes it, no duplicate',
+  // meetings in Google Calendar (backlog 3.00f): nothing is sent before the tap
+  'Meetings: «حط اجتماع مع نورة الأحد 5» makes one invite card*',
   // invites and requests
   // (its setup: the invitation and the login it reads — reviewer, 11 Nov: a core check never reads non-core state)
   'Sending the invitation doesn’t make them active',
@@ -63,18 +65,27 @@ export const CORE = [
   'Open /18-alerts',
   'Open /settings',
   '«يحتاجك» holds everything waiting on you*',
+  // «✓ يبان إنها خلصت» (owner, 4 Dec 2026): never closed on a guess, proof and review hold, «لا، باقية» is final
+  'A later email «أرسلته» raises one note on the task*',
+  '«قفّلها» on a task Faisal does for Ahmed goes to Ahmed’s review with the words',
+  'A task that needs proof never closes from the note*',
+  '«لا، باقية» keeps it open, and the same message never raises it again',
 ];
 
 /** every QA area (a change nothing below explains selects all of them) */
-export const ALL_AREAS = ['code', 'server', 'whatsapp', 'tasks', 'translation', 'hindi', 'invites', 'testing', 'team', 'rules', 'inbox', 'chat', 'numbers', 'ai', 'review', 'deletion', 'delivery', 'emails', 'screens', 'flows', 'dates', 'activity', 'late', 'chats'];
+export const ALL_AREAS = ['code', 'server', 'whatsapp', 'tasks', 'translation', 'hindi', 'invites', 'testing', 'team', 'rules', 'inbox', 'chat', 'numbers', 'ai', 'review', 'deletion', 'delivery', 'emails', 'screens', 'flows', 'dates', 'activity', 'late', 'chats', 'evidence'];
 const SERVER_AREAS = ALL_AREAS.filter((a) => !['screens', 'flows', 'hindi'].includes(a));
 
 /** which files belong to which QA areas: a change there runs the area's other checks too */
 export const AREA_PATHS = [
   [/^supabase\/functions\/(whatsapp|_shared\/wa|_shared\/notify|_shared\/push)/, ['whatsapp', 'delivery', 'invites', 'late', 'chats']],
   [/^supabase\/functions\/_shared\/late-now/, ['late', 'server', 'whatsapp']],
+  // «✓ يبان إنها خلصت»: the readers that raise notes, the places that show and answer them
+  [/^(supabase\/functions\/(_shared\/(done-evidence|intake-core|review|notify|wa-actions)|intake|whatsapp|muntej-chat|daily-summary)|src\/features\/(done-evidence|incoming|tasks\/NeedsYou))/, ['evidence']],
   [/^supabase\/functions\/(intake|connect|sync-sources|public-api|_shared\/(intake-core|connections|providers|review))/, ['inbox', 'team']],
   [/^supabase\/functions\/(muntej-chat|parse-task|_shared\/(chat|owner-answer))/, ['chat', 'numbers', 'chats', 'whatsapp']],
+  // meetings in Google Calendar (backlog 3.00f): the chat card, its WhatsApp buttons and the calendar reading
+  [/^(supabase\/functions\/_shared\/(meetings|gcal)\.ts|scripts\/qa\/calendar-cases\.mjs)$/, ['chat', 'inbox', 'whatsapp']],
   [/^supabase\/functions\/(translate|localize|_shared\/(localize|task-text))/, ['translation', 'hindi']],
   [/^supabase\/functions\/(daily-summary|send-followups|team-alerts|autopilot)/, ['server', 'numbers', 'delivery', 'emails', 'late']],
   [/^supabase\/functions\/(invite|phone-auth|admin-login|delete-account)/, ['invites', 'deletion']],

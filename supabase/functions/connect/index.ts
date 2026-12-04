@@ -9,6 +9,9 @@
 //   POST { action: 'sync', provider }                 → (older apps) check that tool right now and wait for the whole read
 //   POST { action: 'targets', provider }              → lists / projects tasks can be sent to
 //   POST { action: 'settings', provider, import_on?, export_on?, export_target? } → the two switches + where tasks go
+//   GET  /connect/grant?s=…                           → (meetings, backlog 3.00f) Google's page asking only for
+//                                                       calendar.events on the first «أرسل الدعوة»; the callback checks
+//                                                       it was really ticked and sends the meeting that waited for it
 import { getCaller, HttpError, json, serve } from '../_shared/http.ts';
 import { adminClient } from '../_shared/push.ts';
 import {
@@ -40,6 +43,34 @@ async function waitForRead(admin: ReturnType<typeof adminClient>, connId: string
   return { read: 0, tasks: 0, sent: 0, closedHere: 0, closedThere: 0, updated: 0 };
 }
 import { directoryAuthorizeUrl, directoryConfigured, directoryDraft, isDirectory } from '../_shared/directory.ts';
+import { canWrite, WRITE_SCOPE } from '../_shared/gcal.ts';
+import { sendAfterGrant } from '../_shared/meetings.ts';
+
+/** the "send invites" permission (calendar.events) link waits longer than a sign-in: it can sit in WhatsApp a while */
+const GRANT_TTL_MS = 30 * 60_000;
+/** a plain page (Supabase serves function pages as text): where a WhatsApp tap on «اسمح بالإرسال» ends */
+const plainPage = (line: string) => new Response(`${line}\n\nارجع لمنتج أو للواتساب. · Go back to Muntej or WhatsApp.`, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+
+/** GET /connect/grant?s=… → Google's page asking only for calendar.events, for the account the meeting goes out from */
+async function grant(req: Request): Promise<Response> {
+  const admin = adminClient();
+  const s = new URL(req.url).searchParams.get('s') ?? '';
+  const { data: st } = await admin.from('oauth_states').select('*').eq('state', s).eq('purpose', 'cal_grant').maybeSingle();
+  if (!st || Date.now() - Date.parse(st.created_at as string) > GRANT_TTL_MS)
+    return plainPage('هالرابط انتهى. اضغط «أرسل الدعوة» مرة ثانية. · This link expired: tap Send invite again.');
+  const { data: conn } = await admin.from('connections').select('account_label').eq('id', st.connection_id).maybeSingle();
+  const google = PROVIDERS.google!;
+  return Response.redirect(
+    google.authorizeUrl({
+      state: s,
+      redirectUri: CALLBACK_URL,
+      challenge: await challengeOf(st.verifier as string),
+      extraScopes: [WRITE_SCOPE],
+      loginHint: (conn?.account_label as string | null) ?? undefined,
+    }),
+    302,
+  );
+}
 
 const STATE_TTL_MS = 10 * 60_000;
 /** only back into the app (deep link / Expo Go / the local web preview): never an open redirect */
@@ -67,7 +98,10 @@ async function callback(req: Request): Promise<Response> {
   const { data: st } = await admin.from('oauth_states').select('*').eq('state', state).maybeSingle();
   if (!st) return new Response('This sign-in link expired. Go back to Muntej and tap Connect again.', { status: 400 });
   await admin.from('oauth_states').delete().eq('state', state);
-  const back = (params: Record<string, string>) => Response.redirect(withParams(st.redirect as string, params), 302);
+  // the "send invites" permission asked from WhatsApp has no app to go back to: a plain page says what happened
+  const back = (params: Record<string, string>, line?: string) =>
+    st.redirect === 'page:' ? plainPage(line ?? (params.error ? 'ما تم. جرّب مرة ثانية. · That didn’t work, try again.' : '✓')) : Response.redirect(withParams(st.redirect as string, params), 302);
+  if (st.purpose === 'cal_grant') return await calGrant(admin, st, url, back);
   // a one-time look at the company directory (Build your team → Connect your system): a team draft, no connection kept
   if (isDirectory(st.provider as string)) {
     if (Date.now() - Date.parse(st.created_at as string) > STATE_TTL_MS) return back({ error: 'expired' });
@@ -104,6 +138,15 @@ async function callback(req: Request): Promise<Response> {
       const again = (mine ?? []).some((c) => c.provider === st.provider && c.account_label === account.label);
       if (!again && (mine ?? []).length >= MAX_EMAIL_ACCOUNTS) return back({ error: 'limit' });
     }
+    // signing in again keeps what the reads remember (since, what was done …): the new sign-in's facts go on top
+    // (it used to replace the whole cursor, so every re-sign-in read everything again)
+    const { data: old } = await admin
+      .from('connections')
+      .select('cursor')
+      .eq('profile_id', st.profile_id)
+      .eq('provider', st.provider)
+      .eq('account_label', account.label)
+      .maybeSingle();
     const { data: conn, error } = await admin
       .from('connections')
       .upsert(
@@ -113,7 +156,7 @@ async function callback(req: Request): Promise<Response> {
           status: 'connected',
           account_label: account.label,
           last_error: null,
-          cursor: account.cursor ?? {},
+          cursor: { ...((old?.cursor as Record<string, unknown> | null) ?? {}), ...(account.cursor ?? {}) },
           updated_at: new Date().toISOString(),
         },
         { onConflict: 'profile_id,provider,account_label' },
@@ -138,8 +181,58 @@ async function callback(req: Request): Promise<Response> {
   }
 }
 
+/** back from Google's "allow sending invites" page: keep the new tokens only for the same account, check the box was
+ *  really ticked (people can untick it), then send the meeting that waited for it (his tap was the consent) */
+async function calGrant(
+  admin: ReturnType<typeof adminClient>,
+  st: Record<string, unknown>,
+  url: URL,
+  back: (params: Record<string, string>, line?: string) => Response,
+): Promise<Response> {
+  if (Date.now() - Date.parse(st.created_at as string) > GRANT_TTL_MS) return back({ error: 'expired' }, 'هالرابط انتهى. اضغط «أرسل الدعوة» مرة ثانية. · This link expired: tap Send invite again.');
+  const code = url.searchParams.get('code');
+  if (!code) return back({ error: url.searchParams.get('error') ?? 'cancelled' }, 'ما انرسلت الدعوة: ما وصلني الإذن. · Not sent: the permission wasn’t given.');
+  const { data: conn } = await admin.from('connections').select('id, account_label, cursor, profile_id').eq('id', st.connection_id).maybeSingle();
+  if (!conn || conn.profile_id !== st.profile_id) return back({ error: 'failed' });
+  try {
+    const google = PROVIDERS.google!;
+    const tokens = await google.exchange({ code, redirectUri: CALLBACK_URL, verifier: st.verifier as string });
+    const account = await google.account(tokens);
+    // another Google account picked on Google's page: nothing is changed on this one
+    if (account.label !== conn.account_label)
+      return back({ error: 'other_account' }, `اخترت حساب ثاني. اسمح من ${conn.account_label}. · Pick ${conn.account_label} on Google's page.`);
+    await admin.from('connection_secrets').upsert({ connection_id: conn.id, data: await seal(tokens), updated_at: new Date().toISOString() });
+    const ok = canWrite(tokens.scope);
+    await admin
+      .from('connections')
+      .update({ cursor: { ...((conn.cursor as Record<string, unknown> | null) ?? {}), ...(account.cursor ?? {}), cal_write_ok: ok }, status: 'connected', last_error: null, updated_at: new Date().toISOString() })
+      .eq('id', conn.id);
+    await admin.from('activity_log').insert({
+      actor_type: 'user',
+      actor_id: st.profile_id,
+      subject_id: st.profile_id,
+      action: ok ? 'calendar_send_allowed' : 'calendar_send_refused',
+      summary: ok ? `Allowed Muntej to send meeting invites from ${conn.account_label}` : `Didn't allow sending invites from ${conn.account_label} (the box was unticked)`,
+      summary_ar: ok ? `سمح لمنتج يرسل دعوات الاجتماعات من ${conn.account_label}` : `ما سمح بإرسال الدعوات من ${conn.account_label} (الخانة ما انختارت)`,
+      undoable: false,
+    });
+    // the box unticked on Google's page: say so, send nothing
+    if (!ok)
+      return back(
+        { error: 'scope' },
+        'ما انرسلت الدعوة: خانة «التقويم» ما انختارت في صفحة قوقل. اضغط «أرسل الدعوة» مرة ثانية واتركها مختارة. · Not sent: the Calendar box was unticked.',
+      );
+    const line = st.meeting_id ? await sendAfterGrant(admin, st.meeting_id as string, st.profile_id as string) : null;
+    return back({ calendar: 'allowed' }, line ?? '✓ صار عندي إذن الإرسال. · Sending is allowed.');
+  } catch (e) {
+    console.error('calendar grant failed', (e as Error).message);
+    return back({ error: 'failed' });
+  }
+}
+
 serve(async (req) => {
   if (req.method === 'GET' && new URL(req.url).pathname.endsWith('/callback')) return callback(req);
+  if (req.method === 'GET' && new URL(req.url).pathname.endsWith('/grant')) return grant(req);
   if (req.method !== 'POST') throw new HttpError(405, 'POST only');
   const body = (await req.json().catch(() => ({}))) as { action?: string; provider?: ProviderId; redirect?: string; id?: string };
   const { profileId } = await getCaller(req);

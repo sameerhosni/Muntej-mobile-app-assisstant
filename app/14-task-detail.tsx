@@ -41,6 +41,7 @@ import { SHOW_REWARDS } from '@/features/rewards/visibility';
 import { NS } from '@/features/task-detail/strings';
 import { DetailAnswer, useAnswersOn, type What as AnswerWhat } from '@/features/task-detail/DetailAnswer';
 import { WhenFinished } from '@/features/task-detail/WhenFinished';
+import { TaskDoneNote } from '@/features/done-evidence/DoneNote';
 
 type CheckKey = 'owner' | 'due' | 'doneDef' | 'budget';
 type SubVM = { id: string; name: string; who: string; done: boolean };
@@ -324,6 +325,8 @@ export default function TaskDetailScreen() {
           {live && d && <FromToRow task={d} me={me.data} team={team.data ?? []} />}
           {/* when it's finished: I review it / closes by itself (Nouran, 11 Nov) */}
           {live && d && <WhenFinished task={d} me={me.data ?? undefined} team={team.data ?? []} />}
+          {/* «✓ يبان إنها خلصت»: a later message shows it finished; close it or keep it (owner, 4 Dec 2026) */}
+          {live && d && <TaskDoneNote taskId={d.id} status={d.status} proofNeeded={!!(d as { proof_required?: string | null }).proof_required && (d as { proof_required?: string | null }).proof_required !== 'none'} />}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             <MetaChip
               bg="purpleTint"

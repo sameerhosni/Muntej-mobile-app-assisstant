@@ -1,0 +1,308 @@
+// Google Calendar both ways (backlog 3.00f, owner-approved picture «الخيار أ», 4 Dec 2026), judged in the database.
+// The QA manager gets a Google connection whose cursor has qa_fake = true: in the QA company only, the server never calls
+// Google: busy times come from cursor.qa_busy, the granted scope from cursor.qa_scope, the events it reads from
+// cursor.qa_events, and every write (insert / patch / delete) is recorded in cursor.qa_calls. Times are relative to now
+// (R190). The connection, the second «نورة» and the meetings are the QA company's own and go at the end.
+import { randomUUID } from 'node:crypto';
+
+const WRITE = 'https://www.googleapis.com/auth/calendar.events';
+const RIYADH = 3 * 3_600_000;
+const riyadhDate = (ms) => new Date(ms + RIYADH).toISOString().slice(0, 10);
+const at = (date, h, m = 0) => new Date(`${date}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00+03:00`).toISOString();
+const riyadhHour = (iso) => new Date(Date.parse(iso) + RIYADH).getUTCHours();
+const riyadhDow = (iso) => new Date(Date.parse(iso) + RIYADH).getUTCDay();
+const q = (o) => `'${JSON.stringify(o).replace(/'/g, "''")}'::jsonb`;
+
+export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
+  const { QA_ACCOUNT, QA_BOSS } = ids;
+  const NOURA_EMAIL = 'qa-noura@qa.muntej.test';
+  const SAAD_EMAIL = 'qa-saad@qa.muntej.test';
+  const LABEL = 'qa-manager@qa.muntej.test';
+  const now = Date.now();
+  // the person's own 10:00–11:00 on each of the next 9 days (whichever Sunday the reader picks)
+  const ownBusy = Array.from({ length: 9 }, (_, i) => riyadhDate(now + i * 86_400_000)).map((d) => ({ start: at(d, 10), end: at(d, 11) }));
+  const base = { qa_fake: true, qa_scope: '', qa_busy: { primary: ownBusy }, qa_calls: [], qa_events: [], since: new Date(now - 3 * 86_400_000).toISOString() };
+  const [conn] = await sql(`insert into public.connections (profile_id, provider, status, account_label, cursor, features)
+      values ('${QA_BOSS}', 'google', 'connected', '${LABEL}', ${q(base)}, '{"gmail": false, "meet": false, "chat": false}'::jsonb)
+      on conflict (profile_id, provider, account_label) do update set status = 'connected', last_error = null, cursor = excluded.cursor, features = excluded.features
+      returning id`);
+  const setCursor = (patch) => sql(`update public.connections set cursor = cursor || ${q(patch)} where id = '${conn.id}'`);
+  const calls = async () => (await sql(`select cursor -> 'qa_calls' as c from public.connections where id = '${conn.id}'`))[0]?.c ?? [];
+  const chats = [];
+  const newChat = async () => {
+    const id = randomUUID();
+    chats.push(id);
+    await sql(`insert into public.chats (id, profile_id) values ('${id}', '${QA_BOSS}') on conflict do nothing`);
+    return id;
+  };
+  const say = (message, chatId, extra = {}) => fn('muntej-chat', { message, source: 'text', lang: 'ar', chat_id: chatId, ...extra }, jwt);
+  const tap = (meetingId, op, chatId, extra = {}) => fn('muntej-chat', { apply_meeting: { meeting_id: meetingId, op, ...extra }, lang: 'ar', chat_id: chatId }, jwt);
+  const meetingsIn = (chatId) => sql(`select * from public.meetings where chat_id = '${chatId}' order by created_at`);
+  const row = async (id) => (await sql(`select * from public.meetings where id = '${id}'`))[0];
+  const SENT_WORDS = /انرسلت|أرسلتها|ارسلتها|تم الإرسال/;
+  const extra = [];
+  const tasks = [];
+  try {
+    await check('chat', 'Meetings: «حط اجتماع مع نورة الأحد 5» makes one invite card (17:00, Noura’s email) and sends nothing', async () => {
+      const chatId = await newChat();
+      const r = await say('حط اجتماع مع نورة الأحد 5', chatId);
+      const bot = r.messages?.at(-1);
+      const rows = await meetingsIn(chatId);
+      expect(rows.length === 1, `${rows.length} meetings rows: «${bot?.content}»`);
+      const m = rows[0];
+      expect(m.status === 'proposed', `status ${m.status}`);
+      expect(m.attendees.some((a) => a.email === NOURA_EMAIL && a.kind === 'team'), `attendees ${JSON.stringify(m.attendees)}`);
+      expect(riyadhDow(m.starts_at) === 0 && riyadhHour(m.starts_at) === 17, `starts ${m.starts_at} (no am/pm → 17:00 on a Sunday)`);
+      expect(!SENT_WORDS.test(bot?.content ?? ''), `the reply claims it was sent: «${bot?.content}»`);
+      expect(bot?.payload?.meeting?.id === m.id, 'no meeting card in the payload');
+      expect(!(await calls()).some((c) => c.op === 'insert'), 'Google was called before the tap');
+      const [{ n }] = await sql(`select count(*)::int n from public.activity_log where action = 'meeting_proposed' and reason = 'meeting ${m.id}'`);
+      expect(n === 1, 'meeting_proposed not logged');
+      return bot.content;
+    });
+
+    await check('chat', 'Meetings: your own 10:00 meeting shows on the card, with 3 free times', async () => {
+      const chatId = await newChat();
+      const r = await say('حط اجتماع مع نورة الأحد 10 الصبح', chatId);
+      const bot = r.messages?.at(-1);
+      const [m] = await meetingsIn(chatId);
+      expect(!!m, `no card: «${bot?.content}»`);
+      expect(riyadhHour(m.starts_at) === 10, `starts ${m.starts_at}`);
+      expect(m.clash.length > 0 && /10:00/.test(bot.content), `clash ${JSON.stringify(m.clash)} · «${bot.content}»`);
+      expect(m.free_slots.length === 3, `${m.free_slots.length} free times`);
+      expect(m.free_slots.every((s) => riyadhHour(s) >= 9 && riyadhHour(s) < 17 && ![5, 6].includes(riyadhDow(s)) && !(riyadhHour(s) === 10)), `free times ${m.free_slots.join(', ')}`);
+      // «غيّر الوقت» → a chip: the card moves, still unsent
+      await tap(m.id, 'retime', chatId, { starts_at: m.free_slots[0] });
+      const after = await row(m.id);
+      expect(after.starts_at === new Date(m.free_slots[0]).toISOString() && after.status === 'proposed', `retime left ${after.starts_at} / ${after.status}`);
+      return bot.content;
+    });
+
+    let sentId = null;
+    let sentChat = null;
+    await check('chat', 'Meetings: sending without the calendar permission asks for it and sends nothing; then one tap sends once', async () => {
+      const chatId = await newChat();
+      await say('حط اجتماع مع نورة بكرة 1 الظهر', chatId);
+      const [m] = await meetingsIn(chatId);
+      expect(!!m, 'no card');
+      await setCursor({ qa_scope: 'openid email https://www.googleapis.com/auth/calendar.readonly' });
+      const r1 = await tap(m.id, 'send', chatId);
+      const b1 = r1.messages?.at(-1);
+      expect((await row(m.id)).status === 'awaiting_permission', `status ${(await row(m.id)).status}`);
+      expect(/\/connect\/grant\?s=/.test(b1?.payload?.meeting_grant?.url ?? ''), `no grant link: ${JSON.stringify(b1?.payload)}`);
+      expect(!SENT_WORDS.test(b1?.content ?? '') || /ما انرسلت|للحين ما انرسل/.test(b1?.content ?? ''), `claims sent: «${b1?.content}»`);
+      const [{ n }] = await sql(`select count(*)::int n from public.oauth_states where purpose = 'cal_grant' and meeting_id = '${m.id}'`);
+      expect(n >= 1, 'no permission state saved');
+      expect(!(await calls()).some((c) => c.op === 'insert'), 'sent before the permission');
+      // allowed now: two quick taps → one invite (race-safe claim, the event id from the meeting)
+      await setCursor({ qa_scope: `openid email ${WRITE}` });
+      const [a, b] = await Promise.all([tap(m.id, 'send', chatId), tap(m.id, 'send', chatId)]);
+      const sent = await row(m.id);
+      expect(sent.status === 'sent' && !!sent.google_event_id && !!sent.html_link, `status ${sent.status}`);
+      const inserts = (await calls()).filter((c) => c.op === 'insert' && c.id === sent.google_event_id);
+      expect(inserts.length === 1, `${inserts.length} inserts for one meeting`);
+      const lines = [a, b].map((x) => x.messages?.at(-1)?.content ?? '');
+      expect(lines.some((l) => /✓ انرسلت لـ/.test(l)), `replies ${lines.join(' | ')}`);
+      sentId = m.id;
+      sentChat = chatId;
+      return lines.join(' | ');
+    });
+
+    await check('chat', 'Meetings: the meeting task closes once the invite is sent, with «✓ قفّلت … أرسلت الدعوة» and undo', async () => {
+      const title = `QA اجتماع مع نورة ${Date.now()}`;
+      const [t] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status, source, due_at)
+        values ('${title}', '${QA_BOSS}', '${QA_BOSS}', 'assigned', 'text', now() + interval '2 days') returning id`);
+      tasks.push(t.id);
+      const chatId = await newChat();
+      await say('حط اجتماع مع نورة بكرة 2 الظهر', chatId, { focus_task_id: t.id });
+      const [m] = await meetingsIn(chatId);
+      expect(m?.task_id === t.id, `meeting task ${m?.task_id}`);
+      const r = await tap(m.id, 'send', chatId);
+      const bot = r.messages?.at(-1);
+      const [task] = await sql(`select status from public.tasks where id = '${t.id}'`);
+      expect(task.status === 'done', `task ${task.status}`);
+      const [log] = await sql(`select id, summary_ar, undoable from public.activity_log where task_id = '${t.id}' and action = 'closed_by_reply' order by created_at desc limit 1`);
+      expect(!!log && log.undoable && /✓ قفّلت «.+»: أرسلت الدعوة/.test(log.summary_ar), `log «${log?.summary_ar}»`);
+      expect(bot?.payload?.task_closed?.log_id === log.id, 'no undo on the result');
+      await fn('muntej-chat', { undo_log_id: log.id, lang: 'ar', chat_id: chatId }, jwt);
+      const [back] = await sql(`select status from public.tasks where id = '${t.id}'`);
+      expect(back.status === 'assigned', `undo left ${back.status}`);
+      // out of the way: «ألغ اجتماع نورة» below must find only one sent meeting with Noura
+      await tap(m.id, 'cancel', chatId, { confirmed: true });
+      return bot.content;
+    });
+
+    await check('chat', 'Meetings: «مو الحين» sets it aside and sends nothing', async () => {
+      const chatId = await newChat();
+      await say('رتب لي اجتماع مع سعد بكرة 11', chatId);
+      const [m] = await meetingsIn(chatId);
+      expect(!!m, 'no card');
+      const r = await tap(m.id, 'not_now', chatId);
+      expect((await row(m.id)).status === 'dismissed', 'not dismissed');
+      // an old «أرسل الدعوة» after it: says so, sends nothing (R133)
+      const late = await tap(m.id, 'send', chatId);
+      expect((await row(m.id)).status === 'dismissed' && !(await calls()).some((c) => c.op === 'insert' && c.title === m.title && c.start === m.starts_at), 'sent after «مو الحين»');
+      return `${r.messages?.at(-1)?.content} · ${late.messages?.at(-1)?.content}`;
+    });
+
+    await check('chat', 'Meetings: two people named «نورة» → «مين تقصد؟» and no invite', async () => {
+      const id = randomUUID();
+      extra.push(id);
+      await sql(`insert into public.profiles (id, account_id, full_name, full_name_ar, title, email, role, manager_id, status, locale)
+        values ('${id}', '${QA_ACCOUNT}', 'Noura Two QA', 'نورة الثانية', 'Designer', 'qa-noura2@qa.muntej.test', 'employee', '${QA_BOSS}', 'active', 'ar')`);
+      const chatId = await newChat();
+      const r = await say('حط اجتماع مع نورة بكرة 12', chatId);
+      const bot = r.messages?.at(-1);
+      expect((await meetingsIn(chatId)).length === 0, 'made an invite anyway');
+      expect(/مين تقصد/.test(bot?.content ?? '') && (bot?.payload?.suggestions ?? []).length === 2, `«${bot?.content}» ${JSON.stringify(bot?.payload?.suggestions)}`);
+      return bot.content;
+    });
+
+    await check('chat', 'Meetings: someone outside by name only → asks for the email; the typed email completes the invite', async () => {
+      const chatId = await newChat();
+      const r = await say('حط اجتماع مع منصور من شركة الأفق بكرة 11 الصبح', chatId);
+      const bot = r.messages?.at(-1);
+      expect((await meetingsIn(chatId)).length === 0 && /إيميل/.test(bot?.content ?? ''), `«${bot?.content}»`);
+      await say('mansour@ofuq.example', chatId);
+      const rows = await meetingsIn(chatId);
+      expect(rows.length === 1 && rows[0].attendees.some((a) => a.email === 'mansour@ofuq.example' && a.kind === 'outside'), `rows ${JSON.stringify(rows.map((x) => x.attendees))}`);
+      return bot.content;
+    });
+
+    await check('chat', 'Meetings: a sent meeting moves and cancels only after a confirm card; the row is kept', async () => {
+      expect(!!sentId, 'needs the sent meeting of the check before');
+      const m = await row(sentId);
+      // «ألغها» on the card: a confirm card first, nothing changes
+      const ask = await tap(m.id, 'cancel', sentChat);
+      expect(ask.messages?.at(-1)?.payload?.meeting_change?.op === 'cancel' && (await row(m.id)).status === 'sent', 'cancelled without a confirm');
+      expect(!(await calls()).some((c) => c.op === 'delete' && c.id === m.google_event_id), 'deleted before the confirm');
+      const to = at(riyadhDate(Date.parse(m.starts_at)), 15);
+      await tap(m.id, 'reschedule', sentChat, { starts_at: to, confirmed: true });
+      const moved = await row(m.id);
+      expect(moved.starts_at === to && (await calls()).some((c) => c.op === 'patch' && c.id === m.google_event_id), `moved to ${moved.starts_at}`);
+      // by words in the chat too: «ألغ اجتماع نورة» → the confirm card
+      const words = await say('ألغ اجتماع نورة', sentChat);
+      const change = words.messages?.at(-1)?.payload?.meeting_change;
+      expect(!!change && change.op === 'cancel', `«${words.messages?.at(-1)?.content}»`);
+      await tap(change.meeting_id, 'cancel', sentChat, { confirmed: true });
+      const gone = await row(change.meeting_id);
+      expect(gone && gone.status === 'cancelled' && !!gone.cancelled_at, `status ${gone?.status}`);
+      const [{ n }] = await sql(`select count(*)::int n from public.activity_log where action in ('meeting_rescheduled', 'meeting_cancelled') and reason = 'meeting ${m.id}'`);
+      expect(n >= 1, 'not logged');
+      return words.messages?.at(-1)?.content;
+    });
+
+    await check('chat', 'Meetings: no Google Calendar → the reminder as before, with «اربط تقويمك»', async () => {
+      await sql(`update public.connections set status = 'error' where id = '${conn.id}'`);
+      try {
+        const chatId = await newChat();
+        const r = await say('حط اجتماع مع خالد بكرة 10', chatId);
+        const bot = r.messages?.at(-1);
+        expect((await meetingsIn(chatId)).length === 0, 'made an invite with no calendar');
+        expect(bot?.payload?.connect_calendar === true, `no connect button: ${JSON.stringify(bot?.payload)}`);
+        if (bot?.task_id) tasks.push(bot.task_id);
+        expect(!!bot?.task_id, `no reminder task: «${bot?.content}»`);
+        return bot.content;
+      } finally {
+        await sql(`update public.connections set status = 'connected' where id = '${conn.id}'`);
+      }
+    });
+
+    // ── reading the calendar into Muntej ──
+    const sync = () => fn('connect', { action: 'sync', provider: 'google', id: conn.id }, jwt);
+    const items = (like) => sql(`select external_id, status, suggestions from public.incoming_items where owner_id = '${QA_BOSS}' and external_id like '${like}'`);
+    await check('inbox', 'Calendar reading: a weekly repeat once, private and declined skipped, a plain meeting brings nothing; invites, prep and notes to-dos wait for your OK', async () => {
+      const tag = `qa${Date.now()}`;
+      // someone else's meetings, asking the QA manager (Ahmed) for work: it waits for his OK (never added by itself)
+      const notes = 'Notes from the weekly sync with the partner. Action item: Ahmed QA to send the signed contract to the partner by Thursday. Nothing else was decided.';
+      const agenda = 'Agenda for tomorrow: pricing review. Before the meeting, Ahmed QA please bring the Q4 sales numbers so we can go through them together.';
+      const partner = { email: 'partner@other.example', displayName: 'Omar Partner' };
+      const ago = (h) => new Date(now - h * 3_600_000).toISOString();
+      const ahead = (h) => new Date(now + h * 3_600_000).toISOString();
+      const me = { email: LABEL, self: true, responseStatus: 'accepted' };
+      const events = [
+        { id: `${tag}s_1`, recurringEventId: `${tag}s`, summary: 'Weekly sync', description: notes, organizer: partner, attendees: [me, partner], start: { dateTime: ago(50) }, end: { dateTime: ago(49) } },
+        { id: `${tag}s_2`, recurringEventId: `${tag}s`, summary: 'Weekly sync', description: notes, organizer: partner, attendees: [me, partner], start: { dateTime: ago(3) }, end: { dateTime: ago(2) } },
+        { id: `${tag}p`, summary: 'Private', visibility: 'private', description: notes, organizer: { email: LABEL, self: true }, start: { dateTime: ago(5) }, end: { dateTime: ago(4) } },
+        { id: `${tag}d`, summary: 'Declined', description: notes, organizer: { email: 'x@other.example' }, attendees: [{ ...me, responseStatus: 'declined' }], start: { dateTime: ago(7) }, end: { dateTime: ago(6) } },
+        { id: `${tag}plain`, summary: 'Coffee', organizer: { email: 'x@other.example' }, attendees: [me], start: { dateTime: ahead(30) }, end: { dateTime: ahead(31) } },
+        { id: `${tag}prep`, summary: 'Pricing review', description: agenda, organizer: partner, attendees: [me, partner], start: { dateTime: ahead(20) }, end: { dateTime: ahead(21) } },
+        { id: `${tag}inv`, summary: 'Budget meeting', organizer: { email: 'saad@other.example', displayName: 'Saad Partner' }, attendees: [{ ...me, responseStatus: 'needsAction' }], start: { dateTime: ahead(50) }, end: { dateTime: ahead(51) } },
+      ];
+      await setCursor({ qa_events: events, qa_fail_calendar: false, since: new Date(now - 3 * 86_400_000).toISOString() });
+      const r = await sync();
+      expect(!r.error, `read failed: ${r.error}`);
+      expect((await items(`cal:${tag}s:%`)).length === 1, 'the weekly repeat was read twice (or not at all)');
+      for (const x of ['p', 'd', 'plain']) expect((await items(`%${tag}${x}%`)).length === 0, `«${x}» was read`);
+      const inv = await items(`calinv:${tag}inv`);
+      expect(inv.length === 1 && inv[0].suggestions.length === 1 && inv[0].suggestions[0].state === 'new' && /Budget meeting/.test(inv[0].suggestions[0].title), `invite ${JSON.stringify(inv)}`);
+      expect(!!inv[0].suggestions[0].due_at && Math.abs(Date.parse(inv[0].suggestions[0].due_at) - Date.parse(ahead(50))) < 60_000, 'not due when it starts');
+      // a plain meeting never becomes «حضور اجتماع»
+      const [rep] = await items(`cal:${tag}s:%`);
+      // to-dos from the notes of a meeting that ended, and prep asked before one in the next 48 h: found, waiting for OK
+      const waits = (it) => (it?.suggestions ?? []).length > 0 && it.suggestions.every((s) => s.state === 'new');
+      expect(waits(rep), `notes to-do ${JSON.stringify(rep?.suggestions)}`);
+      const [prep] = await items(`calprep:${tag}prep:%`);
+      expect(waits(prep), `prep ${JSON.stringify(prep?.suggestions)}`);
+      expect(!!prep.suggestions[0].due_at && Date.parse(prep.suggestions[0].due_at) <= Date.parse(ahead(20)) + 60_000, `prep due ${prep.suggestions[0].due_at}, after the meeting starts`);
+      expect(!(rep?.suggestions ?? []).some((s) => /^(حضور|attend|join)/i.test(s.title)), `attend task: ${JSON.stringify(rep?.suggestions)}`);
+      return [...(rep?.suggestions ?? []), ...(prep?.suggestions ?? [])].map((s) => s.title).join(' · ');
+    });
+
+    await check('inbox', 'Calendar reading: a meeting held with no notes raises «يبان إنها خلصت» on «اجتماع مع نورة», and no found task', async () => {
+      const tag = Date.now() % 100000;
+      const title = `اجتماع مع نورة ${tag}`;
+      // made before the meeting ended (a note is only for a task that was open when it happened)
+      const [t] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status, source, due_at, created_at)
+        values ('QA ${title}', '${QA_BOSS}', '${QA_BOSS}', 'in_progress', 'text', now() + interval '1 day', now() - interval '3 hours') returning id`);
+      tasks.push(t.id);
+      const me = { email: LABEL, self: true, responseStatus: 'accepted' };
+      const id = `qaheld${tag}`;
+      await setCursor({
+        qa_events: [{ id, summary: title, organizer: { email: LABEL, self: true }, attendees: [me, { email: NOURA_EMAIL, displayName: 'Noura QA' }], start: { dateTime: new Date(now - 90 * 60_000).toISOString() }, end: { dateTime: new Date(now - 60 * 60_000).toISOString() } }],
+        qa_fail_calendar: false,
+        since: new Date(now - 3 * 86_400_000).toISOString(),
+      });
+      const r = await sync();
+      expect(!r.error, `read failed: ${r.error}`);
+      const [n] = await sql(`select state, source, quote from public.done_evidence where task_id = '${t.id}' order by created_at desc limit 1`);
+      expect(n?.state === 'open' && n.source === 'calendar' && n.quote.includes(title), `no note: ${JSON.stringify(n)}`);
+      const [{ status }] = await sql(`select status from public.tasks where id = '${t.id}'`);
+      expect(status === 'in_progress', `the task changed by itself: ${status}`);
+      const held = await items(`calheld:${id}`);
+      expect(held.length === 1 && held[0].status === 'nothing' && held[0].suggestions.length === 0, `found item: ${JSON.stringify(held)}`);
+      // read once: a second read leaves one item and one note
+      await sync();
+      const [{ c }] = await sql(`select count(*)::int c from public.done_evidence where task_id = '${t.id}'`);
+      expect((await items(`calheld:${id}`)).length === 1 && c === 1, `read twice (${c} notes)`);
+      return `«${n.quote}»`;
+    });
+
+    await check('inbox', 'Calendar reading: a failed read shows on the connection, and clears when it works', async () => {
+      await setCursor({ qa_events: [], qa_fail_calendar: true });
+      await sync();
+      const [bad] = await sql(`select cursor ->> 'calendar_error' e from public.connections where id = '${conn.id}'`);
+      expect(!!bad.e, 'the failure was only logged');
+      await setCursor({ qa_fail_calendar: false });
+      await sync();
+      const [good] = await sql(`select cursor ->> 'calendar_error' e from public.connections where id = '${conn.id}'`);
+      expect(!good.e, `still «${good.e}»`);
+      return bad.e;
+    });
+
+    await check('inbox', 'Calendar reading: Outlook meetings have their own source', async () => {
+      const [{ n }] = await sql(`select count(*)::int n from public.incoming_items i join public.connections c on c.id = i.connection_id
+        where c.provider = 'microsoft' and i.source = 'calendar'`);
+      expect(n === 0, `${n} Outlook meetings still show under Google Calendar`);
+      return 'none left as calendar';
+    });
+  } finally {
+    await sql(`delete from public.meetings where profile_id = '${QA_BOSS}'`).catch(() => {});
+    await sql(`delete from public.oauth_states where profile_id = '${QA_BOSS}' and purpose = 'cal_grant'`).catch(() => {});
+    if (tasks.length) await sql(`delete from public.tasks where id in (${tasks.map((t) => `'${t}'`).join(',')})`).catch(() => {});
+    if (extra.length) await sql(`delete from public.profiles where id in (${extra.map((t) => `'${t}'`).join(',')}) and account_id = '${QA_ACCOUNT}'`).catch(() => {});
+    if (chats.length) await sql(`delete from public.chats where id in (${chats.map((t) => `'${t}'`).join(',')}) and profile_id = '${QA_BOSS}'`).catch(() => {});
+    // the stand-in connection goes: other checks must not see Google connected
+    await sql(`delete from public.connections where id = '${conn.id}'`).catch(() => {});
+  }
+}

@@ -10,6 +10,7 @@ import { google, findEmailByName } from './providers/google.ts';
 import { clickup } from './providers/clickup.ts';
 import { jira } from './providers/jira.ts';
 import { trello } from './providers/trello.ts';
+import { isQaFake } from './gcal.ts';
 
 /** `extra` holds what a personal-token connection needs besides the token (Jira site + email, Trello API key …) */
 export type Tokens = { access_token: string; refresh_token?: string; expires_at?: number; scope?: string; extra?: Record<string, string> };
@@ -25,6 +26,8 @@ export type Fetched = {
   /** the conversation it belongs to, by the tool's own id (Gmail thread, Chat space): "already answered" looks here */
   conversation?: string | null;
   /** already a task in the tool (assigned to the person): taken as-is, no AI reading */
+  /** a meeting that took place with no notes: only tells intake-core it was held (never read for tasks) */
+  heldOnly?: boolean;
   task?: { title: string; due_at: string | null; priority: 'low' | 'medium' | 'high' | 'urgent'; description?: string | null; link?: string | null };
 };
 
@@ -34,7 +37,8 @@ export type Provider = {
   confirmFirst?: boolean;
   /** the server has this tool's app credentials (client id + secret) */
   configured: () => boolean;
-  authorizeUrl: (o: { state: string; redirectUri: string; challenge: string }) => string;
+  /** extraScopes: ask only these on top of what was granted (incremental, Google); loginHint: the account it's for */
+  authorizeUrl: (o: { state: string; redirectUri: string; challenge: string; extraScopes?: string[]; loginHint?: string }) => string;
   exchange: (o: { code: string; redirectUri: string; verifier: string }) => Promise<Tokens>;
   refresh: (t: Tokens) => Promise<Tokens>;
   /** who signed in (shown on the Sources screen) + anything the sync needs to remember about them */
@@ -90,6 +94,21 @@ export async function emailFromMailbox(admin: SupabaseClient, profileId: string,
     }
   }
   return null;
+}
+
+/** a connection's tokens, refreshed (and saved) when they are about to run out; throws 'Sign in again' when there are
+ *  none or they can't be refreshed */
+export async function tokensFor(admin: SupabaseClient, conn: { id: string; provider: string }): Promise<Tokens> {
+  const provider = PROVIDERS[conn.provider as ProviderId];
+  const { data: secret } = await admin.from('connection_secrets').select('data').eq('connection_id', conn.id).maybeSingle();
+  if (!secret || !provider) throw new Error('Sign in again');
+  let tokens = await open(secret.data as string);
+  if (tokens.expires_at && tokens.expires_at < Date.now() + 60_000) {
+    if (!tokens.refresh_token) throw new Error('Sign in again');
+    tokens = await provider.refresh(tokens);
+    await admin.from('connection_secrets').update({ data: await seal(tokens), updated_at: new Date().toISOString() }).eq('connection_id', conn.id);
+  }
+  return tokens;
 }
 
 export const ALL_PROVIDERS = ['microsoft', 'google', 'slack', 'jira', 'clickup', 'trello', 'notion', 'azure_devops'] as const;
@@ -230,7 +249,8 @@ export function sourcesOf(conn: Pick<Conn, 'provider' | 'features'>): string[] {
   const on = (k: string) => (conn.features ?? {})[k] !== false;
   if (conn.provider === 'google')
     return [on('gmail') && 'gmail', on('chat') && 'google_chat', on('meet') && 'meet', on('calendar') && 'calendar'].filter(Boolean) as string[];
-  if (conn.provider === 'microsoft') return ['outlook', 'teams', 'calendar'];
+  // Microsoft's calendar is its own source (it used 'calendar', so the Google Calendar tile showed it)
+  if (conn.provider === 'microsoft') return ['outlook', 'teams', 'outlook_calendar'];
   return [conn.provider];
 }
 
@@ -293,17 +313,12 @@ export async function syncConnection(admin: SupabaseClient, conn: Conn, progress
   const nowIso = () => new Date().toISOString();
   const name = TOOL_NAME[conn.provider];
   try {
-    const { data: secret } = await admin.from('connection_secrets').select('data').eq('connection_id', conn.id).single();
-    if (!secret) throw new Error('Sign in again');
-    let tokens = await open(secret.data as string);
-    if (tokens.expires_at && tokens.expires_at < Date.now() + 60_000) {
-      if (!tokens.refresh_token) throw new Error('Sign in again');
-      tokens = await provider.refresh(tokens);
-      await admin
-        .from('connection_secrets')
-        .update({ data: await seal(tokens), updated_at: nowIso() })
-        .eq('connection_id', conn.id);
-    }
+    // who it reads for: their company (QA's stand-in calendar is the QA company's only) and language (ready-made titles)
+    const { data: reader } = await admin.from('profiles').select('account_id, locale').eq('id', conn.profile_id).maybeSingle();
+    const qaFake = conn.provider === 'google' && isQaFake(conn.cursor, reader?.account_id as string | null);
+    const tokens: Tokens = qaFake
+      ? { access_token: 'qa', scope: String((conn.cursor ?? {}).qa_scope ?? '') }
+      : await tokensFor(admin, conn);
     const cur = conn.cursor ?? {};
     let nextCursor = cur;
     const { data: linkRows } = await admin
@@ -317,7 +332,12 @@ export async function syncConnection(admin: SupabaseClient, conn: Conn, progress
     if (conn.import_on !== false) {
       // meetings you only attended: testers first, decided here for the connection's owner (R69)
       const attended = (await admin.rpc('feature_on_for', { p_key: 'meet_attended', p_profile: conn.profile_id })).data === true;
-      const { items, cursor } = await provider.fetchNew(tokens, cur, { ...((conn.features ?? {}) as Record<string, boolean>), meet_attended: attended });
+      const { items, cursor } = await provider.fetchNew(tokens, cur, {
+        ...((conn.features ?? {}) as Record<string, boolean>),
+        meet_attended: attended,
+        ar: reader?.locale !== 'en' && reader?.locale !== 'hi',
+        ...(qaFake ? { qa_fake: true } : {}),
+      });
       // items already linked: their title / due date changes come over
       for (const it of items) {
         const l = linkByExt.get(it.externalId);
@@ -399,6 +419,7 @@ export async function syncConnection(admin: SupabaseClient, conn: Conn, progress
           structured: it.task,
           confirmFirst: provider.confirmFirst,
           connectionId: conn.id,
+          heldOnly: it.heldOnly === true,
         });
         if (src) src.read++;
         if (item.duplicate_message) {
@@ -427,14 +448,15 @@ export async function syncConnection(admin: SupabaseClient, conn: Conn, progress
             admin,
           ).catch(() => 0);
         }
-        if (!it.task && it.source !== 'meet' && it.source !== 'meeting') {
+        // (a ready-made task that waits for the OK — a calendar invite to answer — is told about like a found one)
+        if ((!it.task || provider.confirmFirst) && it.source !== 'meet' && it.source !== 'meeting') {
           const fresh = item.suggestions.filter((s) => s.state === 'new');
           waitingNew += fresh.length;
           waitingTitles.push(...fresh.map((s) => s.title));
           if (fresh.length) waitingItems.push(item.id);
         }
         // tool tasks count when they became Muntej tasks; mail / chat counts every task found (some wait in Incoming)
-        out.tasks += it.task ? item.suggestions.filter((s) => s.state === 'accepted').length : item.suggestions.length;
+        out.tasks += it.task && !provider.confirmFirst ? item.suggestions.filter((s) => s.state === 'accepted').length : item.suggestions.length;
         // a tool task that became a Muntej task is linked, so status and changes stay in step from now on
         const made = it.task ? item.suggestions.find((s) => s.task_id) : undefined;
         if (made?.task_id) {
@@ -615,6 +637,7 @@ export function problemOf(status: string, lastError: string | null, cursor: unkn
   const f = (features ?? {}) as Record<string, boolean>;
   if (f.meet !== false && typeof c.meet_error === 'string' && c.meet_error) return c.meet_error;
   if (f.chat !== false && typeof c.chat_error === 'string' && c.chat_error) return c.chat_error;
+  if (f.calendar !== false && typeof c.calendar_error === 'string' && c.calendar_error) return c.calendar_error;
   return null;
 }
 

@@ -29,12 +29,14 @@ import {
   userDb,
   userToken,
   waButtons,
+  waCta,
   waList,
   waText,
   waTyping,
   type WaButton,
   type WaRow,
 } from '../_shared/wa.ts';
+import { hhmm, namesText, whenLine } from '../_shared/meetings.ts';
 import { planForNewOwner } from '../_shared/owner-answer.ts';
 import { choicesOnFor, needsYouList, waitingLine, foundItemIds, lateTeamLines, MAX_LIST, needsYouCards, parsePick, sendCards, toolButtons, toolCardsFor, toolListButtons, toolListIntro, toolListRows, waProfileFor, whenText, shortTitle, type Pick, type WaCard } from '../_shared/wa-actions.ts';
 import { deliverPending } from '../_shared/notify.ts';
@@ -418,6 +420,11 @@ async function whoseTap(m: WaMessage, people: { id: string; account_id: string }
     // a cancel request: the seat that gave the task decides
     const { data } = await admin.from('tasks').select('assigner_id, owner_id').eq('id', a).maybeSingle();
     related = [data?.assigner_id ?? null, data?.owner_id ?? null];
+  } else if ((verb === 'evc' || verb === 'evk') && a) {
+    // «قفّلها ✓» / «لا، باقية» under «يبان إنها خلصت»: the seat the note was raised for, then the one doing the task
+    const { data } = await admin.from('done_evidence').select('profile_id, task:tasks(owner_id, assigner_id)').eq('id', a).maybeSingle();
+    const t = (data?.task ?? null) as { owner_id: string | null; assigner_id: string | null } | null;
+    related = [(data?.profile_id as string | undefined) ?? null, t?.owner_id ?? null, t?.assigner_id ?? null];
   } else if (verb === 'nd' && a) {
     // «📅 موعد جديد» under a late reminder: the seat doing the task (reviewer, 30 Nov, R162)
     const { data } = await admin.from('tasks').select('owner_id, assigner_id').eq('id', a).maybeSingle();
@@ -757,7 +764,33 @@ async function handle(m: WaMessage, dry = false) {
     const card = (t: { title: string; owner_name?: string | null; due_at?: string | null }) =>
       [`📝 *${t.title}*`, `👤 ${t.owner_name ?? (ar ? 'ما لها أحد' : 'Nobody yet')}`, ...(t.due_at ? [`⏰ ${whenText(t.due_at, ar)}`] : [])].join('\n');
 
-    if (p.confirm_update && p.proposed_patch && p.id) {
+    // meetings in the calendar (backlog 3.00f): the card as lines and its buttons (one pend key each, so ids never
+    // repeat, R123); every tap is re-checked against the row on the server (R133)
+    const meetingAct = (title: string, apply: Record<string, unknown>) => act(title, { chat: { apply_meeting: apply } });
+    if (p.connect_calendar) lines.push('', ar ? '📅 اربط تقويم قوقل من منتج ← أدواتك ← تقويم قوقل، وأرسل الدعوات من هنا.' : '📅 Connect Google Calendar in Muntej → Your tools → Google Calendar to send invites from here.');
+    if (p.meeting_change) {
+      const c = p.meeting_change;
+      await meetingAct(ar ? '✅ أكّد' : '✅ Confirm', { meeting_id: c.meeting_id, op: c.op, starts_at: c.starts_at ?? null, confirmed: true });
+      no();
+    } else if (p.meeting_times) {
+      for (const s of (p.meeting_times.slots ?? []) as string[]) {
+        const day = new Intl.DateTimeFormat(ar ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB', { timeZone: 'Asia/Riyadh', weekday: 'short' }).format(new Date(s));
+        await meetingAct(`🕐 ${day} ${hhmm(s)}`, { meeting_id: p.meeting_times.meeting_id, op: 'retime', starts_at: s });
+      }
+    } else if (p.meeting) {
+      const m = p.meeting;
+      const who = (m.attendees ?? []).map((a: any) => (a.kind === 'outside' ? `${a.name} (${a.email})` : a.name));
+      lines.push('', `📅 *${m.title}*`, `🕐 ${whenLine(m.starts_at, ar, m.ends_at)}`, `👥 ${namesText(who, ar)}`, ...(m.from ? [`✉️ ${ar ? 'من' : 'From'}: ${m.from}`] : []));
+      if (m.status === 'sent' && m.html_link) lines.push(`📆 ${ar ? 'افتح في التقويم' : 'Open in Calendar'}: ${m.html_link}`);
+      if (['proposed', 'failed', 'awaiting_permission'].includes(m.status) && !p.meeting_grant) {
+        await meetingAct(ar ? '📨 أرسل الدعوة' : '📨 Send invite', { meeting_id: m.id, op: 'send' });
+        await meetingAct(ar ? '🕐 غيّر الوقت' : '🕐 Change time', { meeting_id: m.id, op: 'times' });
+        await meetingAct(ar ? '✖️ مو الحين' : '✖️ Not now', { meeting_id: m.id, op: 'not_now' });
+      } else if (m.status === 'sent') {
+        await meetingAct(ar ? '🛑 ألغها' : '🛑 Cancel it', { meeting_id: m.id, op: 'cancel' });
+        if (p.task_closed?.log_id) await act(ar ? '↩️ رجّع المهمة' : '↩️ Reopen the task', { chat: { undo_log_id: p.task_closed.log_id } });
+      }
+    } else if (p.confirm_update && p.proposed_patch && p.id) {
       await act(confirm, { chat: { apply: { task_id: p.id, patch: p.proposed_patch } } });
       no();
     } else if (p.confirm_delete && p.id) {
@@ -849,7 +882,9 @@ async function handle(m: WaMessage, dry = false) {
     }
 
     const body = rtl(lines.join('\n').trim());
-    if (list) await waList(from, body, list.button, list.rows);
+    // the "send invites" permission: one button that opens Google's page (nothing was sent yet)
+    if (p.meeting_grant?.url) await waCta(from, body, ar ? 'اسمح بالإرسال' : 'Allow sending', String(p.meeting_grant.url));
+    else if (list) await waList(from, body, list.button, list.rows);
     else if (buttons.length) await waButtons(from, body, buttons);
     else await waText(from, body);
     if (firstCard) await briefCard(firstCard, 0);
@@ -1214,6 +1249,39 @@ async function handle(m: WaMessage, dry = false) {
     );
   }
 
+  /** [قفّلها ✓] / [لا، باقية] under «يبدو إن «X» خلصت» (owner, 4 Dec 2026): as THIS seat (answer_done_evidence_as, R162);
+   *  the note is read again, so an old button says only what really happened (R133). A close comes with «↩️ تراجع». */
+  async function answerEvidence(verb: 'evc' | 'evk', noteId: string) {
+    const { data: n } = await admin.from('done_evidence').select('task:tasks(title, translations)').eq('id', noteId).maybeSingle();
+    const task = (n?.task ?? null) as { title: string } | null;
+    if (!task) return void (await say(ar ? 'ما لقيت هالمهمة 🤔' : 'I couldn’t find that task 🤔'));
+    const title = titleIn(task as never, ar ? 'ar' : lang);
+    const { data, error } = await admin.rpc('answer_done_evidence_as', { p_actor: me.id, p_note: noteId, p_answer: verb === 'evc' ? 'close' : 'keep' });
+    if (error) {
+      console.error('whatsapp evidence', error.message);
+      return void (await say(ar ? 'ما قدرت أكمّلها الحين 😕 جرّب من التطبيق' : 'I couldn’t do it right now 😕 try in the app'));
+    }
+    const r = (data ?? {}) as { result?: string; log_id?: string | null };
+    const res = r.result ?? '';
+    if (res === 'not_yours') return void (await say(ar ? `«${title}» مو من مهامك 🙏` : `"${title}" isn't yours to decide 🙏`));
+    if (res === 'kept') return void (await say(ar ? `تمام 👍 «${title}» باقية مفتوحة، وما راح أسألك عن هالرسالة مرة ثانية.` : `OK 👍 "${title}" stays open; I won't ask about that message again.`));
+    if (res === 'rejected') return void (await say(ar ? `قلت قبل إنها باقية 👍 «${title}» مفتوحة.` : `You already said it's still open 👍 "${title}" stays.`));
+    if (res === 'closed' || res === 'review' || res === 'undone' || res === 'stale' || res.startsWith('task_'))
+      return void (await say(ar ? `«${title}» انحسمت من قبل 👍 ما غيّرت شي.` : `"${title}" was already settled 👍 nothing changed.`));
+    if (res !== 'done' && res !== 'submitted') return void (await say(ar ? 'ما قدرت أكمّلها الحين 😕 جرّب من التطبيق' : 'I couldn’t do it right now 😕 try in the app'));
+    const line =
+      res === 'done'
+        ? ar ? `تم ✓ قفّلت «${title}» وبلّغت اللي عطاها.` : `Done ✓ "${title}" is closed and whoever gave it is told.`
+        : ar ? `تم ✓ «${title}» راحت للمراجعة والرد مرفق معها.` : `Done ✓ "${title}" went for review with the reply attached.`;
+    if (!r.log_id) return void (await say(line));
+    await waButtons(from, rtl(line), [
+      {
+        id: `c:${await pend(admin, me.id, { rpc: 'undo_task_changes', args: { p_log: r.log_id }, done: ar ? `رجّعتها مفتوحة ↩️ «${title}»` : `Back open ↩️ "${title}"` })}`,
+        title: ar ? '↩️ تراجع' : '↩️ Undo',
+      },
+    ]);
+  }
+
   /** «🙋 عندي» / a name under «ما لها مسؤول» (R185): as THIS seat (set_task_owner_as, R162), only someone it may give
    *  work to, then the follow-up plan the chat would build (reviewer, 3 Dec 2026) */
   async function pickOwner(taskId: string, ownerId: string) {
@@ -1372,12 +1440,17 @@ async function handle(m: WaMessage, dry = false) {
     }
     // [ألغها] / [خلّها] under «X يقول … ما عاد لها داعي — تلغيها؟», as them (owner, 10 Nov; reviewer: settled right there)
     if ((verb === 'xc' || verb === 'xk') && rest[0]) return void (await cancelOrKeep(verb, rest[0]));
+    // [قفّلها ✓] / [لا، باقية] under «يبدو إن «X» خلصت» (owner, 4 Dec 2026), as this seat (R162)
+    if ((verb === 'evc' || verb === 'evk') && rest[0]) return void (await answerEvidence(verb, rest[0]));
     // «🙋 عندي» / a name under «ما لها مسؤول» (owner, 3 Dec 2026, R185): who does it, set as them
     if (verb === 'om' && rest[0] && rest[1]) return void (await pickOwner(rest[0], rest[1] === 'me' ? me.id : rest[1]));
     if (verb === 'ok' || verb === 'no') return void (await suggestion(verb, rest[0], Number(rest[1])));
     // a found task's other choices (owner, 11 Nov: "I need to have multiple actions on it")
     if (rest[0] && ['tg', 'tw', 'tn', 'tx', 'td', 'tt', 'tu', 'tv', 'tf', 'tz'].includes(verb)) {
       const [item, i, extra] = [rest[0], Number(rest[1] ?? 0), rest[2]];
+      // «سجّلها خلصت ✓» under «✓ يبان إنها خلصت» (and its undo) is for whoever sees the note (owner, 4 Dec 2026)
+      if ((verb === 'td' || verb === 'tz') && (await foundTask(item, i))?.s.looks_done)
+        return void (await (verb === 'td' ? toolDone(item, i) : toolUndo(item, i)));
       // testers first (found_task_choices); an old button for someone not in it yet says so
       if (!(await choicesOnFor(admin, me.id))) return void (await say(ar ? 'هالخيار لسه ما وصلك 🙏 اعتمدها أو تجاهلها من منتج ← أدواتك' : 'That choice isn’t on for you yet 🙏 Approve or ignore it in Muntej → Your tools'));
       if (verb === 'tg') return void (await giveList(item, i));

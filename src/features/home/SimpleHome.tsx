@@ -3,7 +3,9 @@
 import type { ComponentType, ReactNode } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 import { router, type Href } from 'expo-router';
-import { Ban, ChevronRight, ClipboardCheck, Gavel, Inbox, MessageCircle, type LucideProps } from 'lucide-react-native';
+import { Ban, CheckCheck, ChevronRight, ClipboardCheck, Gavel, Inbox, MessageCircle, type LucideProps } from 'lucide-react-native';
+import { useEvidenceActions } from '@/features/done-evidence/api';
+import { NS as DONE_NS } from '@/features/done-evidence/strings';
 import { useNeedsYou } from '@/features/tasks/NeedsYou';
 import { NEEDS_TAB_NS } from '@/features/decisions/needsStrings';
 import { formatNumber } from './value';
@@ -181,11 +183,37 @@ export function NeedsYou({ children, hasMore = false }: { children?: ReactNode; 
   // one «يحتاجك» (owner, 11 Nov): the same list and count as the «يحتاجك» tab, its first 3 here; your tools on top, not
   // in the count
   const ny = useNeedsYou();
+  const evidence = useEvidenceActions();
+  const { t: tde } = useScreenT(DONE_NS);
   const oneOn = ny.oneOn;
   const { t: tnt } = useScreenT(NEEDS_TAB_NS);
   const fromOne: Need[] = ny.rows.map((r) => {
     const old = needs.find((n) => n.key === r.key);
     if (old) return old;
+    // «✓ يبان إنها خلصت» (owner, 4 Dec 2026): the words under the title, «قفّلها ✓» right here; «لا، باقية» on the task page
+    if (r.kind === 'evidence' && r.note)
+      return {
+        key: r.key,
+        Icon: CheckCheck,
+        bg: 'greenTint' as ColorToken,
+        fg: colors.green,
+        title: r.title,
+        sub: r.sub,
+        href: { pathname: '/14-task-detail', params: { id: r.taskId! } } as Href,
+        action: {
+          label: tde('closeIt'),
+          done: tde('closed'),
+          tone: 'green' as const,
+          run: async () => {
+            try {
+              const res = await evidence.answer(r.note!, 'close');
+              return res.result === 'done' || res.result === 'submitted';
+            } catch {
+              return false;
+            }
+          },
+        },
+      };
     return {
       key: r.key,
       Icon: r.kind === 'cancel' ? Ban : MessageCircle,

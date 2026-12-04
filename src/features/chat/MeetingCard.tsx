@@ -1,0 +1,303 @@
+// Meeting cards in the chat (backlog 3.00f, owner-approved picture «الخيار أ», 4 Dec 2026): the invite before it is sent
+// (title, time, who, Meet link, From: the connected Google account, the person's own clash, who can't be seen;
+// «أرسل الدعوة» / «غيّر الوقت» with 3 free times / «مو الحين»), after it is sent («✓ انرسلت لـ نورة», «افتح في
+// التقويم», «ألغها»), the confirm card for moving / cancelling a sent one, and «اربط تقويمك» when Google isn't connected.
+// Nothing is sent before the tap; every result comes back as a chat message from the server (what really happened).
+import { useState, type ReactNode } from 'react';
+import { Linking, Pressable, View } from 'react-native';
+import { router, type Href } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
+import { CalendarDays, Video } from 'lucide-react-native';
+import { AppText, Button } from '@/components/ui';
+import { colors, radius, sizes, spacing } from '@/theme/tokens';
+import { intlTag } from '@/lib/i18n/locale';
+import { useScreenT } from '@/lib/i18n/register';
+import { useDirection } from '@/lib/i18n';
+import { errorText } from '@/lib/errors';
+import { TourTarget } from '@/features/walkthrough/TourTarget';
+import { appendToChat, invalidateTaskData, undoTaskChange, type ChatMessage } from './api';
+import { MEETING_NS } from './meetingStrings';
+import { applyMeetingOp, useMeetingRow, type MeetingAttendee, type MeetingOp, type MeetingParts, type MeetingSnap } from './meetingApi';
+
+/** «الخميس 3 ديسمبر · 10:00 - 10:30» (Gregorian, 0–9 digits) */
+const tagOf = (lang: string) => intlTag(lang, 'ar-SA-u-ca-gregory-nu-latn', 'en-GB');
+function whenText(lang: string, start: string, end?: string) {
+  const tag = tagOf(lang);
+  const day = new Intl.DateTimeFormat(tag, { timeZone: 'Asia/Riyadh', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(start));
+  const t = (x: string) => new Intl.DateTimeFormat(tag, { timeZone: 'Asia/Riyadh', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(x));
+  return `${day} · ${t(start)}${end ? ` - ${t(end)}` : ''}`;
+}
+/** «نورة وسعد» (never two names with only punctuation between them) */
+function names(xs: string[], ar: boolean) {
+  if (xs.length <= 1) return xs[0] ?? '';
+  return ar ? xs.join(' و') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`;
+}
+
+export function MeetingCards({ parts, cardId, below }: { parts: MeetingParts; cardId: string; below?: ReactNode }) {
+  return (
+    <View style={{ gap: spacing.sm, alignSelf: 'stretch' }}>
+      {below}
+      {parts.meeting && <MeetingCard snap={parts.meeting} grantUrl={parts.grantUrl} taskClosed={parts.taskClosed} cardId={cardId} />}
+      {parts.change && <MeetingChangeCard parts={parts} cardId={cardId} />}
+      {parts.times && <TimesCard meetingId={parts.times.meeting_id} slots={parts.times.slots} cardId={cardId} />}
+      {parts.connectCalendar && <ConnectCalendar />}
+    </View>
+  );
+}
+
+/** a tap: the result message goes into the chat at once, then everything it touched refreshes quietly (R165) */
+function useMeetingTap(cardId: string) {
+  const qc = useQueryClient();
+  const { t } = useScreenT(MEETING_NS);
+  const { lang } = useDirection();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const run = async (key: string, call: () => Promise<ChatMessage[]>, meetingId?: string) => {
+    if (busy) return;
+    setBusy(key);
+    setError(null);
+    try {
+      const rows = await call();
+      appendToChat(qc, rows);
+      void qc.invalidateQueries({ queryKey: ['meeting', meetingId] });
+      void qc.invalidateQueries({ queryKey: ['chat'] });
+      void invalidateTaskData(qc);
+    } catch (e) {
+      setError(errorText(e) || t('error'));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const op = (meetingId: string, o: MeetingOp, extra: { starts_at?: string | null; confirmed?: boolean } = {}) =>
+    run(o, () => applyMeetingOp(meetingId, o, lang, cardId, extra), meetingId);
+  return { busy, error, run, op, t, lang };
+}
+
+function MeetingCard({ snap, grantUrl, taskClosed, cardId }: { snap: MeetingSnap; grantUrl: string | null; taskClosed: MeetingParts['taskClosed']; cardId: string }) {
+  const { busy, error, op, run, t, lang } = useMeetingTap(cardId);
+  const ar = lang === 'ar';
+  const live = useMeetingRow(snap.id).data;
+  const [picking, setPicking] = useState(false);
+  const [undone, setUndone] = useState(false);
+  const status = live?.status ?? snap.status;
+  const startsAt = live?.starts_at ?? snap.starts_at;
+  const endsAt = live?.ends_at ?? snap.ends_at;
+  const attendees: MeetingAttendee[] = live?.attendees ?? snap.attendees;
+  const clash = live?.clash ?? snap.clash;
+  const slots = live?.free_slots ?? snap.free_slots;
+  const htmlLink = live?.html_link ?? snap.html_link;
+  // only the newest card of this meeting acts: an older one shows what happened since, without buttons
+  const current = !live || (live.status === snap.status && live.starts_at === snap.starts_at);
+  const waiting = status === 'proposed' || status === 'failed' || status === 'awaiting_permission';
+  const who = attendees.map((a) => (a.kind === 'outside' ? `${a.name} (${t('outside')})` : a.name));
+  const hidden = attendees.filter((a) => a.seen === 'unknown').map((a) => a.name);
+  const busyPeople = attendees.filter((a) => a.seen === 'busy').map((a) => a.name);
+
+  if (status === 'sent' && current)
+    return (
+      <View style={{ gap: spacing.sm, padding: spacing.lg, borderRadius: radius.card, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }}>
+        <View style={{ padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.greenTint }}>
+          <AppText weight="bold" color="greenText">
+            {t('sentTo', { names: names(attendees.map((a) => a.name), ar) })}
+          </AppText>
+        </View>
+        <AppText variant="caption" color="textMuted">
+          {`${snap.title} · ${whenText(lang, startsAt, endsAt)}`}
+        </AppText>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+          {!!htmlLink && <Button label={t('openCalendar')} variant="outline" size="md" onPress={() => Linking.openURL(htmlLink).catch(() => {})} />}
+          <Button label={t('cancelIt')} variant="outline" size="md" loading={busy === 'cancel'} disabled={!!busy} onPress={() => op(snap.id, 'cancel')} />
+        </View>
+        {taskClosed && !undone && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
+            <AppText variant="caption" color="textSoft" style={{ flex: 1, minWidth: 0 }}>
+              {ar ? `✓ قفّلت «${taskClosed.title}»: أرسلت الدعوة` : `✓ Closed "${taskClosed.title}": invite sent`}
+            </AppText>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => run('undo', async () => {
+                const rows = await undoTaskChange(taskClosed.log_id, lang, cardId);
+                setUndone(true);
+                return rows;
+              })}
+              style={{ minHeight: sizes.touch, justifyContent: 'center', paddingHorizontal: spacing.sm }}
+            >
+              <AppText variant="small" weight="bold" color="primary">
+                {t('undoClose')}
+              </AppText>
+            </Pressable>
+          </View>
+        )}
+        {!!error && (
+          <AppText variant="caption" color="red">
+            {error}
+          </AppText>
+        )}
+      </View>
+    );
+
+  const kicker = waiting ? t('kicker') : status === 'sent' ? t('kickerSent') : t('kickerOff');
+  const stateLine =
+    status === 'sent' ? t('sentTo', { names: names(attendees.map((a) => a.name), ar) }) : status === 'cancelled' ? t('cancelled') : status === 'dismissed' ? t('notSent') : status === 'sending' ? t('sending') : status === 'failed' && current ? t('failed') : null;
+  return (
+    <View style={{ gap: spacing.sm, padding: spacing.lg, borderRadius: radius.card, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
+        <CalendarDays size={16} color={colors.primary} />
+        <AppText variant="caption" weight="bold" color="primary" style={{ flex: 1, minWidth: 0 }}>
+          {kicker}
+        </AppText>
+      </View>
+      <AppText variant="cardTitle" weight="extrabold">
+        {snap.title}
+      </AppText>
+      <AppText color="textSoft">{whenText(lang, startsAt, endsAt)}</AppText>
+      <AppText color="textSoft">{t('with', { names: names(who, ar) })}</AppText>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
+        <Video size={16} color={colors.textSoft} />
+        <AppText color="textSoft">{t('meet')}</AppText>
+      </View>
+      {!!snap.from && (
+        <AppText variant="caption" color="textMuted">
+          {t('from', { email: snap.from })}
+        </AppText>
+      )}
+      {waiting && clash.length > 0 && (
+        <View style={{ padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.amberTint }}>
+          <AppText weight="bold" color="amberStrong">
+            {t('clash', { time: new Intl.DateTimeFormat(tagOf(lang), { timeZone: 'Asia/Riyadh', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(clash[0].start)) })}
+          </AppText>
+        </View>
+      )}
+      {waiting && busyPeople.length > 0 && (
+        <AppText variant="caption" color="amberStrong">
+          {t('busy', { names: names(busyPeople, ar) })}
+        </AppText>
+      )}
+      {waiting && hidden.length > 0 && (
+        <AppText variant="caption" color="textMuted">
+          {t('hidden', { names: names(hidden, ar) })}
+        </AppText>
+      )}
+      {stateLine && (
+        <AppText weight="bold" color={status === 'sent' ? 'greenText' : status === 'failed' ? 'red' : 'textMuted'}>
+          {stateLine}
+        </AppText>
+      )}
+      {waiting && current && status === 'awaiting_permission' && grantUrl ? (
+        <View style={{ gap: spacing.sm }}>
+          <AppText variant="caption" color="textSoft">
+            {t('allowHint')}
+          </AppText>
+          <Button label={t('allow')} size="md" onPress={() => Linking.openURL(grantUrl).catch(() => {})} />
+        </View>
+      ) : (
+        waiting &&
+        current && (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+            <Button label={t('send')} size="md" loading={busy === 'send'} disabled={!!busy} onPress={() => op(snap.id, 'send')} />
+            <Button label={t('changeTime')} variant="outline" size="md" disabled={!!busy} onPress={() => setPicking((x) => !x)} />
+            <Button label={t('notNow')} variant="outline" size="md" loading={busy === 'not_now'} disabled={!!busy} onPress={() => op(snap.id, 'not_now')} />
+          </View>
+        )
+      )}
+      {picking && waiting && current && (
+        <View style={{ gap: spacing.xs }}>
+          <AppText variant="caption" color="textMuted">
+            {slots.length ? t('pickTime') : t('noFreeTimes')}
+          </AppText>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+            {slots.map((s) => (
+              <Chip key={s} label={whenText(lang, s)} disabled={!!busy} onPress={() => op(snap.id, 'retime', { starts_at: s }).then(() => setPicking(false))} />
+            ))}
+          </View>
+        </View>
+      )}
+      {!!error && (
+        <AppText variant="caption" color="red">
+          {error}
+        </AppText>
+      )}
+    </View>
+  );
+}
+
+/** «أنقل / ألغي «X»؟»: nothing changes before «إيه» */
+function MeetingChangeCard({ parts, cardId }: { parts: MeetingParts; cardId: string }) {
+  const c = parts.change!;
+  const { busy, error, op, t } = useMeetingTap(cardId);
+  const live = useMeetingRow(c.meeting_id).data;
+  const [no, setNo] = useState(false);
+  const settled = no || (!!live && (live.status !== 'sent' || (c.op === 'reschedule' && live.starts_at === c.starts_at)));
+  if (settled) return null;
+  return (
+    <View style={{ gap: spacing.sm }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+        <Button
+          label={c.op === 'cancel' ? t('confirmCancel') : t('confirmMove')}
+          size="md"
+          loading={busy === c.op}
+          disabled={!!busy}
+          onPress={() => op(c.meeting_id, c.op, { starts_at: c.starts_at, confirmed: true })}
+        />
+        <Button label={t('no')} variant="outline" size="md" disabled={!!busy} onPress={() => setNo(true)} />
+      </View>
+      {!!error && (
+        <AppText variant="caption" color="red">
+          {error}
+        </AppText>
+      )}
+    </View>
+  );
+}
+
+/** the free times as chips (WhatsApp's «غيّر الوقت» answer, when it shows in the app too) */
+function TimesCard({ meetingId, slots, cardId }: { meetingId: string; slots: string[]; cardId: string }) {
+  const { busy, op, lang } = useMeetingTap(cardId);
+  const live = useMeetingRow(meetingId).data;
+  if (live && !['proposed', 'failed', 'awaiting_permission'].includes(live.status)) return null;
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+      {slots.map((s) => (
+        <Chip key={s} label={whenText(lang, s)} disabled={!!busy} onPress={() => op(meetingId, 'retime', { starts_at: s })} />
+      ))}
+    </View>
+  );
+}
+
+function ConnectCalendar() {
+  const { t } = useScreenT(MEETING_NS);
+  return (
+    <TourTarget id="chat.calendar">
+      <View style={{ gap: spacing.xs, padding: spacing.md, borderRadius: radius.card, backgroundColor: colors.primaryTint }}>
+        <AppText variant="caption" color="textSoft">
+          {t('connectHint')}
+        </AppText>
+        <Button label={t('connect')} size="md" onPress={() => router.push('/55-tool?tool=calendar' as Href)} />
+      </View>
+    </TourTarget>
+  );
+}
+
+function Chip({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        minHeight: sizes.touch,
+        justifyContent: 'center',
+        paddingHorizontal: spacing.md,
+        borderRadius: radius.pill,
+        borderWidth: 1,
+        borderColor: colors.borderBlue,
+        backgroundColor: pressed ? colors.primaryTint : colors.surface,
+        opacity: disabled ? 0.6 : 1,
+      })}
+    >
+      <AppText variant="small" weight="bold" color="primary">
+        {label}
+      </AppText>
+    </Pressable>
+  );
+}

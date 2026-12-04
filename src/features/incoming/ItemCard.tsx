@@ -17,14 +17,19 @@ import { FoundFromTo } from '@/features/tasks/FromTo';
 import { useFoundChoicesOn, useIncomingActions, type IncomingItem, type Suggestion, type SuggestionEdit } from './api';
 import { NS } from './strings';
 import { errorText } from '@/lib/errors';
+import { FoundNote } from '@/features/done-evidence/DoneNote';
+import { NS as DONE_NS } from '@/features/done-evidence/strings';
 
 export function ItemCard({ item }: { item: IncomingItem }) {
   const { t } = useScreenT(NS);
   const { lang } = useDirection();
   const actions = useIncomingActions();
   const choicesOn = useFoundChoicesOn();
+  const { t: td } = useScreenT(DONE_NS);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // several finds that look finished fold into one line «٣ يبان إنها خلصت» that opens to their cards (owner, 4 Dec 2026)
+  const [showLooks, setShowLooks] = useState(false);
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key);
     setError(null);
@@ -40,7 +45,9 @@ export function ItemCard({ item }: { item: IncomingItem }) {
     }
   };
   const open = item.suggestions.filter((s) => s.state === 'new');
-  const addable = open.filter((s) => !s.duplicate_of);
+  const addable = open.filter((s) => !s.duplicate_of && !s.looks_done);
+  const looks = open.filter((s) => !!s.looks_done).length;
+  const folded = looks >= 2 && !showLooks;
   const time = formatDue(item.received_at, lang);
   // a meeting: one card with its title, time and who was there, then each person's tasks (owner, 8 Nov)
   const meeting = readMeeting(item.body);
@@ -78,7 +85,18 @@ export function ItemCard({ item }: { item: IncomingItem }) {
       )}
 
       <View style={{ gap: spacing.sm }}>
-        {item.suggestions.map((s, i) => s.state === 'filtered' ? null : (
+        {folded && (
+          <Pressable
+            onPress={() => setShowLooks(true)}
+            accessibilityRole="button"
+            style={{ minHeight: sizes.touch, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.tile, borderWidth: 1, borderColor: colors.green, backgroundColor: colors.greenTint }}
+          >
+            <AppText weight="bold" color="greenText">
+              {td('folded', { count: looks })}
+            </AppText>
+          </Pressable>
+        )}
+        {item.suggestions.map((s, i) => s.state === 'filtered' || (folded && s.state === 'new' && !!s.looks_done) ? null : (
           <SuggestionRow
             key={i}
             s={s}
@@ -89,8 +107,9 @@ export function ItemCard({ item }: { item: IncomingItem }) {
             onAddOwner={() => router.push({ pathname: '/39-team', params: { add: '1', name: s.owner_name ?? '', item: item.id, index: String(i) } })}
             onSetOwner={(ownerId) => run(`s${i}`, () => actions.setOwner(item.id, i, ownerId))}
             onDoneBefore={choicesOn ? () => run(`s${i}`, () => actions.doneBefore(item.id, i)) : undefined}
+            onMarkDone={() => run(`s${i}`, () => actions.doneBefore(item.id, i))}
             onRestore={choicesOn ? () => run(`s${i}`, () => actions.restore(item.id, i)) : undefined}
-                onUndo={choicesOn ? () => run(`s${i}`, () => actions.undoFound(item.id, i)) : undefined}
+                onUndo={choicesOn || s.looks_done ? () => run(`s${i}`, () => actions.undoFound(item.id, i)) : undefined}
                 onWithdraw={s.request_id ? () => run(`s${i}`, () => actions.withdraw(s.request_id!)) : undefined}
           />
         ))}
@@ -264,8 +283,9 @@ function MeetingCard({
                 onAddOwner={() => router.push({ pathname: '/39-team', params: { add: '1', name: s.owner_name ?? '', item: item.id, index: String(i) } })}
                 onSetOwner={(ownerId) => run(`s${i}`, () => actions.setOwner(item.id, i, ownerId))}
                 onDoneBefore={choicesOn ? () => run(`s${i}`, () => actions.doneBefore(item.id, i)) : undefined}
+                onMarkDone={() => run(`s${i}`, () => actions.doneBefore(item.id, i))}
                 onRestore={choicesOn ? () => run(`s${i}`, () => actions.restore(item.id, i)) : undefined}
-                onUndo={choicesOn ? () => run(`s${i}`, () => actions.undoFound(item.id, i)) : undefined}
+                onUndo={choicesOn || s.looks_done ? () => run(`s${i}`, () => actions.undoFound(item.id, i)) : undefined}
                 onWithdraw={s.request_id ? () => run(`s${i}`, () => actions.withdraw(s.request_id!)) : undefined}
               />
             ))}
@@ -319,7 +339,10 @@ function SuggestionRow({
   onRestore,
   onUndo,
   onWithdraw,
+  onMarkDone,
 }: {
+  /** «سجّلها خلصت ✓» under «✓ يبان إنها خلصت»: for whoever sees the note (owner, 4 Dec 2026) */
+  onMarkDone?: () => void;
   /** «اسحب الطلب» on one sent to the manager */
   onWithdraw?: () => void;
   /** «رجّعها» on one just added (Add / «خلصتها قبل»): only that tap, within 5 minutes */
@@ -516,6 +539,9 @@ function SuggestionRow({
             />
           </View>
         </View>
+      ) : s.looks_done?.quote && onMarkDone ? (
+        // a later line shows it finished: the words, and record it as done / add it anyway / ignore (owner, 4 Dec 2026)
+        <FoundNote note={s.looks_done} busy={busy} onDone={onMarkDone} onAdd={() => onAccept()} onIgnore={onIgnore} />
       ) : (
         // one clear "Add" (with a check), Edit and Ignore as round icon buttons: never wraps, thumb-sized
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>

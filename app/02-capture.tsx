@@ -10,6 +10,7 @@
 // tasks come as a BulkCard (untick any, Apply, then Undo for 5 minutes). A new task for several people or one that
 // looks like an open task asks first (PeopleCard / DuplicateCard). Repeating work ("standup every Monday") comes as a
 // RecurringCard to confirm. Task cards show the estimate and Muntej's predicted finish.
+// «حط اجتماع مع نورة الأحد 5» comes as a MeetingCard (backlog 3.00f): nothing reaches Google before «أرسل الدعوة».
 import { InviteLinkCard, type InviteLinkPayload } from '@/features/invite/InviteLinkCard';
 import { intlTag } from '@/lib/i18n/locale';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -21,6 +22,8 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronLeft, Plus, X } from 'lucide-react-native';
 import { TourTarget } from '@/features/walkthrough/TourTarget';
 import { ChatList } from '@/features/chat/ChatList';
+import { MeetingCards } from '@/features/chat/MeetingCard';
+import { meetingParts } from '@/features/chat/meetingApi';
 import { asksNewChat, chatToOpen, dayKey, FRESH_AFTER_MS, newChatId, refuseCard, useChats, type ChatRow } from '@/features/chat/chats';
 import { AppText, BrandSymbol, IconButton, Screen } from '@/components/ui';
 import { colors, radius, shadows, sizes, spacing } from '@/theme/tokens';
@@ -1004,6 +1007,9 @@ function MuntejChatScreen() {
               );
             }
           }
+          // meetings in the calendar (backlog 3.00f): the invite card, its confirm card, «اربط تقويمك» under a reminder
+          const cal = meetingParts(m.payload);
+          if (cal) card = <MeetingCards key={`mt-${m.id}`} parts={cal} cardId={m.id} below={card} />;
           const next = isLatest && !(snap && ended[snap.id]) ? (m.payload?.suggestions ?? []) : [];
           const candidates = isLatest && isCandidates(m.payload) ? m.payload : null;
           return (

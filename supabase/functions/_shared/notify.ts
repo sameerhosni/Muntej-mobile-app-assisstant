@@ -49,7 +49,10 @@ export type AlertKind =
   // tasks for you found in your connected mail / chats, waiting for your OK (one per check): an everyday alert
   | 'tools_found'
   // the doer asks you to cancel a task you gave (ask_to_cancel): you decide, [ألغها] / [خلّها]
-  | 'cancel_asked';
+  | 'cancel_asked'
+  // «✓ يبان إنها خلصت» (raise_done_evidence, owner 4 Dec 2026): a later message shows a task finished: [قفّلها ✓] /
+  // [لا، باقية]. Pushes at once; on WhatsApp only inside the 24 h window (no template: the morning report names them)
+  | 'done_evidence';
 
 /** Which Alerts-screen rule (notification_prefs.rules) switches each kind; null = always on (things done to you). */
 export const RULE_FOR: Record<AlertKind, string | null> = {
@@ -84,6 +87,7 @@ export const RULE_FOR: Record<AlertKind, string | null> = {
   kudos_received: null,
   tools_found: null,
   cancel_asked: null,
+  done_evidence: null,
 };
 
 // Notification budget (BRD v1.2 FR-ZLG-02): one morning brief + exceptions. Exceptions always push; a few everyday
@@ -106,7 +110,11 @@ export const EXCEPTION_KINDS = new Set<AlertKind>([
   'cancel_asked',
   // a task of yours passed its due time with the person doing it (owner, 1 Dec 2026: "at the same time")
   'task_late',
+  // a task looks finished: one tap closes it (owner, 4 Dec 2026); outside the 24 h window it waits for the report
+  'done_evidence',
 ]);
+/** exceptions that never use the WhatsApp template outside the 24 h window: the morning report names them instead */
+export const NO_TEMPLATE_KINDS = new Set<AlertKind>(['done_evidence']);
 /** someone is waiting on the reader: sent through prayer time (not after hours / Friday) */
 export const PRAYER_SKIP_KINDS = new Set<AlertKind>(['new_submission', 'detail_asked', 'task_comment', 'decision_waiting', 'escalated', 'request_answered', 'cancel_asked']);
 /** these go out at once too when the task is high or urgent priority */
@@ -266,6 +274,9 @@ type PendingAlert = {
   body_ar: string | null;
   dedupe_key?: string | null;
 };
+
+/** the note a «✓ يبان إنها خلصت» alert is about, from its key ('evidence:<note>:<seat>') */
+export const evidenceNoteId = (key: string | null | undefined) => /^evidence:([0-9a-f-]{36}):/.exec(key ?? '')?.[1] ?? null;
 
 /** what a question asks about, from its key ('ask:<task>:<due|doneDef|budget>:<day>') */
 export const askedWhat = (a: { dedupe_key?: string | null }) => /^ask:[0-9a-f-]+:(due|doneDef|budget):/.exec(a.dedupe_key ?? '')?.[1] ?? null;
@@ -530,7 +541,7 @@ async function whatsAppAlert(
 ): Promise<'sent' | 'error' | 'outside_window'> {
   const pre = (taskId: string | null | undefined, text: string) => (head(taskId) ? rtl(ar, `*${head(taskId)}*\n${text}`) : text);
   if (!inWindow(person.wa_last_inbound_at)) {
-    if (!m.alerts.some((a) => EXCEPTION_KINDS.has(a.kind) || WIN_KINDS.has(a.kind) || URGENT_WHEN_HIGH.has(a.kind))) return 'outside_window';
+    if (!m.alerts.some((a) => !NO_TEMPLATE_KINDS.has(a.kind) && (EXCEPTION_KINDS.has(a.kind) || WIN_KINDS.has(a.kind) || URGENT_WHEN_HIGH.has(a.kind)))) return 'outside_window';
     const name = ((ar && person.full_name_ar) || person.full_name || '').split(' ')[0];
     return (await waTemplate(person.phone, ACTION_TEMPLATE(), ar ? 'ar' : 'en', [name, m.title], 'act:')) ? 'sent' : 'error';
   }
@@ -588,7 +599,19 @@ async function whatsAppAlert(
         { id: `xk:${a.task_id}`, title: ar ? '👍 خلّها' : '👍 Keep it' },
       ])) && ok;
   }
-  const rest = m.alerts.filter((a) => !carded(a) && !replyable.includes(a) && !questions.includes(a) && !cancelAsks.includes(a));
+  // «يبدو إن «X» خلصت: ردّ فيصل «أرسلته» الثلاثاء 10:14. نقفّلها؟» (owner, 4 Dec 2026): two buttons with their own ids
+  // (R123); a tap checks the note again (R133)
+  const looksDone = m.alerts.filter((a) => a.kind === 'done_evidence' && !!evidenceNoteId(a.dedupe_key)).slice(0, 3);
+  for (const a of looksDone) {
+    const note = evidenceNoteId(a.dedupe_key)!;
+    const body = `✓ *${(ar ? a.title_ar : null) ?? a.title}*\n${(ar ? a.body_ar : null) ?? a.body ?? ''}`.trim();
+    ok =
+      (await waButtons(person.phone, pre(a.task_id, rtl(ar, body)), [
+        { id: `evc:${note}`, title: ar ? 'قفّلها ✓' : 'Close it ✓' },
+        { id: `evk:${note}`, title: ar ? 'لا، باقية' : 'No, still open' },
+      ])) && ok;
+  }
+  const rest = m.alerts.filter((a) => !carded(a) && !replyable.includes(a) && !questions.includes(a) && !cancelAsks.includes(a) && !looksDone.includes(a));
   if (rest.length) {
     const line = (a: PendingAlert) => (ar ? a.title_ar : null) ?? a.title;
     const text = rest.length === m.alerts.length ? rtl(ar, `*${m.title}*\n${m.body}`) : rest.length === 1 ? pre(rest[0].task_id, `*${line(rest[0])}*\n${(ar ? rest[0].body_ar : null) ?? rest[0].body}`) : pre(null, rest.map(line).join('\n'));

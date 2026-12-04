@@ -30,6 +30,8 @@ import { activityCases } from './activity-cases.mjs';
 import { lateCases } from './late-cases.mjs';
 import { chatCases } from './chat-cases.mjs';
 import { ownerCases } from './owner-cases.mjs';
+import { calendarCases } from './calendar-cases.mjs';
+import { doneEvidenceCases } from './done-evidence-cases.mjs';
 import { AREA_PATHS, areasFor, CORE } from './core.mjs';
 import { stopBackground } from './background.mjs';
 
@@ -265,7 +267,7 @@ const secondTry = [];
 
 // checks the AI judges (inbox: each reads its own fresh message and the suggestions it returns), and network blips:
 // one second try before they stop a release. Never a 500 from our own functions (a crash in our code, R137)
-const RETRY_AREAS = new Set(['inbox']);
+const RETRY_AREAS = new Set(['inbox', 'evidence']);
 // «Failed to fetch» / net::ERR_ is the browser's own word for a request the network dropped (12 Nov: the office
 // network drops some HeadlessChrome requests after their OPTIONS)
 // «no answer from the network»: a request to our server still open after 10 s that never reached it (12 Nov: the
@@ -1966,6 +1968,8 @@ if (JWT && (want('server') || want('cases') || want('tasks'))) {
   await lateCases({ check, expect, fn, sql, ids: { QA_ACCOUNT, QA_BOSS } });
   await chatCases({ check, expect, fn, sql, rpc, jwt: JWT, ids: { QA_ACCOUNT, QA_BOSS, QA_PHONE } });
   await ownerCases({ check, expect, fn, sql, jwt: JWT, ids: { QA_BOSS } });
+  await calendarCases({ check, expect, fn, sql, jwt: JWT, ids: { QA_ACCOUNT, QA_BOSS } });
+  await doneEvidenceCases({ check, expect, fn, sql, rpc, get, jwt: JWT, jwtFor, ids: { QA_ACCOUNT, QA_BOSS } });
 }
 if (JWT && (want('server') || want('cases') || want('invites'))) {
   await inviteCases({ check, expect, fn, sql, jwt: JWT, jwtFor, rpc, ids: { QA_ACCOUNT, QA_BOSS } });

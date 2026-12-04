@@ -17,6 +17,9 @@ import { useResolveDecision } from '@/features/decisions/useResolveDecision';
 import { invalidateTaskData, keepTask, setTaskOwner, setTaskStatus } from '@/features/chat/api';
 import { useCancelFlow } from './CancelFlow';
 import { useIncomingCount } from '@/features/incoming/api';
+import { useEvidenceActions, useOpenEvidence, type EvidenceNote } from '@/features/done-evidence/api';
+import { useNoteLine } from '@/features/done-evidence/DoneNote';
+import { TourTarget } from '@/features/walkthrough/TourTarget';
 
 const NS = registerStrings('needsYouTab', {
   en: {
@@ -49,6 +52,9 @@ const NS = registerStrings('needsYouTab', {
     done: 'Done ✓',
     empty: 'Nothing waits on you 👌',
     failed: 'Didn’t save. Try again?',
+    evidence: '✓ Looks done already',
+    closeIt: 'Close it ✓',
+    stillOpen: 'No, still open',
   },
   ar: {
     tab: 'يحتاجك',
@@ -80,6 +86,9 @@ const NS = registerStrings('needsYouTab', {
     done: 'تم ✓',
     empty: 'ما فيه شي ينتظرك 👌',
     failed: 'ما انحفظ. جرّب مرة ثانية؟',
+    evidence: '✓ يبان إنها خلصت',
+    closeIt: 'قفّلها ✓',
+    stillOpen: 'لا، باقية',
   },
 });
 export const NEEDS_NS = NS;
@@ -88,12 +97,14 @@ type AskAlert = { id: string; kind: 'detail_asked' | 'task_comment' | 'cancel_as
 
 export type NeedRow = {
   key: string;
-  kind: 'review' | 'ask' | 'comment' | 'time' | 'busy' | 'approval' | 'decision' | 'cancel' | 'askup' | 'owner';
+  kind: 'review' | 'ask' | 'comment' | 'time' | 'busy' | 'approval' | 'decision' | 'cancel' | 'askup' | 'owner' | 'evidence';
   title: string;
   sub: string;
   taskId: string | null;
   decision?: DecisionWithContext;
   alertIds?: string[];
+  /** «✓ يبان إنها خلصت» (owner, 4 Dec 2026) */
+  note?: EvidenceNote;
 };
 
 const TONE: Record<NeedRow['kind'], { bg: ColorToken; fg: ColorToken }> = {
@@ -107,6 +118,7 @@ const TONE: Record<NeedRow['kind'], { bg: ColorToken; fg: ColorToken }> = {
   cancel: { bg: 'redTint', fg: 'red' },
   askup: { bg: 'primaryTint', fg: 'primary' },
   owner: { bg: 'amberTint', fg: 'amberText' },
+  evidence: { bg: 'greenTint', fg: 'greenText' },
 };
 
 /** Everything waiting on the signed-in person (also gives the tab its count). */
@@ -162,9 +174,26 @@ export function useNeedsYou() {
   const ownerless: NeedRow[] = (tasks.data ?? [])
     .filter((x) => x.status === 'draft' && !x.owner_id && x.assigner_id === meId && (x.source === 'text' || x.source === 'voice') && Date.now() - Date.parse(x.created_at) < 30 * 86_400_000)
     .map((x) => ({ key: `o-${x.id}`, kind: 'owner' as const, title: x.title, sub: t('ownerSub'), taskId: x.id }));
+  // «✓ يبان إنها خلصت» (owner, 4 Dec 2026): a task a later message shows finished, one row per task with the words
+  const notes = useOpenEvidence(!!meId);
+  const noteLine = useNoteLine();
+  const OPEN_TASK = ['assigned', 'in_progress', 'blocked', 'returned'];
+  const looksDone: NeedRow[] = Object.values(
+    (notes.data ?? []).reduce<Record<string, EvidenceNote>>((m, n) => (m[n.task_id] ??= n, m), {}),
+  )
+    .filter((n) => OPEN_TASK.includes((tasks.data ?? []).find((x) => x.id === n.task_id)?.status ?? ''))
+    .map((n) => ({
+      key: `e-${n.task_id}`,
+      kind: 'evidence' as const,
+      title: titleOf(n.task_id) ?? '',
+      sub: noteLine({ quote: n.quote, by: n.said_by, source: n.source, at: n.said_at }),
+      taskId: n.task_id,
+      note: n,
+    }));
   const rowsRaw: NeedRow[] = [
     ...reviews,
     ...ownerless,
+    ...looksDone,
     ...(decisions.data ?? []).map((d) => {
       const kind: NeedRow['kind'] =
         d.type === 'extension_request' ? 'time' : d.type === 'priority_question' ? 'busy' : d.type === 'approval_request' ? 'approval' : (d.type as string) === 'task_request' ? 'askup' : 'decision';
@@ -263,6 +292,7 @@ export function NeedsYouList({ only, noDecisions = false }: { only?: NeedGroup; 
   const rows = all.rows.filter((r) => (!only || groupOf(r.kind) === only) && !(noDecisions && r.decision));
   const resolve = useResolveDecision();
   const cancelFlow = useCancelFlow();
+  const evidence = useEvidenceActions();
   const [state, setState] = useState<Record<string, 'busy' | 'done' | 'failed'>>({});
 
   const run = async (key: string, work: () => Promise<unknown>) => {
@@ -328,6 +358,12 @@ export function NeedsYouList({ only, noDecisions = false }: { only?: NeedGroup; 
                   },
                   { label: t('pickSomeone'), onPress: () => open(r) },
                 ]
+            : r.kind === 'evidence' && r.note
+              ? [
+                  // a task that needs proof goes for review with the reply attached; the server decides (R107)
+                  { label: t('closeIt'), primary: true, onPress: () => run(r.key, () => evidence.answer(r.note!, 'close')) },
+                  { label: t('stillOpen'), onPress: () => run(r.key, () => evidence.answer(r.note!, 'keep')) },
+                ]
             : r.kind === 'cancel'
               ? [
                   // the doer asked to cancel it: the giver settles it here (reviewer, 10 Nov)
@@ -349,7 +385,9 @@ export function NeedsYouList({ only, noDecisions = false }: { only?: NeedGroup; 
                 ]
               : [{ label: t('openReply'), primary: true, onPress: () => open(r) }];
         return (
-          <Card key={r.key} padding={spacing.md} style={{ gap: 6, opacity: st === 'done' ? 0.55 : 1 }}>
+          // (the first «يبان إنها خلصت» row is where Saree3's walkthrough points: feature done_evidence)
+          <TourTarget key={r.key} id={r.kind === 'evidence' ? 'needs.evidence' : `needs.${r.key}`}>
+          <Card padding={spacing.md} style={{ gap: 6, opacity: st === 'done' ? 0.55 : 1 }}>
             <Pressable onPress={() => open(r)} accessibilityRole="link" style={{ gap: 3 }}>
               <View style={{ alignSelf: 'flex-start', backgroundColor: colors[tone.bg], borderRadius: radius.pill, paddingHorizontal: spacing.sm, paddingVertical: 2 }}>
                 <AppText variant="caption" weight="extrabold" color={tone.fg}>
@@ -402,6 +440,7 @@ export function NeedsYouList({ only, noDecisions = false }: { only?: NeedGroup; 
               </AppText>
             )}
           </Card>
+          </TourTarget>
         );
       })}
       {cancelFlow.ui}

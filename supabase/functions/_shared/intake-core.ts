@@ -10,6 +10,7 @@ import { HttpError, requireEnv } from './http.ts';
 import { AI_CONSENT_REQUIRED, aiAllowed } from './ai-consent.ts';
 import { buildPlan } from './followup-plan.ts';
 import { review } from './review.ts';
+import { evidenceOn, findDoneEvidence, findMeetingHeld, quoteIn, raiseNote } from './done-evidence.ts';
 
 export const MAX_TEXT = 12_000;
 /** a recorded meeting's transcript is longer than a pasted message */
@@ -68,6 +69,15 @@ const Found = z.object({
     .describe(
       'numbers from waiting_here: work these messages show is already handled (the user or the person asked replied "done" / "sent" / "تم" / "أرسلتها", shared the file, answered the question, or someone else took it). Empty when none',
     ),
+  answered_evidence: z
+    .array(
+      z.object({
+        number: z.number().describe('the waiting_here number'),
+        quote: z.string().describe('the exact words in the new messages that show it handled, copied character for character (max 160)'),
+        said_by: z.string().describe('who wrote those words, as the message names them, or empty'),
+      }),
+    )
+    .describe('for every number in answered: the words that show it. Empty when none'),
 });
 type FoundTask = z.infer<typeof Found>['tasks'][number];
 const { $schema: _ignored, ...SCHEMA } = z.toJSONSchema(Found) as Record<string, unknown>;
@@ -96,7 +106,8 @@ Rules:
 - user_is_manager = true: the user runs a team, and a request reaching their inbox / chat / meeting is not automatically theirs. This holds even when the message says "you" / "can you…" / "تقدر" to the user: a manager hands such work on. Work someone on the team can do (prepare, check, test, review a file, fill in a form, write a report, data entry, follow up with a client, design, build) → owner_id = the teammate whose title, then skills, fit it best (a test / QA job → the tester; marketing work → the marketer). The user is the owner ONLY for what needs them personally: approve, decide, sign, attend a meeting they're invited to, reply as themselves, or when the message says they will do it. No teammate fits → null, not the user.
 - When only_users_work = true — ONLY THE USER'S WORK (owner, 10 Nov: "we need only the ones addressed to me, and only me"): a task is kept only when it is asked of the user (asked_of_user = true), or the user themself asks someone for it (asked_by_user = true, owner = that person). Work other people ask each other, teammates included, is NOT a task here: read it as context (who already answered, who took it), never list it.
 - Lines under "--- Earlier in this conversation (context only…) ---" were read before: NEVER a task from them. Use them only to understand the new messages (who asked whom, who already answered or took it).
-- waiting_here lists work from this same conversation still waiting (numbered). When the new messages show one is already handled, put its number in answered, and don't list it again as a task.
+- waiting_here lists work from this same conversation still waiting (numbered). When the new messages show one is already handled, put its number in answered (with the exact words that show it in answered_evidence), and don't list it again as a task.
+- show_done = true: work asked of the user that a later line of the SAME message already shows done by them ("sent it", "أرسلتها", "تم") is still listed as a task (the next step shows it as already done with those words, so the user can record it): this overrides the "already done / already answered" exclusions above for that work only. show_done = false: leave it out.
 - When only_users_work = true — sent by the user (sent_by_user = true, or the sender is one of user_emails / user_name): this is the ONE case where work not asked of the user is still listed (it is handed to the people it's sent to, so "only what is asked of the user" does not drop it): list every concrete ask in it, one task each; everything asked there is asked_by_user = true and asked_of_user = false: it is the other person's work, never the user's.
 - Group chats, channels and meetings (is_group = true): the user sees every line but only some of it is theirs. Keep a task only when it is asked of the user (by name, @mention, or "you" in a reply to them), or the user asks someone for it (only_users_work = false: also when it is asked of a named team member), or of everyone ("@all", "team", "يا شباب") AND the user's title / role fits the work. Work for named people or teams that are not in team ("Anas", "the dev team", "OP team", "Nabulsi to follow up") → outside = true.
 - Direct messages ("Direct message between: A, B"): two people talking, so the header says who everything is for. What the user writes there asking, telling or reminding ("Check for explee every 10 min pls", "عشان كده قلتلك تبعتي من الإيميل", "راجعي الملف") is the OTHER person's work, even with no name in the line: owner = the other person, asked_by_user = true, never the user. In team (match loosely: "N Emira" = "Nouran Emira") → owner_id; not → owner_name = their name, outside = true. It is the user's only when the other person asks the user for it or the user clearly promises to do it for them ("I'll send it", "راح أرسلها"). Saying what they are doing themself is not a task for anyone. Read the whole conversation before deciding who each thing is for.
@@ -104,6 +115,7 @@ Rules:
 - Chats (google_chat, slack, teams, whatsapp) are conversations, not to-do lists (owner: "it's only chats, not tasks"). Default to NO task. A chat line is a task only when someone clearly asks a specific person (the user, or a teammate by name) for a concrete piece of work that is still open at the end of the conversation. NOT tasks in a chat: asking for, arranging or agreeing on a call / meeting, even before it's agreed ("can we have a call?", "إذا يناسبكم مكالمة", "4 pm ok?", "shall I put it in the calendar?": the calendar holds it); greetings and small talk; a question or ask the user already answered or handled in the same chat ("let me check", "check now", "done", "sent", "اى اكيد", "تمام"); someone posting their own list of work, plans or status ("X — done", "planned for tomorrow", a bare list of items with no one asked): that is the poster's own work, so owner = the poster (not in team → outside = true), never a teammate; links and files shared.
 - Never give work to a teammate only because they are the only one, or because nobody else is in team: role / skill matching needs a title or skills that really fit; a teammate with no title and no skills matches only by name.
 - Sharing an article, a link or news with no ask ("FYI", "check this out") is not a task.
+- Calendar (calendar, outlook_calendar): a meeting, an invite, its time, its attendees and its agenda topics are NEVER tasks ("attend the meeting", «حضور اجتماع», "join the call", "discuss the budget"): the calendar already holds them. Only concrete work the notes or agenda ask of a person is a task: preparation before an upcoming meeting ("Faisal brings the price list", «جهّز العرض») due before it starts, or an action item written in a finished meeting's notes.
 - Information is not a task: news about someone else's plan or status ("Noura is on leave today so she starts tomorrow", "the release moved to Sunday", "X is done") has no task unless it asks someone to do something.
 - user_is_delegating = true: the user is talking to you (their assistant) by voice or text, as a manager handing out work. "I need someone to…", "احتاج حد يسوي", "خل أحد", "أحد من الفريق", a role or a team ("QE", "QA", "المبيعات", "the designer") → owner_id = the team member whose title, then skills, fit the work best (a test / QA / QE job → the tester; a report → whoever owns that area). NEVER the user for these. The user is the owner only when they say so ("remind me", "I'll", "ذكرني", "أنا بسويها", "لي أنا") or nobody else exists. This overrides rule 3 above.
 - earlier_request (when given): the same person's message a few minutes ago and the tasks you found in it, still waiting. If this message only adjusts that work ("make it tomorrow", "give it to someone in QE", "لا، أبيها تخلص بكرة", "أضفها على…"), return those earlier tasks again with the changes applied (keep their title and details unless the message changes them; resolve owner and due_at with the rules above) and amends_earlier = true. New work → amends_earlier = false.
@@ -131,7 +143,12 @@ export type Suggestion = FoundTask & {
   done_before?: boolean;
   /** how «خلصتها قبل» closed it: 'done', or 'submitted' (gone to the manager to approve) */
   done_status?: string;
+  /** «✓ يبان إنها خلصت» (owner, 4 Dec 2026): a later line shows it finished. It stays on the list with these words and
+   *  asks «سجّلها خلصت ✓» / «لا، أضفها» / «تجاهل»; never added by itself */
+  looks_done?: LooksDone | null;
 };
+/** the words that show it finished: who wrote them, where and when (the quote is checked to be in the message) */
+export type LooksDone = { quote: string; by: string | null; at: string | null; source: string };
 export type Item = {
   id: string;
   owner_id: string;
@@ -150,7 +167,7 @@ type OpenTask = { id: string; title: string; owner_id: string | null };
 export type Creator = (p: Record<string, unknown>) => Promise<string>;
 
 /** sure enough to add without asking: explicit, owner and date known, not already a task */
-export const isSure = (s: Suggestion) => s.state === 'new' && s.confidence >= 0.85 && !!s.owner_id && !!s.due_at && !s.duplicate_of;
+export const isSure = (s: Suggestion) => s.state === 'new' && s.confidence >= 0.85 && !!s.owner_id && !!s.due_at && !s.duplicate_of && !s.looks_done;
 
 const words = (x: string) =>
   new Set(
@@ -277,6 +294,9 @@ const TASK_SOURCE: Record<string, string> = {
   jira: 'jira',
   azure_devops: 'azure_devops',
   google_chat: 'google_chat',
+  // a meeting's prep / notes and an invite to answer (Google and Outlook calendars)
+  calendar: 'meeting',
+  outlook_calendar: 'meeting',
 };
 
 /** short names (≤20) for waiting tasks found before Muntej wrote them (owner, 11 Nov, option B): one small AI call for
@@ -410,6 +430,8 @@ export async function doneBefore(admin: SupabaseClient, profileId: string, item:
     action: 'task_done_before',
     summary: `Marked "${s.title}" as already done (found in ${item.source})`,
     summary_ar: `علّمت «${s.title}» إنها خلصت قبل (من ${item.source})`,
+    // the words that showed it finished, when Saree3 found them (owner, 4 Dec 2026)
+    reason: s.looks_done?.quote ? `«${s.looks_done.quote}»${s.looks_done.by ? ` — ${s.looks_done.by}` : ''}`.slice(0, 300) : null,
     undoable: true,
   });
   s.task_id = taskId;
@@ -489,6 +511,9 @@ export type IngestInput = {
   };
   /** every task found waits for the person's OK (Gmail): nothing is added by itself */
   confirmFirst?: boolean;
+  /** a calendar meeting that took place with no notes: it only tells findMeetingHeld it was held (the «يبان إنها
+   *  خلصت» note on the task to hold it), never read for tasks; saved as a «nothing» item so it is read once */
+  heldOnly?: boolean;
   /** the connected account it was read from (its tool page shows it) */
   connectionId?: string | null;
   /** the person is telling Saree3 to get work done (WhatsApp): "someone" / a role means the best-fit teammate, not them */
@@ -536,8 +561,41 @@ async function waitingHere(admin: SupabaseClient, input: IngestInput): Promise<W
   return out.filter((w) => !w.task_id || stillOpen.has(w.task_id)).slice(0, 15);
 }
 
+/** Option B (owner, 4 Dec 2026): what the same conversation shows handled is never closed on a guess any more. A waiting
+ *  suggestion stays on the list with the words («✓ يبان إنها خلصت», looks_done); an open task gets ONE note
+ *  (raise_done_evidence) that asks «قفّلها ✓» / «لا، باقية». Only with a quote really in the new messages (R5).
+ *  Returns the task ids it raised a note for. */
+async function noteAnswered(
+  admin: SupabaseClient,
+  profileId: string,
+  list: { w: Waiting; quote: string; by: string | null }[],
+  msg: { source: string; at: string; key: string; ref: string | null },
+) {
+  const byItem = new Map<string, typeof list>();
+  for (const x of list.filter((y) => !y.w.task_id)) byItem.set(x.w.item_id, [...(byItem.get(x.w.item_id) ?? []), x]);
+  for (const [itemId, xs] of byItem) {
+    const { data: it } = await admin.from('incoming_items').select('*').eq('id', itemId).maybeSingle();
+    if (!it) continue;
+    const item = it as Item;
+    let touched = false;
+    for (const { w, quote, by } of xs) {
+      const s = item.suggestions[w.index];
+      if (!s || s.state !== 'new' || s.looks_done) continue;
+      s.looks_done = { quote: quote.slice(0, 200), by, at: msg.at, source: msg.source };
+      touched = true;
+    }
+    if (touched) await saveItem(admin, item);
+  }
+  const raised: string[] = [];
+  for (const { w, quote, by } of list.filter((y) => y.w.task_id)) {
+    const id = await raiseNote(admin, profileId, w.task_id!, { source: msg.source, quote, by, at: msg.at, key: msg.key, ref: msg.ref });
+    if (id) raised.push(w.task_id!);
+  }
+  return raised;
+}
+
 /** closes what the conversation shows already handled: a waiting suggestion leaves the list, an open task of the user's
- *  is closed as done. Each is logged with why */
+ *  is closed as done. Each is logged with why (people without done_evidence yet; testers get noteAnswered) */
 async function closeAnswered(admin: SupabaseClient, profileId: string, list: Waiting[], why: string) {
   const byItem = new Map<string, Waiting[]>();
   for (const w of list) byItem.set(w.item_id, [...(byItem.get(w.item_id) ?? []), w]);
@@ -578,6 +636,48 @@ async function closeAnswered(admin: SupabaseClient, profileId: string, list: Wai
   );
 }
 
+/** a calendar meeting that took place with no notes (backlog 3.00f): no task reading at all — only findMeetingHeld, which
+ *  raises «يبان إنها خلصت» on the open task to hold it; kept as a «nothing» item (no suggestions, not on any list) so the
+ *  same meeting is read once */
+async function heldOnly(admin: SupabaseClient, input: IngestInput, body: string, externalId: string): Promise<Item & { duplicate_message?: boolean }> {
+  const title = /^Meeting: (.+)$/m.exec(body)?.[1]?.trim();
+  const endedAt = input.receivedAt && !Number.isNaN(Date.parse(input.receivedAt)) ? input.receivedAt : new Date().toISOString();
+  if (title && ['calendar', 'outlook_calendar'].includes(input.source) && !/^Starts: /m.test(body) && (await evidenceOn(admin, input.profileId)))
+    await findMeetingHeld(admin, input.profileId, {
+      source: input.source,
+      title,
+      endedAt,
+      key: `${input.source}:${externalId}:held`,
+      organiser: /^Organiser: (.+)$/m.exec(body)?.[1]?.trim() || input.sender || null,
+      ref: input.conversation ?? null,
+    });
+  const { data, error } = await admin
+    .from('incoming_items')
+    .insert({
+      owner_id: input.profileId,
+      source: input.source,
+      connection_id: input.connectionId ?? null,
+      conversation: input.conversation ?? null,
+      external_id: externalId,
+      sender: input.sender ?? null,
+      subject: input.subject ?? null,
+      body,
+      summary: `${input.source}: ${title ?? ''}`.slice(0, 300),
+      received_at: endedAt,
+      status: 'nothing',
+      suggestions: [],
+    })
+    .select('*')
+    .single();
+  if (error) {
+    // read at the same moment by another run: the same item
+    const { data: same } = await admin.from('incoming_items').select('*').eq('owner_id', input.profileId).eq('source', input.source).eq('external_id', externalId).maybeSingle();
+    if (same) return { ...(same as Item), duplicate_message: true };
+    throw error;
+  }
+  return data as Item;
+}
+
 /** Reads a message and saves it as an incoming item (auto-adding the sure tasks). Same message twice → the same item. */
 export async function ingestMessage(admin: SupabaseClient, input: IngestInput): Promise<Item & { duplicate_message?: boolean }> {
   const text = input.text.trim();
@@ -593,6 +693,7 @@ export async function ingestMessage(admin: SupabaseClient, input: IngestInput): 
     .eq('external_id', externalId)
     .maybeSingle();
   if (existing.data && !input.rereadId) return { ...(existing.data as Item), duplicate_message: true };
+  if (input.heldOnly) return await heldOnly(admin, input, body, externalId);
   // free text is read by the AI: only with the reader's permission (a task tool's ready-made task needs no AI)
   if (!input.structured && !(await aiAllowed(input.profileId, admin))) throw new HttpError(403, AI_CONSENT_REQUIRED);
 
@@ -612,13 +713,15 @@ export async function ingestMessage(admin: SupabaseClient, input: IngestInput): 
   const fromUser = myAddrs.some((a) => (input.sender ?? '').toLowerCase().includes(a) || fromLine.includes(a));
   // a group conversation: not every line is for the reader
   const isGroup =
-    ['slack', 'teams', 'meet', 'meeting', 'calendar'].includes(input.source) || (input.source === 'google_chat' && input.subject !== 'Direct message');
+    ['slack', 'teams', 'meet', 'meeting', 'calendar', 'outlook_calendar'].includes(input.source) || (input.source === 'google_chat' && input.subject !== 'Direct message');
   const onlyMine = me?.role === 'employee';
   // only the user's work, hand-offs and closing what's answered: testers first, everyone after --live (R69)
   const onlyUsersWork = !!input.connectionId && (await admin.rpc('feature_on_for', { p_key: 'tools_only_mine', p_profile: input.profileId })).data === true;
   // work still waiting from this same conversation (Nouran, 10 Nov: "auto cancel the task if the user responded already
   // with the request over the integrated channel"): the reader says which the new messages show handled
   const waiting = !st && onlyUsersWork && !input.rereadId ? await waitingHere(admin, input) : [];
+  // «✓ يبان إنها خلصت» is on for this person (testers first): already-done work is listed so it can be shown with its words
+  const evidence = !st && !input.rereadId && (!!input.connectionId || input.source === 'whatsapp') ? await evidenceOn(admin, input.profileId) : false;
   const found: z.infer<typeof Found> = st
     ? {
         language: /[؀-ۿ]/.test(st.title) ? 'ar' : 'en',
@@ -648,6 +751,7 @@ export async function ingestMessage(admin: SupabaseClient, input: IngestInput): 
           },
         ],
         answered: [],
+        answered_evidence: [],
       }
     : await extract(body, {
         current_time_riyadh: `${new Intl.DateTimeFormat('en-GB', {
@@ -677,10 +781,42 @@ export async function ingestMessage(admin: SupabaseClient, input: IngestInput): 
         user_is_delegating: !!input.delegating,
         earlier_request: input.earlier ?? null,
         waiting_here: waiting.map((w, i) => ({ number: i + 1, title: w.title })),
+        show_done: evidence,
       });
   // what the new messages show already handled: closed by itself, logged (and undoable for a task)
   const answeredNow = (found.answered ?? []).map((n) => waiting[n - 1]).filter(Boolean);
-  if (answeredNow.length) await closeAnswered(admin, input.profileId, answeredNow, found.summary);
+  // «✓ يبان إنها خلصت» (owner, 4 Dec 2026, option B, testers first): the same-thread «تم» raises a note with the words
+  // instead of closing; then any of the person's other open tasks this message shows finished (not only this thread)
+  const msgAt = input.receivedAt && !Number.isNaN(Date.parse(input.receivedAt)) ? input.receivedAt : now.toISOString();
+  const msgKey = `${input.source}:${externalId}`;
+  let noted: string[] = [];
+  if (answeredNow.length && evidence) {
+    const words = new Map((found.answered_evidence ?? []).map((e) => [e.number, e]));
+    const withQuote = (found.answered ?? [])
+      .map((n) => ({ w: waiting[n - 1], e: words.get(n) }))
+      .filter((x) => !!x.w && !!x.e && quoteIn(body, x.e.quote))
+      .map((x) => ({ w: x.w, quote: x.e!.quote.trim(), by: x.e!.said_by?.trim() || input.sender || null }));
+    noted = await noteAnswered(admin, input.profileId, withQuote, { source: input.source, at: msgAt, key: msgKey, ref: input.conversation ?? null });
+  } else if (answeredNow.length) await closeAnswered(admin, input.profileId, answeredNow, found.summary);
+  if (evidence)
+    await findDoneEvidence(
+      admin,
+      input.profileId,
+      { source: input.source, text: body, key: msgKey, sender: input.sender ?? null, at: msgAt, ref: input.conversation ?? null },
+      [...noted, ...answeredNow.map((w) => w.task_id).filter((x): x is string => !!x)],
+    );
+  // a calendar meeting that took place (an ended Google / Outlook calendar item, never an invite or an upcoming one with
+  // its «Starts:» line): the open task to hold or arrange it gets a note with the event's title and time
+  const meetingTitle = /^Meeting: (.+)$/m.exec(body)?.[1]?.trim();
+  if (evidence && meetingTitle && ['calendar', 'outlook_calendar'].includes(input.source) && !/^Starts: /m.test(body))
+    await findMeetingHeld(admin, input.profileId, {
+      source: input.source,
+      title: meetingTitle,
+      endedAt: msgAt,
+      key: `${msgKey}:held`,
+      organiser: /^Organiser: (.+)$/m.exec(body)?.[1]?.trim() || input.sender || null,
+      ref: input.conversation ?? null,
+    });
 
   const teamIds = new Set(input.team.map((p) => p.id));
   // email: only real tasks reach the person (a "maybe" from a mailbox is noise)
@@ -715,7 +851,15 @@ export async function ingestMessage(admin: SupabaseClient, input: IngestInput): 
   // a meeting: its work is only for the people in it (owner, 8 Nov: "any meeting you should read the attendees and get
   // tasks for them not any other persons"). A teammate who wasn't there never gets it; with one other person in the
   // meeting, it's theirs (in the team or not)
-  const meeting = input.source === 'meet' || /^Google Meet meeting/m.test(body) ? meetingPeople(body, myNames) : null;
+  // a calendar meeting too (Google / Outlook): only its Organiser / Invited lines (the head) — its notes' "Agenda: …"
+  // lines are not speakers
+  const calendarSrc = input.source === 'calendar' || input.source === 'outlook_calendar';
+  const meeting =
+    input.source === 'meet' || /^Google Meet meeting/m.test(body)
+      ? meetingPeople(body, myNames)
+      : calendarSrc && !st && /^(?:Organiser|Invited):/m.test(body.split('\n\n')[0])
+        ? meetingPeople(body.split('\n\n')[0], myNames)
+        : null;
   const inMeeting = meeting ? new Set(meeting.map((m) => teammateByName(m, input.team)).filter((x): x is string => !!x)) : null;
   const onlyOther = meeting?.length === 1 ? meeting[0] : null;
   const onlyOtherId = onlyOther ? teammateByName(onlyOther, input.team) : null;
@@ -786,10 +930,19 @@ export async function ingestMessage(admin: SupabaseClient, input: IngestInput): 
               (!!dmWith || !!meeting) && t.owner_id !== input.profileId))),
     );
   // an employee keeps their own work, and their own asks to teammates (those become the teammate's task)
-  const kept = onlyMine ? relevant.filter((t) => t.owner_id === input.profileId || (t.asked_by_user && !!t.owner_id)) : relevant;
+  const kept0 = onlyMine ? relevant.filter((t) => t.owner_id === input.profileId || (t.asked_by_user && !!t.owner_id)) : relevant;
+  // from a calendar, being in the meeting is never a task (the calendar holds it): «حضور اجتماع», attend / join (R5:
+  // decided here, not only in the prompt)
+  const ATTEND = /^\s*(?:حضور|احضر|أحضر|نحضر|يحضر|الحضور|المشاركة في|مشاركة في|انضم|الانضمام)\s|^\s*(?:اجتماع|الاجتماع)\s+(?:مع|حول|عن)\s|^\s*(?:attend|join|be at|go to)\b|^\s*meeting (?:with|about)\b/i;
+  const kept = calendarSrc && !st ? kept0.filter((t) => !ATTEND.test(t.title)) : kept0;
+  // a meeting still ahead (prep asked before it): its start, from the reader's own Starts: line
+  const startsLine = calendarSrc && !st && externalId.startsWith('calprep:') ? /^Starts: (\S+)$/m.exec(body)?.[1] : undefined;
+  const prepBy = startsLine && !Number.isNaN(Date.parse(startsLine)) ? new Date(startsLine).toISOString() : null;
   const suggestions: Suggestion[] = kept.slice(0, MAX_TASKS).map((t) => {
     const owner = t.owner_id && teamIds.has(t.owner_id) ? t.owner_id : null;
-    const due = t.due_at && !Number.isNaN(Date.parse(t.due_at)) ? t.due_at : null;
+    const due0 = t.due_at && !Number.isNaN(Date.parse(t.due_at)) ? t.due_at : null;
+    // prep for a meeting coming up (calendar, 3.00f) is due by the time it starts, never after (decided here, R5)
+    const due = prepBy && (!due0 || Date.parse(due0) > Date.parse(prepBy)) ? prepBy : due0;
     return {
       ...t,
       owner_id: owner,
@@ -876,7 +1029,7 @@ export async function ingestMessage(admin: SupabaseClient, input: IngestInput): 
   // from Gmail (owner, 10 Nov: "make it the teammate's task straight away (create it and forget it) as this is our
   // biggest value"). Only the person's "add by itself" switch (Autopilot) stops it
   const handoff = (s: Suggestion) =>
-    onlyUsersWork && !!s.asked_by_user && !!s.owner_id && s.owner_id !== input.profileId && s.state === 'new' && !s.duplicate_of;
+    onlyUsersWork && !!s.asked_by_user && !!s.owner_id && s.owner_id !== input.profileId && s.state === 'new' && !s.duplicate_of && !s.looks_done;
   const autoOn = (ap?.rules as Record<string, boolean> | undefined)?.incoming_auto !== false;
   const goes = (s: Suggestion) => (handoff(s) || (!input.confirmFirst && sure(s))) && autoOn;
   if (item.suggestions.some(goes)) {

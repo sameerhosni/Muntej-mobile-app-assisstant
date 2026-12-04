@@ -1019,6 +1019,113 @@ export type Database = {
           },
         ]
       }
+      meetings: {
+        Row: {
+          account_id: string | null
+          attendees: Json
+          cancelled_at: string | null
+          card_msg_id: string | null
+          chat_id: string | null
+          clash: Json
+          connection_id: string | null
+          created_at: string
+          ends_at: string
+          free_slots: Json
+          google_event_id: string | null
+          html_link: string | null
+          id: string
+          last_error: string | null
+          meet_link: string | null
+          profile_id: string
+          sent_at: string | null
+          starts_at: string
+          status: string
+          task_id: string | null
+          title: string
+          tz: string
+          updated_at: string
+        }
+        Insert: {
+          account_id?: string | null
+          attendees?: Json
+          cancelled_at?: string | null
+          card_msg_id?: string | null
+          chat_id?: string | null
+          clash?: Json
+          connection_id?: string | null
+          created_at?: string
+          ends_at: string
+          free_slots?: Json
+          google_event_id?: string | null
+          html_link?: string | null
+          id?: string
+          last_error?: string | null
+          meet_link?: string | null
+          profile_id: string
+          sent_at?: string | null
+          starts_at: string
+          status?: string
+          task_id?: string | null
+          title: string
+          tz?: string
+          updated_at?: string
+        }
+        Update: {
+          account_id?: string | null
+          attendees?: Json
+          cancelled_at?: string | null
+          card_msg_id?: string | null
+          chat_id?: string | null
+          clash?: Json
+          connection_id?: string | null
+          created_at?: string
+          ends_at?: string
+          free_slots?: Json
+          google_event_id?: string | null
+          html_link?: string | null
+          id?: string
+          last_error?: string | null
+          meet_link?: string | null
+          profile_id?: string
+          sent_at?: string | null
+          starts_at?: string
+          status?: string
+          task_id?: string | null
+          title?: string
+          tz?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "meetings_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "meetings_connection_id_fkey"
+            columns: ["connection_id"]
+            isOneToOne: false
+            referencedRelation: "connections"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "meetings_profile_id_fkey"
+            columns: ["profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "meetings_task_id_fkey"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "tasks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       notification_prefs: {
         Row: {
           channels: Json
@@ -1056,6 +1163,9 @@ export type Database = {
       }
       oauth_states: {
         Row: {
+          connection_id: string | null
+          meeting_id: string | null
+          purpose: string | null
           created_at: string
           profile_id: string
           provider: string
@@ -1064,6 +1174,9 @@ export type Database = {
           verifier: string | null
         }
         Insert: {
+          connection_id?: string | null
+          meeting_id?: string | null
+          purpose?: string | null
           created_at?: string
           profile_id: string
           provider: string
@@ -1072,6 +1185,9 @@ export type Database = {
           verifier?: string | null
         }
         Update: {
+          connection_id?: string | null
+          meeting_id?: string | null
+          purpose?: string | null
           created_at?: string
           profile_id?: string
           provider?: string

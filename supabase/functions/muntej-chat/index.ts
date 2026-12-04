@@ -38,6 +38,8 @@ async function deliverNow() {
 import { buildPlan } from '../_shared/followup-plan.ts';
 import { fold, isJustAdd, isSelfAnswer, namedIn, namesOnly } from '../_shared/owner-answer.ts';
 import { assignableIds } from '../_shared/intake-core.ts';
+import { findDoneEvidence, looksDoneWords } from '../_shared/done-evidence.ts';
+import { applyMeeting, googleConnFor, isMeetingAsk, meetingsOn, meetingTurn, type Reply as MeetingReply } from '../_shared/meetings.ts';
 
 const Priority = z.enum(['low', 'medium', 'high', 'urgent']);
 // the proof the finished work must show (tasks.proof_required): checked before it can be sent for review
@@ -218,7 +220,7 @@ const Brief = z.object({
 const ChatOutput = z.object({
   language: z.enum(['en', 'ar', 'hi']),
   reply: z.string(),
-  action: z.enum(['none', 'create', 'update', 'status', 'bulk', 'recurring', 'cancel', 'delete', 'org', 'team', 'objective', 'account', 'approval']),
+  action: z.enum(['none', 'create', 'update', 'status', 'bulk', 'recurring', 'cancel', 'delete', 'org', 'team', 'objective', 'account', 'approval', 'meeting']),
   approval_text: z.string().nullable().describe('Only when action = approval: what needs approving, in the user’s own words'),
   task: NewTask.nullable().describe('Only when action = create'),
   update: TaskUpdate.nullable().describe('Only when action = update; null fields mean "unchanged"'),
@@ -268,6 +270,7 @@ Each turn, choose ONE action:
 - PROOF: proof is optional by default, so task.proof is "none" unless the user explicitly asks for proof of the finished work ("send me a photo when done", "I need the file", "share the link", "أبي صورة لما يخلص", "أرفق الملف"): then "image" / "file" / "link", or "any" when no kind is named. Asking to be told or updated ("let me know", "confirm with me", "بلغني") is NOT proof. On update, set update.proof only when the user asks for or drops a proof requirement ("no proof needed" = "none").
 - ESTIMATES: when the user says how long work takes ("8 hours of work", "takes two days" = 16 h), put it in task.estimate_hours / update.estimate_hours; the server turns it into a due date in working days (after the owner's current workload) when no date was said — then leave due_at null (never work the date out yourself), do NOT call the due date missing and don't mention a date: the server adds it to your reply. Each open task has likely_done (Muntej's prediction from the owner's queue and past speed) and likely_late_days: use them for "when will X be done?" / "what will be late?" questions, saying it's an estimate.
 - "cancel": the user wants a task stopped or removed ("cancel it", "الغها", "ما نحتاجها", "احذفها"). Put its id in target_task_id (most recent task unless another is meant).
+- "meeting": ONLY when a system message says the calendar is connected: putting, arranging, moving or cancelling a meeting in the calendar («حط اجتماع مع نورة الأحد 5», «رتب لي اجتماع مع فيصل بكرة», "schedule a call with Saad", «أجّل اجتماع نورة للاثنين»), or answering the question asked about one (who / which email). The server builds the invite card: reply one short line and never say it was sent or booked. Never "create" a task for it then. Without that system message, never use "meeting" (a meeting ask is a reminder task as before).
 - "delete" ("delete it", "احذفها") is the same as "cancel": there is only one way to remove a task. The server writes the reply (a card to confirm, or who can cancel it).
 
 Writing rules:
@@ -446,6 +449,69 @@ async function seatsElsewhere(userId: string, profileId: string) {
   return out;
 }
 
+/** the bare «what did you find?» after a «يبان إنها خلصت» note (no \b with Arabic — R112; the whole message, so
+ *  «وين وصلت المهمة؟» or «وين الملف؟» never fire it — R111) */
+const WHAT_FOUND = /^\s*(وين|وينها|وين لقيتها|وين لقيته|من وين|وش لقيت|ايش لقيت|إيش لقيت|شو لقيت|وش اللي لقيته|وش الدليل|where|where is it|what did you find|what did you see)\s*[؟?!.]*\s*$/i;
+
+/** «وش لقيت؟»: the quote, where, who and when (and the link) of the newest notes this seat can see, or null (then the
+ *  message goes on to Saree3 as usual) */
+async function whatFoundReply(db: Caller['db'], profileId: string, chatId: string, message: string, ar: boolean, viaWhatsApp: boolean): Promise<Response | null> {
+  const { data } = await db
+    .from('done_evidence')
+    .select('id, task_id, source, quote, said_by, said_at, link, state, task:tasks(title)')
+    .gte('created_at', new Date(Date.now() - 3 * DAY).toISOString())
+    .order('created_at', { ascending: false })
+    .limit(3);
+  const notes = (data ?? []) as unknown as { id: string; task_id: string; source: string; quote: string; said_by: string | null; said_at: string | null; link: string | null; state: string; task: { title: string } | null }[];
+  if (!notes.length) return null;
+  const WHERE: Record<string, [string, string]> = {
+    gmail: ['الإيميل', 'email'],
+    outlook: ['الإيميل', 'email'],
+    email: ['الإيميل', 'email'],
+    whatsapp: ['الواتساب', 'WhatsApp'],
+    google_chat: ['Google Chat', 'Google Chat'],
+    meet: ['الاجتماع', 'the meeting'],
+    calendar: ['الاجتماع', 'the meeting'],
+    outlook_calendar: ['الاجتماع', 'the meeting'],
+    teams: ['Teams', 'Teams'],
+    chat: ['المحادثة', 'the chat'],
+  };
+  const when = (iso: string | null) =>
+    iso
+      ? new Intl.DateTimeFormat(ar ? 'ar-SA-u-nu-latn-ca-gregory' : 'en-GB', { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }).format(new Date(iso))
+      : null;
+  const STATE: Record<string, [string, string]> = {
+    open: ['تنتظر ردّك: قفّلها أو خلّها', 'waiting for you: close it or keep it open'],
+    closed: ['قفّلتوها', 'closed'],
+    review: ['راحت للمراجعة', 'went for review'],
+    rejected: ['قلتوا باقية', 'kept open'],
+    undone: ['رجعت مفتوحة', 'back open'],
+    stale: ['انحسمت من قبل', 'settled already'],
+  };
+  const lines = notes.map((n) => {
+    const where = (WHERE[n.source] ?? ['رسالة', 'a message'])[ar ? 0 : 1];
+    const at = when(n.said_at);
+    const title = n.task?.title ?? '';
+    return ar
+      ? `• «${title}»: لقيت في ${where} «${n.quote}»${n.said_by ? ` من ${n.said_by}` : ''}${at ? `، ${at}` : ''}. (${STATE[n.state]?.[0] ?? ''})${n.link ? `\n  ${n.link}` : ''}`
+      : `• "${title}": found in ${where} "${n.quote}"${n.said_by ? ` from ${n.said_by}` : ''}${at ? `, ${at}` : ''}. (${STATE[n.state]?.[1] ?? ''})${n.link ? `\n  ${n.link}` : ''}`;
+  });
+  const reply = `${ar ? 'هذا اللي لقيته:' : 'Here is what I found:'}\n${lines.join('\n')}`;
+  const { data: userMsg, error: e1 } = await db
+    .from('chat_messages')
+    .insert({ profile_id: profileId, chat_id: chatId, role: 'user', content: message, ...(viaWhatsApp ? { payload: { channel: 'whatsapp' } } : {}) })
+    .select()
+    .single();
+  if (e1) throw new HttpError(500, e1.message);
+  const { data: botMsg, error: e2 } = await db
+    .from('chat_messages')
+    .insert({ profile_id: profileId, chat_id: chatId, role: 'assistant', content: reply, task_id: notes[0].task_id, action: 'none', payload: { evidence_ids: notes.map((n) => n.id) } })
+    .select()
+    .single();
+  if (e2) throw new HttpError(500, e2.message);
+  return json({ messages: [userMsg, botMsg] });
+}
+
 serve(async (req) => {
   if (req.method !== 'POST') throw new HttpError(405, 'POST only');
   const { db, profileId, userId } = await getCaller(req);
@@ -472,6 +538,8 @@ serve(async (req) => {
     apply_recurring?: { recurring_id: string | null; patch: Record<string, unknown> };
     /** one-tap fix(es) on a team brief row: "Move to Faisal", "+2 days" (Undo for 5 minutes) */
     apply_brief?: { source_id: string; items: BriefApplyItem[] };
+    /** a tap on a meeting card (backlog 3.00f): send / times / retime / not_now / reschedule / cancel */
+    apply_meeting?: { meeting_id: string; op: string; starts_at?: string | null; confirmed?: boolean; redirect?: string | null };
     /** Undo after "Do all" on a brief (one log per change) */
     undo_log_ids?: string[];
     lang?: string;
@@ -527,11 +595,32 @@ serve(async (req) => {
   if (body.apply_recurring) return await applyRecurring(db, profileId, chatId, body.apply_recurring, body.lang === 'ar');
   if (body.apply_brief) return await applyBrief(db, profileId, chatId, body.apply_brief, body.lang === 'ar');
   if (body.undo_log_ids) return await undoMany(db, profileId, chatId, body.undo_log_ids, body.lang === 'ar');
+  if (body.apply_meeting) return await meetingTap(db, profileId, chatId, body.apply_meeting, body.lang === 'ar', viaWhatsApp);
   // no user message of its own: Confirm / a choice on a card
   const tapped = !!body.apply || !!body.apply_create;
 
   if (!message && !tapped) throw new HttpError(400, 'Say or type something first');
   if (message.length > 4000) throw new HttpError(413, 'That message is too long');
+
+  // ── a meeting in the calendar (backlog 3.00f): «حط اجتماع مع نورة الأحد 5» → a card, nothing sent before the tap; also
+  //    the answer to its one question (who / which email). Google not connected: the reminder task as before, plus
+  //    «اربط تقويمك» (payload.connect_calendar). Testers first (R69).
+  let connectCalendar = false;
+  const meetingOn = !!message && !tapped && !body.setup && (await meetingsOn(adminClient(), profileId));
+  const calendarLinked = meetingOn && !!(await googleConnFor(adminClient(), profileId));
+  const meetingFollowUp = meetingOn && (await lastMeetingAsk(db, chatId));
+  if (meetingOn && (isMeetingAsk(message) || meetingFollowUp)) {
+    const turn = await runMeetingTurn(db, profileId, chatId, message, body.focus_task_id ?? null, viaWhatsApp);
+    if (turn === null) connectCalendar = isMeetingAsk(message);
+    else if (turn !== 'pass') return turn;
+  }
+
+  // «وش لقيت؟ / وين؟» after «يبان إنها خلصت» (owner, 4 Dec 2026): the words Muntej found, where and when, read from the
+  // notes themselves, never the model (R5, R110); only the bare question, and only with a note from the last 3 days
+  if (message && !tapped && WHAT_FOUND.test(message)) {
+    const answered = await whatFoundReply(db, profileId, chatId, message, body.lang === 'ar' || /[؀-ۿ]/.test(message), viaWhatsApp);
+    if (answered) return answered;
+  }
 
   // only this chat's messages: an old subject never leaks into a new one. WhatsApp has one thread, so there it is the
   // last 24 hours (and nothing before «موضوع جديد»)
@@ -1090,6 +1179,7 @@ serve(async (req) => {
               content:
                 'Only the messages of THIS chat are shown to you. A pronoun or "it" / «خلها» / «عدّلها» with nothing in this chat to refer to and no focused task: ask which task («أي مهمة تقصد؟»), never pick one. If they say they told you something before and it is not here, say this is a new chat and ask them to name the task, or open «محادثاتي» for the older chat. People, tasks and objectives in the context are always known.',
             },
+            ...(calendarLinked ? [{ role: 'system', content: 'The calendar is connected: a request to put, arrange, move or cancel a meeting in the calendar is action "meeting" (see its rule), never "create".' }] : []),
             ...conversation,
             ...(correction ? [{ role: 'system', content: correction }] : []),
             // anchor the turn on the focused task so the reply talks about it (the saved message stays as typed)
@@ -1140,6 +1230,15 @@ serve(async (req) => {
     // an invisible NUL character in the model's words makes Postgres refuse the whole save ("unsupported Unicode
     // escape sequence", QA 8 Nov): gone before anything is stored
     parsed = JSON.parse(JSON.stringify(got).replace(/\\u0000/g, ''));
+  }
+
+  // the model read a meeting ask the words above missed: the same card path (never a task for it)
+  if (parsed.action === 'meeting') {
+    const turn = calendarLinked ? await runMeetingTurn(db, profileId, chatId, message, body.focus_task_id ?? null, viaWhatsApp) : null;
+    if (turn && turn !== 'pass') return turn;
+    // nothing was made: the reply says so (never «جهزتها» with no card, R1/R2)
+    parsed.action = 'none';
+    parsed.reply = parsed.language === 'ar' ? 'وش الاجتماع اللي تبيه بالضبط؟ قل لي مع مين ومتى.' : 'Which meeting exactly? Tell me with whom and when.';
   }
 
   // ── act ──
@@ -2466,6 +2565,9 @@ serve(async (req) => {
       : `Here you have no manager or team. In “${there.account}”${boss ? ` your manager is ${boss}` : ''}${boss && under ? ' and' : ''}${under ? ` ${under} report to you` : ''}. Switch to “${there.account}” to see them.`;
   }
 
+  // a meeting asked for with no Google Calendar connected: the reminder as before, and the one tap to connect it
+  if (connectCalendar) payload = { ...(payload ?? {}), connect_calendar: true };
+
   // ── save both messages (user first, so ordering is stable) ──
   // a Confirm tap / card choice has no user message of its own
   let userMsg: unknown = null;
@@ -2495,6 +2597,20 @@ serve(async (req) => {
 
   // ── tell the people this changed things for (new owner, reviewer, …): alerts written by the triggers ──
   await deliverNow();
+
+  // «✓ يبان إنها خلصت» (owner, 4 Dec 2026): «خلصت تقرير المبيعات» / «أرسلته لخالد» here raises the note on the open
+  // task it matches, never twice: not the task this turn already changed (a status change or its card), and nothing
+  // when the turn was a bulk change. Only with a "done" word and a quote of the user's own words (done-evidence.ts)
+  // (nor when Saree3 asked «أي مهمة تقصد؟»: the person answers that, no second ask)
+  if (!tapped && userMsg && !unsure && parsed.action !== 'bulk' && looksDoneWords(message)) {
+    const changed = parsed.action === 'status' && parsed.status_change ? [parsed.status_change.task_id] : [];
+    await findDoneEvidence(
+      adminClient(),
+      profileId,
+      { source: 'chat', text: message, key: `chat:${(userMsg as { id: string }).id}`, sender: null, at: new Date().toISOString() },
+      changed,
+    );
+  }
 
   // "switch to X": only now, once both messages are saved under the current account's profile (saving them after
   // the switch would be refused: the chat would belong to a profile in the other account)
@@ -2747,6 +2863,103 @@ function proposeRecurring(
 }
 
 /** Confirm on a recurring card: upsert_recurring as the caller, then say when the next one is. */
+// ─── meetings in the calendar (backlog 3.00f; _shared/meetings.ts) ─────────────────────────────────────
+// (function declarations: the handler calls them before these lines, R137)
+
+/** the last line in this chat is the meeting's one question (who / which email / which one), under 30 minutes old */
+async function lastMeetingAsk(db: Caller['db'], chatId: string): Promise<boolean> {
+  const { data } = await db.from('chat_messages').select('role, payload, created_at').eq('chat_id', chatId).order('created_at', { ascending: false }).limit(1).maybeSingle();
+  return !!data && data.role === 'assistant' && !!(data.payload as Record<string, unknown> | null)?.meeting_ask && Date.now() - Date.parse(data.created_at as string) < 30 * 60_000;
+}
+
+/** a message about a meeting → its card or its one question. null = Google not connected; 'pass' = not a meeting */
+async function runMeetingTurn(
+  db: Caller['db'],
+  profileId: string,
+  chatId: string,
+  message: string,
+  focusTaskId: string | null,
+  viaWhatsApp: boolean,
+): Promise<Response | null | 'pass'> {
+  const admin = adminClient();
+  const ar = /[؀-ۿ]/.test(message);
+  const { data: lines } = await db
+    .from('chat_messages')
+    .select('role, content, created_at')
+    .eq('chat_id', chatId)
+    .gte('created_at', new Date(Date.now() - 30 * 60_000).toISOString())
+    .order('created_at', { ascending: false })
+    .limit(6);
+  const earlier = (lines ?? []).reverse().map((l) => `${l.role === 'user' ? 'User' : 'Muntej'}: ${String(l.content ?? '').slice(0, 300)}`);
+  let r: MeetingReply | null | 'pass';
+  try {
+    r = await meetingTurn(admin, { profileId, chatId, message, ar, focusTaskId: focusTaskId && UUID.test(focusTaskId) ? focusTaskId : null, earlier });
+  } catch (e) {
+    console.error('meeting turn', (e as Error).message);
+    // one clear sentence, nothing claimed (R7)
+    r = { reply: ar ? 'ما قدرت أجهز الدعوة الحين، وما انرسل شي. قلها لي مرة ثانية.' : "I couldn't prepare the invite right now; nothing was sent. Tell me again.", payload: null };
+  }
+  if (r === null || r === 'pass') return r;
+  return await saveMeetingTurn(db, profileId, chatId, message, r, viaWhatsApp);
+}
+
+/** a tap on a meeting card: the server re-reads the row and says only what really happened (R133) */
+async function meetingTap(
+  db: Caller['db'],
+  profileId: string,
+  chatId: string,
+  raw: { meeting_id: string; op: string; starts_at?: string | null; confirmed?: boolean; redirect?: string | null },
+  ar: boolean,
+  viaWhatsApp: boolean,
+): Promise<Response> {
+  const ops = ['send', 'times', 'retime', 'not_now', 'reschedule', 'cancel'] as const;
+  const op = ops.find((o) => o === raw?.op);
+  if (!raw?.meeting_id || !UUID.test(raw.meeting_id) || !op) throw new HttpError(400, 'Nothing to do');
+  const admin = adminClient();
+  if (!(await meetingsOn(admin, profileId))) throw new HttpError(403, 'Not available yet');
+  const r = await applyMeeting(admin, {
+    profileId,
+    meetingId: raw.meeting_id,
+    op,
+    startsAt: typeof raw.starts_at === 'string' ? raw.starts_at : null,
+    confirmed: raw.confirmed === true,
+    redirect: typeof raw.redirect === 'string' ? raw.redirect.slice(0, 300) : null,
+    ar,
+  });
+  return await saveMeetingTurn(db, profileId, chatId, null, r, viaWhatsApp);
+}
+
+async function saveMeetingTurn(db: Caller['db'], profileId: string, chatId: string, message: string | null, r: MeetingReply, viaWhatsApp: boolean): Promise<Response> {
+  let userMsg: unknown = null;
+  if (message) {
+    const { data, error } = await db
+      .from('chat_messages')
+      .insert({ profile_id: profileId, chat_id: chatId, role: 'user', content: message, ...(viaWhatsApp ? { payload: { channel: 'whatsapp' } } : {}) })
+      .select()
+      .single();
+    if (error) throw new HttpError(500, error.message);
+    userMsg = data;
+  }
+  const { data: botMsg, error: e2 } = await db
+    .from('chat_messages')
+    .insert({
+      profile_id: profileId,
+      chat_id: chatId,
+      role: 'assistant',
+      content: r.reply,
+      task_id: null,
+      action: 'none',
+      payload: viaWhatsApp ? { ...(r.payload ?? {}), channel: 'whatsapp' } : r.payload,
+    })
+    .select()
+    .single();
+  if (e2) throw new HttpError(500, e2.message);
+  // the card's own message (a later tap's result lands in its chat)
+  const card = (r.payload?.meeting as { id?: string } | undefined)?.id;
+  if (card && message) await adminClient().from('meetings').update({ card_msg_id: (botMsg as { id: string }).id, chat_id: chatId }).eq('id', card).eq('profile_id', profileId);
+  return json({ messages: userMsg ? [userMsg, botMsg] : [botMsg] });
+}
+
 async function applyRecurring(
   db: Caller['db'],
   profileId: string,

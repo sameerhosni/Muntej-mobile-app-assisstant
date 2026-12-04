@@ -23,7 +23,11 @@ export type FeatureEvent = { feature_key: string; state: FeatureState; later_cou
 
 /** where "Show me" takes you, and which spotlight lights up there (none = Saree3 shows it himself) */
 export const FEATURE_PLACES: Record<string, { href?: Href; spot?: string }> = {
+  // «✓ يبان إنها خلصت» (4 Dec 2026): the notes wait in «يحتاجك»; the task page has it too (task.doneNote)
+  done_evidence: { href: '/04-decisions', spot: 'needs.evidence' },
   new_chat: { href: { pathname: '/02-capture', params: { mode: 'text' } } as Href, spot: 'chat.new' },
+  // meetings in Google Calendar (backlog 3.00f): the calendar page, «أرسل دعوات عني»
+  calendar_meetings: { href: '/55-tool?tool=calendar' as Href, spot: 'tool.calendar.send' },
   today_home: { href: '/01-home', spot: 'home.pulse' },
   owner_pick: { href: '/01-home', spot: 'home.needs' },
   decision_finish: { href: '/04-decisions', spot: 'decisions.card' },

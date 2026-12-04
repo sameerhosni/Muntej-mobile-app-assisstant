@@ -230,7 +230,9 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
         expect(!live(s).some((x) => x.state === 'new'), 'it also waits on your list');
         return `${made[0].title} → ${NAME[FAISAL]}`;
       });
-      await check('inbox', 'Tools: asked, then answered in the next messages: it closes by itself', async () => {
+      // owner, 4 Dec 2026 (option B, «✓ يبان إنها خلصت»): never closed on a guess any more; it stays with the words and
+      // asks (the QA manager is a tester, so done_evidence is on for him)
+      await check('inbox', 'Tools: asked, then answered in the next messages: it asks with the words, never closes by itself', async () => {
         const head = `Google Chat · Direct message between: ${BOSS_NAME}, ${FAISAL_NAME} (qa ${Date.now()})`;
         const space = `gchat:spaces/qa-${Date.now()}`;
         const first = await via([head, `[${at(30)}] ${FAISAL_NAME}: ممكن تراجع لي عقد شركة الريان وترسل ملاحظاتك؟`].join('\n'), FAISAL_NAME, 'Direct message', 'google_chat', space);
@@ -239,9 +241,12 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
         await via([head, `[${at(10)}] ${BOSS_NAME}: راجعته وأرسلت لك الملاحظات على الإيميل ✅`].join('\n'), BOSS_NAME, 'Direct message', 'google_chat', space);
         const [row] = await sql(`select suggestions from public.incoming_items where owner_id = '${QA_BOSS}' and body like '${head.replace(/'/g, "''")}%' order by received_at limit 1`);
         const s0 = row.suggestions.find((x) => x.owner_id === QA_BOSS);
-        const closedTask = s0?.task_id ? (await sql(`select status from public.tasks where id = '${s0.task_id}'`))[0]?.status === 'done' : false;
-        expect(s0?.closed_by_reply || closedTask, `still open: ${s0?.state}${s0?.task_id ? ' (task)' : ''}`);
-        return s0.closed_by_reply ? 'left the list' : 'task closed';
+        const taskSt = s0?.task_id ? (await sql(`select status from public.tasks where id = '${s0.task_id}'`))[0]?.status : null;
+        expect(!s0?.closed_by_reply && s0?.state !== 'ignored' && taskSt !== 'done' && taskSt !== 'submitted', `closed by itself: ${s0?.state}${taskSt ? ` (task ${taskSt})` : ''}`);
+        const [ev] = s0?.task_id ? await sql(`select quote from public.done_evidence where task_id = '${s0.task_id}' and state = 'open'`) : [];
+        const words = s0?.looks_done?.quote ?? ev?.quote;
+        expect(!!words, `no note with the words: ${s0?.state}${s0?.task_id ? ' (task)' : ''}`);
+        return `asks with «${words}»`;
       });
       // reviewer, 10 Nov: a reply-close follows Done's rule: an employee with a manager → review, never a silent close
       await check('inbox', 'Tools: closed by a reply follows Done (an employee with a manager goes for review)', async () => {

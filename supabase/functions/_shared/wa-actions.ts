@@ -9,7 +9,7 @@ import { namedIn } from './owner-answer.ts';
 import { rtl, waButtons, waText, type WaButton, type WaRow } from './wa.ts';
 
 export type WaCard = {
-  kind: 'decision' | 'review' | 'question' | 'comment' | 'cancel' | 'tool' | 'mine' | 'owner';
+  kind: 'decision' | 'review' | 'question' | 'comment' | 'cancel' | 'tool' | 'mine' | 'owner' | 'evidence';
   body: string;
   buttons: WaButton[];
   /** the task it's about */
@@ -224,6 +224,30 @@ export async function needsYouCards(admin: SupabaseClient, meId: string, ar: boo
       });
     }
   }
+  // «✓ يبان إنها خلصت» (owner, 4 Dec 2026): an open task a later message shows finished, with the words and both answers
+  // (the seat doing it, and the seat it was found for: the same two sides as needs_you_items)
+  const NOTE_COLS = 'id, task_id, source, quote, said_by, said_at, created_at, task:tasks!inner(title, translations, status, owner_id)';
+  const [{ data: doing }, { data: foundFor }] = await Promise.all([
+    admin.from('done_evidence').select(NOTE_COLS).eq('state', 'open').eq('task.owner_id', meId).order('created_at', { ascending: false }).limit(10),
+    admin.from('done_evidence').select(NOTE_COLS).eq('state', 'open').eq('profile_id', meId).order('created_at', { ascending: false }).limit(10),
+  ]);
+  const notes = [...(doing ?? []), ...(foundFor ?? [])];
+  const seenNote = new Set<string>();
+  for (const n of notes as unknown as { id: string; task_id: string; source: string; quote: string; said_by: string | null; said_at: string | null; task: { title: string; status: string } }[]) {
+    if (seenNote.has(n.task_id) || !['assigned', 'in_progress', 'blocked', 'returned'].includes(n.task?.status ?? '')) continue;
+    seenNote.add(n.task_id);
+    const title = titleIn(n.task as never, ar ? 'ar' : 'en');
+    const who = n.said_by ? (ar ? `ردّ ${n.said_by}` : `${n.said_by} replied`) : ar ? 'الرد' : 'The reply';
+    cards.push({
+      kind: 'evidence',
+      taskId: n.task_id,
+      body: rtl(ar, `✓ *${ar ? `يبدو إن «${title}» خلصت` : `Looks like "${title}" is done`}*\n${who} «${clip(n.quote, 200)}»${n.said_at ? ` · ${whenText(n.said_at, ar)}` : ''}. ${ar ? 'نقفّلها؟' : 'Close it?'}`),
+      buttons: [
+        { id: `evc:${n.id}`, title: ar ? 'قفّلها ✓' : 'Close it ✓' },
+        { id: `evk:${n.id}`, title: ar ? 'لا، باقية' : 'No, still open' },
+      ],
+    });
+  }
   // questions about tasks they gave (due date, definition of done, budget) still unanswered: «✍️ جاوب» (owner, 10 Nov:
   // outside the 24 h window the "something needs you" button brought only decisions and reviews)
   const answersOn = (await admin.rpc('feature_on_for', { p_key: 'task_answers', p_profile: meId })).data === true;
@@ -329,6 +353,8 @@ type ToolItem = {
         definition_of_done?: string | null;
         priority?: string | null;
         proof_required?: string | null;
+        /** «✓ يبان إنها خلصت» (owner, 4 Dec 2026) */
+        looks_done?: { quote: string; by: string | null; at: string | null; source: string } | null;
       }[]
     | null;
 };
@@ -412,11 +438,25 @@ function toolCardsOf(it: ToolItem, ar: boolean, choicesOn = true): WaCard[] {
             ...(flags.length ? [flags.join(' · ')] : []),
             `➡️ ${forWho ? (forMe ? forWho : `${ar ? 'لـ' : 'for'} ${forWho}`) : ar ? 'ما لها أحد للحين' : 'nobody yet'}`,
             ...(dup ? [ar ? '♻️ فيه مهمة مثلها من قبل' : '♻️ there is already a task like it'] : []),
+            // the words that show it finished, who and when (owner, 4 Dec 2026)
+            ...(s.looks_done?.quote
+              ? [
+                  `✓ *${ar ? 'يبان إنها خلصت' : 'Looks done already'}*: «${clip(s.looks_done.quote, 160)}»${[s.looks_done.by ? ` · ${s.looks_done.by}` : '', s.looks_done.at ? ` · ${whenText(s.looks_done.at, ar)}` : ''].join('')}`,
+                ]
+              : []),
           ].join('\n'),
         ),
         1000,
       ),
-      buttons: choicesOn
+      // a find that looks finished: record it as done, add it anyway, or ignore it, for whoever sees it (not behind
+      // found_task_choices — owner, 4 Dec 2026); three ids, all different (R123)
+      buttons: s.looks_done?.quote
+        ? [
+            { id: `td:${it.id}:${i}`, title: ar ? 'سجّلها خلصت ✓' : 'Mark it done ✓' },
+            { id: `ok:${it.id}:${i}`, title: ar ? 'لا، أضفها' : 'No, add it' },
+            { id: `no:${it.id}:${i}`, title: ar ? 'تجاهل' : 'Ignore' },
+          ]
+        : choicesOn
         ? toolButtons(it, i, s, ar)
         : [
             { id: `ok:${it.id}:${i}`, title: ar ? '✅ اعتمد' : '✅ Approve' },
@@ -548,7 +588,7 @@ export function parsePick(raw: string): Pick | null {
   return { approve, nums: [...nums] };
 }
 
-export type NeedItem = { kind: 'request' | 'cancel' | 'review' | 'question' | 'comment' | 'owner'; task_id: string | null; decision_id: string | null };
+export type NeedItem = { kind: 'request' | 'cancel' | 'review' | 'question' | 'comment' | 'owner' | 'evidence'; task_id: string | null; decision_id: string | null };
 /** the shared «يحتاجك» list (needs_you_items) when one_needs_you is on for this seat, else null */
 export async function needsYouList(admin: SupabaseClient, meId: string): Promise<NeedItem[] | null> {
   if ((await admin.rpc('feature_on_for', { p_key: 'one_needs_you', p_profile: meId })).data !== true) return null;
@@ -577,6 +617,7 @@ export function waitingLine(items: NeedItem[], ar: boolean): string | null {
         [n('question'), arCount(n('question'), 'سؤال', 'سؤالين', 'أسئلة')],
         [n('comment'), arCount(n('comment'), 'تعليق', 'تعليقين', 'تعليقات')],
         [n('owner'), arCount(n('owner'), 'مهمة بدون مسؤول', 'مهمتين بدون مسؤول', 'مهام بدون مسؤول')],
+        [n('evidence'), n('evidence') === 1 ? 'وحدة يبان إنها خلصت' : `${n('evidence')} يبان إنها خلصت`],
       ]
     : [
         [n('review'), `${n('review')} to approve`],
@@ -585,6 +626,7 @@ export function waitingLine(items: NeedItem[], ar: boolean): string | null {
         [n('question'), `${n('question')} question${n('question') > 1 ? 's' : ''}`],
         [n('comment'), `${n('comment')} comment${n('comment') > 1 ? 's' : ''}`],
         [n('owner'), `${n('owner')} with no owner`],
+        [n('evidence'), `${n('evidence')} look${n('evidence') > 1 ? '' : 's'} done`],
       ];
   const bits = parts.filter(([k]) => k > 0).map(([, w]) => w);
   const total = items.length;

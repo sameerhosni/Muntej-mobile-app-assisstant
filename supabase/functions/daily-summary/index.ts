@@ -47,7 +47,7 @@ type Task = {
   estimate_hours: number | null;
 };
 type Rule = { enabled?: boolean; channels?: string[]; time?: string };
-type Section = { key: 'risks' | 'wins' | 'needs' | 'support' | 'yours' | 'handled' | 'waiting' | 'new' | 'since' | 'unreached' | 'owner'; title: string; items: string[] };
+type Section = { key: 'risks' | 'wins' | 'needs' | 'support' | 'yours' | 'handled' | 'waiting' | 'new' | 'since' | 'unreached' | 'owner' | 'evidence'; title: string; items: string[] };
 type Summary = {
   subject: string;
   hello: string;
@@ -651,6 +651,29 @@ async function sendOne(
         items: titles,
       });
     }
+    // «٢ يبان إنها خلصت» (owner, 4 Dec 2026): the notes waiting on them, named, here because outside the 24 h window
+    // WhatsApp gets no new template for them. The same two sides as needs_you_items: the seat doing it, or the one
+    // the message was found for
+    const NOTE_COLS = 'task_id, task:tasks!inner(title, translations, status, owner_id)';
+    const [{ data: doing }, { data: foundFor }] = await Promise.all([
+      admin.from('done_evidence').select(NOTE_COLS).eq('state', 'open').eq('task.owner_id', me.id).limit(10),
+      admin.from('done_evidence').select(NOTE_COLS).eq('state', 'open').eq('profile_id', me.id).limit(10),
+    ]);
+    const OPEN_NOW = ['assigned', 'in_progress', 'blocked', 'returned'];
+    const looks = new Map<string, string>();
+    for (const n of [...(doing ?? []), ...(foundFor ?? [])] as unknown as { task_id: string; task: { title: string; status: string } }[])
+      if (OPEN_NOW.includes(n.task?.status ?? '') && !looks.has(n.task_id)) looks.set(n.task_id, titleIn(n.task as never, lang));
+    if (looks.size)
+      s.sections.push({
+        key: 'evidence',
+        title:
+          lang === 'ar'
+            ? looks.size === 1 ? 'وحدة يبان إنها خلصت' : `${num(looks.size, lang)} يبان إنها خلصت`
+            : (lang as string) === 'hi'
+              ? `${looks.size} पूरे लगते हैं`
+              : `${looks.size} look${looks.size === 1 ? 's' : ''} done`,
+        items: [...looks.values()].slice(0, 3),
+      });
     // "New for you": up to two features from the last 2 weeks this person hasn't tried (or turned down) yet
     const { data: feats } = await admin.from('features').select('key, audience, released_at, title, title_ar, benefit, benefit_ar').eq('testing', false).order('sort');
     const { data: mine } = await admin.from('feature_events').select('feature_key, state').eq('profile_id', me.id);

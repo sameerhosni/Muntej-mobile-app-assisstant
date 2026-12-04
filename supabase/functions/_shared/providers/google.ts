@@ -2,7 +2,9 @@
 // Google Cloud → APIs & Services: enable Gmail API + Google Calendar API; OAuth consent screen (External; while in
 // "Testing", add each person as a test user); Credentials → OAuth client ID (Web application) with the redirect URI
 // <SUPABASE_URL>/functions/v1/connect/callback. Env: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET (scripts/set-google.ps1).
-// Scopes: gmail.readonly, calendar.readonly (read only: Muntej never sends, deletes or changes mail or events).
+// Scopes: gmail.readonly, calendar.readonly (read only: Muntej never sends, deletes or changes mail). Sending a meeting
+// invite (backlog 3.00f) needs calendar.events, asked only on the person's first «أرسل الدعوة» (incremental sign-in:
+// include_granted_scopes keeps everything granted before). Google Cloud → OAuth consent screen → add that scope.
 //
 // What Muntej reads (only what's new since the last check, never the whole mailbox):
 //   Gmail     new inbox mail from people (not promotions / social, not no-reply / notification senders, not Muntej's
@@ -12,6 +14,7 @@
 // Everything found WAITS for the person's OK in "Add from a message" (owner's decision: Gmail tasks are confirmed,
 // never added by themselves): see confirmFirst.
 import { tokenRequest, type Fetched, type Provider, type Tokens } from '../connections.ts';
+import { calendarItems, canWrite, type CalEvent } from '../gcal.ts';
 
 // meetings.space.readonly: Google Meet transcripts (Meet REST API; enable "Google Meet REST API" in Google Cloud)
 const SCOPES =
@@ -171,12 +174,15 @@ export const google: Provider = {
   confirmFirst: true,
   configured: () => !!Deno.env.get('GOOGLE_CLIENT_ID') && !!Deno.env.get('GOOGLE_CLIENT_SECRET'),
 
-  authorizeUrl: ({ state, redirectUri, challenge }) =>
+  // extraScopes: one more permission on top of what was granted (calendar.events on the first send): only that one is
+  // asked, include_granted_scopes keeps the rest; loginHint = the account it is for
+  authorizeUrl: ({ state, redirectUri, challenge, extraScopes, loginHint }) =>
     `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
       client_id: Deno.env.get('GOOGLE_CLIENT_ID') ?? '',
       response_type: 'code',
       redirect_uri: redirectUri,
-      scope: SCOPES,
+      scope: extraScopes?.length ? `openid email ${extraScopes.join(' ')}` : SCOPES,
+      ...(loginHint ? { login_hint: loginHint } : {}),
       state,
       code_challenge: challenge,
       code_challenge_method: 'S256',
@@ -213,6 +219,8 @@ export const google: Provider = {
         meet_ok: (t.scope ?? '').includes('meetings'),
         tx_ok: (t.scope ?? '').includes('meetings.space.settings'),
         chat_ok: (t.scope ?? '').includes('chat.messages'),
+        // «أرسل دعوات عني»: this sign-in allowed calendar.events (people can untick it on Google's page)
+        cal_write_ok: canWrite(t.scope),
       },
     };
   },
@@ -222,7 +230,9 @@ export const google: Provider = {
     const since = typeof cursor.since === 'string' ? cursor.since : new Date(now.getTime() - FIRST_LOOK_BACK_MS).toISOString();
     const items: Fetched[] = [];
     // the account's switches (Sources screen): each part is on unless turned off
-    const on = (k: 'gmail' | 'calendar' | 'meet' | 'chat') => features[k] !== false;
+    // QA's stand-in (the QA company only, decided by the caller): only the calendar, from cursor.qa_events
+    const qaFake = (features as Record<string, boolean | undefined>).qa_fake === true;
+    const on = (k: 'gmail' | 'calendar' | 'meet' | 'chat') => features[k] !== false && (!qaFake || k === 'calendar');
 
     // Gmail: every new inbox mail since the last check (Gmail's "after:" is in whole seconds)
     if (on('gmail'))
@@ -281,37 +291,35 @@ export const google: Provider = {
         console.warn('gmail', (e as Error).message);
       }
 
-    // Calendar: meetings that ended since the last check and carry notes / an agenda
+    // Calendar (backlog 3.00f): invites waiting for your answer, prep before meetings in the next 48 h, to-dos from the
+    // notes of meetings that ended. The rules live in gcal.ts calendarItems (a weekly repeat is read once, private and
+    // declined events are skipped). A failed read is kept on the connection (calendar_error, cleared on success) so the
+    // tool page shows it instead of a silent nothing.
+    let calendarError: string | null = null;
     if (on('calendar'))
       try {
-        const events = await api<{ items?: GEvent[] }>(
-          t,
-          `https://www.googleapis.com/calendar/v3/calendars/primary/events?${new URLSearchParams({
-            timeMin: new Date(Date.parse(since) - 8 * 3_600_000).toISOString(),
-            timeMax: now.toISOString(),
-            singleEvents: 'true',
-            orderBy: 'startTime',
-            maxResults: '25',
-          })}`,
-        );
-        for (const ev of events.items ?? []) {
-          if (ev.status === 'cancelled') continue;
-          const end = Date.parse(ev.end?.dateTime ?? ev.end?.date ?? '');
-          if (Number.isNaN(end) || end < Date.parse(since) || end > now.getTime()) continue;
-          const notes = plain(ev.description ?? '');
-          if (notes.length < 80) continue; // an empty invite has nothing to act on
-          items.push({
-            externalId: `cal:${ev.id}`,
-            source: 'calendar',
-            text: `Meeting: ${ev.summary ?? ''}\nOrganizer: ${ev.organizer?.displayName ?? ev.organizer?.email ?? ''}\n\n${notes}`.slice(0, 8000),
-            sender: ev.organizer?.displayName ?? ev.organizer?.email ?? null,
-            subject: ev.summary ?? null,
-            receivedAt: new Date(end).toISOString(),
-          });
-        }
+        if (qaFake && cursor.qa_fail_calendar === true) throw new Error('Google 403: Google Calendar API has not been used in this project (QA)');
+        const events = qaFake
+          ? ((cursor.qa_events ?? []) as CalEvent[])
+          : ((
+              await api<{ items?: CalEvent[] }>(
+                t,
+                `https://www.googleapis.com/calendar/v3/calendars/primary/events?${new URLSearchParams({
+                  timeMin: new Date(Date.parse(since) - 8 * 3_600_000).toISOString(),
+                  // invites waiting for an answer can be days ahead
+                  timeMax: new Date(now.getTime() + 14 * 86_400_000).toISOString(),
+                  singleEvents: 'true',
+                  orderBy: 'startTime',
+                  maxResults: '100',
+                })}`,
+              )
+            ).items ?? []);
+        const ar = (features as Record<string, boolean | undefined>).ar === true;
+        items.push(...calendarItems(events, { ...cursor, since }, { ar, now: now.getTime() }));
       } catch (e) {
         if ((e as Error).message === 'Sign in again') throw e;
-        console.warn('google calendar', (e as Error).message);
+        calendarError = (e as Error).message.slice(0, 200);
+        console.warn('google calendar', calendarError);
       }
 
     // Google Meet: meetings that ended since the last check and have a transcript (Workspace plans with transcripts,
@@ -405,7 +413,7 @@ export const google: Provider = {
     // (Meet settings API), so the transcript exists without anyone pressing a button and Saree3 can read it after.
     const txOk = (t.scope ?? '').includes('meetings.space.settings');
     let tx: { done: string[]; error: string | null } = { done: Array.isArray(cursor.tx_done) ? (cursor.tx_done as string[]) : [], error: null };
-    if (on('meet') && meetOk && txOk) tx = await autoTranscripts(t, tx.done);
+    if (on('meet') && meetOk && txOk && !qaFake) tx = await autoTranscripts(t, tx.done);
 
     // Google Chat: new messages people wrote in the spaces and direct messages this person is in. Each conversation's
     // new messages are read together (with who said them), so "Faisal, the deck by tomorrow" makes sense in context.
@@ -489,7 +497,7 @@ export const google: Provider = {
     // a little overlap: the same message is never read twice (external id), so nothing slips between runs
     return {
       items,
-      cursor: { ...cursor, meet_ok: meetOk, meet_error: meetError, meet_seen: meetSeen, drive_ok: driveOk, meet_docs: meetDocs, tx_ok: txOk, tx_done: tx.done, tx_error: tx.error, meet_checked: on('meet') && meetOk ? now.toISOString() : (cursor.meet_checked ?? null), chat_ok: chatOk, chat_error: chatError, since: new Date(now.getTime() - 2 * 60_000).toISOString() },
+      cursor: { ...cursor, calendar_error: calendarError, cal_write_ok: canWrite(t.scope), meet_ok: meetOk, meet_error: meetError, meet_seen: meetSeen, drive_ok: driveOk, meet_docs: meetDocs, tx_ok: txOk, tx_done: tx.done, tx_error: tx.error, meet_checked: on('meet') && meetOk ? now.toISOString() : (cursor.meet_checked ?? null), chat_ok: chatOk, chat_error: chatError, since: new Date(now.getTime() - 2 * 60_000).toISOString() },
     };
   },
 };
