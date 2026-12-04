@@ -2956,10 +2956,9 @@ async function runMeetingTurn(
       e = { reply: ar ? 'ما قدرت أعدّل الدعوة الحين، وما تغيّر شي. جرّب مرة ثانية.' : "I couldn't edit the invite right now; nothing changed. Try again.", payload: null };
     }
     if (e) return await saveMeetingTurn(db, profileId, chatId, message, e, viaWhatsApp);
-    if (editAsked)
-      return await saveMeetingTurn(db, profileId, chatId, message, { reply: ar ? 'ما فهمت مين تشيل أو تضيف. اكتب الاسم أو الإيميل، مثل «شيل فلان».' : 'I didn’t get who to remove or add. Type the name or the email.', payload: { meeting_ask: 'edit', meeting_edit: lastAsk?.meeting_edit ?? null } }, viaWhatsApp);
-    // not an edit after all (no waiting card here): the chat goes on as before
-    if (!isMeetingAsk(message) && !lastAsk) return 'pass';
+    // not an edit of the card just shown (a task command like «أضف مهمة لفيصل…», «احذف المهمة», «خلها الخميس 3» about a
+    // newer task — reviewer, 5 Dec 2026): the chat goes on as before, the card is untouched
+    if (!isMeetingAsk(message) && (editAsked || !lastAsk)) return 'pass';
   }
   const { data: lines } = await db
     .from('chat_messages')

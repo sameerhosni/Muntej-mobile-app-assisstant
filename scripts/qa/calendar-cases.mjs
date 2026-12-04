@@ -192,6 +192,30 @@ export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
       return `${rows.length} rows`;
     });
 
+    await check('chat', 'Meetings: with a card waiting, «أضف مهمة لسعد…» makes a task and «خلها الخميس 3» moves that task, never the card', async () => {
+      const chatId = await newChat();
+      await say('حط اجتماع مع نورة بكرة 12', chatId);
+      const [m] = await meetingsIn(chatId);
+      expect(!!m, 'no card');
+      const r1 = await say('أضف مهمة لسعد يراجع العرض', chatId);
+      const b1 = r1.messages?.at(-1);
+      const [same1] = await meetingsIn(chatId);
+      expect(JSON.stringify(same1.attendees.map((a) => a.email)) === JSON.stringify(m.attendees.map((a) => a.email)) && ms(same1.updated_at) === ms(m.updated_at), `the card changed: ${JSON.stringify(same1.attendees.map((a) => a.email))}`);
+      expect(!/مو من المدعوين|ما لقيت «/.test(b1?.content ?? ''), `taken as a card edit: «${b1?.content}»`);
+      const taskId = b1?.task_id;
+      expect(!!taskId, `no task: «${b1?.content}»`);
+      tasks.push(taskId);
+      const [t0] = await sql(`select owner_id, due_at from public.tasks where id = '${taskId}'`);
+      expect(t0.owner_id === 'a0000000-0000-4000-b000-000000000015', `owner ${t0.owner_id}`);
+      const r2 = await say('خلها الخميس 3', chatId);
+      const [t1] = await sql(`select due_at from public.tasks where id = '${taskId}'`);
+      const [same2] = await meetingsIn(chatId);
+      expect(ms(same2.starts_at) === ms(m.starts_at) && same2.status === 'proposed', `the card moved to ${same2.starts_at}`);
+      expect(!!t1.due_at && riyadhDow(t1.due_at) === 4 && ms(t1.due_at) !== ms(t0.due_at), `task due ${t1.due_at}: «${r2.messages?.at(-1)?.content}»`);
+      await tap(m.id, 'not_now', chatId);
+      return r2.messages?.at(-1)?.content;
+    });
+
     await check('chat', 'Meetings: the meeting task closes once the invite is sent, with «✓ قفّلت … أرسلت الدعوة» and undo', async () => {
       const title = `QA اجتماع مع نورة ${Date.now()}`;
       const [t] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status, source, due_at)

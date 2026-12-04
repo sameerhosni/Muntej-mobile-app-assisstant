@@ -849,9 +849,26 @@ export async function editTurn(
   admin: SupabaseClient,
   input: { profileId: string; chatId: string; message: string; ar: boolean; meetingId?: string | null; resend: boolean },
 ): Promise<Reply | null> {
-  let q = admin.from('meetings').select('*').eq('profile_id', input.profileId).in('status', WAITING);
-  q = input.meetingId ? q.eq('id', input.meetingId) : q.eq('chat_id', input.chatId).gte('updated_at', new Date(Date.now() - 2 * 3_600_000).toISOString());
-  const { data } = await q.order('updated_at', { ascending: false }).limit(1).maybeSingle();
+  // only right after the card (reviewer, 5 Dec 2026: for 2 hours «أضف مهمة لفيصل…» / «احذف المهمة» / «خلها الخميس 3»
+  // about a newer task were taken as edits of it): the LAST line in this chat is that meeting's card, its «مين تشيل أو
+  // تضيف؟» question, or the result of an edit / its options
+  const { data: last } = await admin
+    .from('chat_messages')
+    .select('role, payload')
+    .eq('chat_id', input.chatId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const lp = (last?.role === 'assistant' ? last.payload : null) as Record<string, unknown> | null;
+  const shownId =
+    ((lp?.meeting as { id?: string } | undefined)?.id ??
+      (lp?.meeting_ask === 'edit' ? (lp.meeting_edit as string | undefined) : undefined) ??
+      (lp?.meeting_edited as string | undefined) ??
+      (lp?.meeting_options as { meeting_id?: string } | undefined)?.meeting_id ??
+      (lp?.meeting_times as { meeting_id?: string } | undefined)?.meeting_id) ||
+    null;
+  if (!shownId || (input.meetingId && input.meetingId !== shownId)) return null;
+  const { data } = await admin.from('meetings').select('*').eq('id', shownId).eq('profile_id', input.profileId).in('status', WAITING).maybeSingle();
   const m = data as MeetingRow | null;
   if (!m) return null;
   // «خلها 11»: the new time for this card, the day said or the card's own day (decided in code)
@@ -862,6 +879,18 @@ export async function editTurn(
   }
   const edit = editFromText(input.message, m.attendees);
   if (!edit) return null;
+  // and only words that really name people: an add is an email or a teammate's name, a remove someone invited;
+  // anything else is not an edit of the card (it goes to the chat as before)
+  const { data: people } = await admin.from('profiles').select('id, full_name, full_name_ar, email').eq('account_id', m.account_id).neq('status', 'deleted').eq('hidden', false);
+  const team = (people ?? []) as Person[];
+  const addsOk = edit.add.every((x) => !!x.match(EMAIL_RE) || teamMatches(x, team, m.profile_id).length > 0);
+  const removesOk = edit.remove.every((raw) => {
+    const k = fold(raw);
+    return m.attendees.some(
+      (a) => a.email.toLowerCase() === raw.toLowerCase() || localOf(a.email) === raw.toLowerCase() || [a.name, a.full ?? ''].some((n) => !!n && (fold(n) === k || fold(n).split(/\s+/).includes(k.split(/\s+/)[0]))),
+    );
+  });
+  if (!addsOk || !removesOk) return null;
   const conn = m.connection_id ? ((await admin.from('connections').select('id, account_label, cursor, profile_id').eq('id', m.connection_id).maybeSingle()).data as Conn | null) : null;
   return await editMeeting(admin, m, conn, edit, input.ar, input.resend);
 }
