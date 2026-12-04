@@ -662,6 +662,9 @@ Last updated: 2026-11-09.
 ### R155 · Saree3 looks formal: the Muntej mark, calm motion, status never by colour alone
 - **Why:** 19 Nov, owner: "Change Saree3 to be more formal to fit with big clients" (picked option 2: the mark, no face). The cartoon robot hopped, waved, cried and threw confetti on every screen.
 - **Check:** `Munti.tsx` draws only the orb, the bolt (R157), ring and status sign; no face, arms, tears or confetti; the only motion is a slow breathe or one glow, and none with reduce motion. Each status has its own sign as well as its colour. Nothing drawn on top of the mark (like the floating button's count badge) may cover the sign. QA: «Saree3 is the formal Muntej mark».
+### R195 · When the server fills in an action the model didn't take, the reply waits for its result and the action keeps every fact said
+- **Why:** 4 Dec 2026, reviewer: the no-calendar meeting reminder was made with no due date (the «بكرة 10» he said was lost) and its reply «سجلت لك مهمة» was written before the create, which can still end in a duplicate or which-person card.
+- **Check:** a server fallback action carries the date, time and person from the message (read in code or by readWhen), and its reply is set only after the action's result (action === 'created' and an id); otherwise the path's own reply stays.
 ### R194 · Text a script adds to a file goes in as a literal, never through a replace pattern
 - **Why:** 4 Dec 2026, reviewer: R193 was added with a JS string `.replace`, and the `` $` `` in its text ("everything before the match") pasted the whole rulebook into the middle of R193 (776 → 1443 lines, R1–R192 twice).
 - **Check:** add text with the editor, or a replace with a function callback; afterwards no `^### R` heading appears twice and the line count grew only by what was added.
