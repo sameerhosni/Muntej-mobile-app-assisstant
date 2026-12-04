@@ -384,7 +384,7 @@ function skillLine(s: Skill) {
 /** a reply that says the work was done */
 /** the user closing the conversation ("nothing else", "thanks"): an answer starting «تم 👍» is fine there */
 const CLOSING = /^\s*(ما (يحتاج|احتاج|أحتاج|نحتاج)|لا شكر|شكر|مشكور|تمام|خلاص|بس كذا|كذا تمام|no thanks|thanks|thank you|that'?s all|nothing else|ok(ay)?\b)/i;
-const CLAIMS_DONE = /^(تم(?!ام)|سويت|سوّيت|عدّلت|عدلت|حطيت|أضفت|ضفت|جهزت|سجلت|سجّلت|غيرت|غيّرت|done|created|updated|added|i(’|')ve (made|added|set|moved))/i;
+const CLAIMS_DONE = /^(تم(?!ام)|رتبت|رتّبت|سويت|سوّيت|عدّلت|عدلت|حطيت|أضفت|ضفت|جهزت|سجلت|سجّلت|غيرت|غيّرت|done|created|updated|added|i(’|')ve (made|added|set|moved))/i;
 
 /** teammates named right next to this owner in the message ("عبدالله وخالد", "Faisal, Noura and Saad") */
 function namesJoinedTo(message: string, ownerId: string, team: { id: string; full_name: string; full_name_ar: string | null }[]): string[] {
@@ -1516,8 +1516,13 @@ serve(async (req) => {
   }
   // the same ask answered with a question instead («رتبت لك مهمة… تبي أحد معين؟» with nothing made — background QA,
   // 4 Dec 2026, 2 in 8 tries): when every work word of an ownerless draft in this chat is in the message, it is that
-  // draft, answered from the data («موجودة من قبل… لسا ما لها مسؤول» with the owner choices), never a claim (R185)
-  if (!sameDraft && parsed.action === 'none' && !focus && !body.apply && message && !parsed.candidates.length && !parsed.brief?.rows.length) {
+  // draft, answered from the data («موجودة من قبل… لسا ما لها مسؤول» with the owner choices), never a claim (R185).
+  // Only when the reply is that failure (it says it made or arranged the task) and the message asks for the work, not a
+  // question, an edit or a cancel about it («متى الاجتماع؟», «خل الاجتماع ١٠», «الغي الاجتماع» keep the model's answer —
+  // reviewer, 4 Dec 2026)
+  const claimsMade = CLAIMS_DONE.test(parsed.reply.trim()) || /^(i('ve| have)? )?(set up|arranged)\b/i.test(parsed.reply.trim());
+  const asksAbout = /[?؟]\s*$/.test(message ?? '') || /^(متى|وش|ايش|كم|هل|ليش|كيف|مين|الغ|كنسل|احذف|امسح|خل|خلي|غير|اجل|أجل|when|what|how|who|why|cancel|delete|move|change)/i.test(fold(message ?? '').trim());
+  if (!sameDraft && parsed.action === 'none' && claimsMade && !asksAbout && !focus && !body.apply && message && !parsed.candidates.length && !parsed.brief?.rows.length) {
     const said = coreWords(message);
     const d =
       recentIds

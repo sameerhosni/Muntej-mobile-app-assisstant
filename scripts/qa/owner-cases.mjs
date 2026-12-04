@@ -85,6 +85,14 @@ export async function ownerCases({ check, expect, fn, sql, jwt, ids }) {
       const bot = r.messages?.at(-1);
       expect(after === before, `a second task: «${bot?.content}»`);
       expect(!bot?.payload?.duplicate && bot?.task_id === t.id, `not its draft: task ${bot?.task_id}, duplicate card ${!!bot?.payload?.duplicate}`);
+      // the model may give the draft an owner from the team here («احد يسويلي»): whoever it is, later turns keep it
+      const ownerNow = (await row(t.id)).owner_id;
+      // a question about it is answered, never taken for the same ask again (reviewer, 4 Dec 2026)
+      const q = await say('متى الاجتماع مع فيصل؟', t.chatId);
+      const qBot = q.messages?.at(-1)?.content ?? '';
+      expect(!/موجودة من قبل|ما سويت ثانية/.test(qBot), `a question got «already there»: «${qBot}»`);
+      const dq = await row(t.id);
+      expect(dq.title === meetingTitle && dq.owner_id === ownerNow, `the question changed the draft: «${dq.title}»`);
       // different work with the same person is still its own task («تقرير» is not «اجتماع»)
       const r2 = await say('احتاج تقرير المبيعات من فيصل يوم الخميس', t.chatId);
       // the tasks this chat made, the draft left out (a count of everything made in the last hour also caught other
@@ -95,7 +103,7 @@ export async function ownerCases({ check, expect, fn, sql, jwt, ids }) {
       ).map((x) => x.id);
       made.push(...made2);
       const d = await row(t.id);
-      expect(made2.length === 1 && !d.owner_id && d.title === meetingTitle, `the report went onto the meeting draft («${d.title}»): «${r2.messages?.at(-1)?.content}»`);
+      expect(made2.length === 1 && d.owner_id === ownerNow && d.title === meetingTitle, `the report went onto the meeting draft («${d.title}»): «${r2.messages?.at(-1)?.content}»`);
       expect(!(r2.messages?.at(-1)?.payload?.suggestions ?? []).some((x) => x.includes(t.title)), 'offers to cancel the unrelated meeting draft');
       return bot.content;
     });
