@@ -2658,7 +2658,9 @@ serve(async (req) => {
   // task it matches, never twice: not the task this turn already changed (a status change or its card), and nothing
   // when the turn was a bulk change. Only with a "done" word and a quote of the user's own words (done-evidence.ts)
   // (nor when Saree3 asked «أي مهمة تقصد؟»: the person answers that, no second ask)
-  if (!tapped && userMsg && !unsure && parsed.action !== 'bulk' && looksDoneWords(message)) {
+  // a «أي مهمة تقصد؟» card from the model's own candidates is the same ask: no note on top (QA 4 Dec 2026)
+  const askedWhich = Array.isArray((payload as { candidates?: unknown } | null)?.candidates);
+  if (!tapped && userMsg && !unsure && !askedWhich && parsed.action !== 'bulk' && looksDoneWords(message)) {
     const changed = parsed.action === 'status' && parsed.status_change ? [parsed.status_change.task_id] : [];
     await findDoneEvidence(
       adminClient(),
