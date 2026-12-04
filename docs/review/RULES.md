@@ -662,6 +662,9 @@ Last updated: 2026-11-09.
 ### R155 · Saree3 looks formal: the Muntej mark, calm motion, status never by colour alone
 - **Why:** 19 Nov, owner: "Change Saree3 to be more formal to fit with big clients" (picked option 2: the mark, no face). The cartoon robot hopped, waved, cried and threw confetti on every screen.
 - **Check:** `Munti.tsx` draws only the orb, the bolt (R157), ring and status sign; no face, arms, tears or confetti; the only motion is a slow breathe or one glow, and none with reduce motion. Each status has its own sign as well as its colour. Nothing drawn on top of the mark (like the floating button's count badge) may cover the sign. QA: «Saree3 is the formal Muntej mark».
+### R198 · Plain chat verbs are about a waiting card only right after it, and only when they name something on it
+- **Why:** 5 Dec 2026, reviewer: the meeting card's typed-edit shortcut read any «أضف / احذف / خلها …» in the next 2 hours as a card edit, so «أضف مهمة لفيصل…» asked for an email and «خلها الخميس 3» about a newer task moved the meeting.
+- **Check:** a shortcut reading add / remove / move as a card edit acts only when that card (or its question / result) is the chat's last line and the words name a person or email on it; else the message goes to the normal chat. A QA step sends the same verb about a task and expects the task to change.
 ### R197 · A code shortcut standing in for a model keeps every exclusion the model was given
 - **Why:** 4 Dec 2026, reviewer: the done-note code rule split on «؟» and threw it away, so «هل خلصت خطة التدريب؟» and «خلاص بأرسله بكرة» would have raised «✓ يبان إنها خلصت», though the model's prompt excludes questions and plans.
 - **Check:** the shortcut skips questions (a «؟/?» after the clause, a question word first), plans (بـ+verb, راح, بكرة, will, tomorrow), negation and partial steps; each exclusion has a must-not-match QA step.
