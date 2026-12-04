@@ -8,8 +8,9 @@
 // Stops at the first failure.
 // TEST releases everything since the last test (git tag `testing`, else `shipped`):
 //   1. the work must be committed (nothing half-done goes out)
-//   2. QA robot (scripts/qa/run.mjs) must be all green: the core checks + every area this release changed
-//      (scripts/qa/core.mjs); --live runs every check (--full) on exactly the tested code. An area already green on
+//   2. QA robot (scripts/qa/run.mjs --gate) must be all green: the core checks + the checks added or edited since the
+//      last test release (owner, 4 Dec 2026: only the showstoppers block a test release); the other checks of what
+//      changed run in the background after the release (qa-out/background.log); --live runs every check (--full) on exactly the tested code. An area already green on
 //      unchanged code is reused, and a failed AI or browser area gets one second try of just that area (owner, 20 Nov)
 //   3. new supabase/migrations are applied (scripts/db-apply.ps1)
 //   4. edge functions whose code changed are type-checked and deployed (a change in _shared deploys every function
@@ -23,8 +24,8 @@
 // LIVE (--live): republishes that same update group to the production channel (nothing is rebuilt, so the store app
 // gets exactly what was tested), turns on every feature in testing, logs "Live", moves `shipped` to `testing`, pushes.
 // Needs: SUPABASE_ACCESS_TOKEN and EXPO_TOKEN (user env vars), GitHub sign-in already saved on this PC.
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -90,6 +91,51 @@ function qa(argv, failMsg) {
   say(`QA second try: only ${failedAreas.join(', ')}`);
   if (run('node', ['scripts/qa/run.mjs', ...argv, '--second']).code !== 0) fail(failMsg);
 }
+// ─── the background QA run (owner, 4 Dec 2026: "only the high, the critical test case scenarios" before a test release;
+// "after we release the sprint onto the testing, we can run in the background another round of the QA"): the test
+// release waits only for the gate (core + new checks); the other checks of what changed run after it, in their own copy
+// of the released commit (../muntej-qa-bg) so work can go on here meanwhile. Its report: qa-out/background.log and
+// ../muntej-qa-bg/qa-out/report-background.md. Both runs use the one QA company, so a new ship stops a background run first.
+const BG_DIR = join(ROOT, '..', 'muntej-qa-bg');
+const BG_STATE = join(ROOT, 'qa-out', 'background.json');
+function stopBackground() {
+  if (!existsSync(BG_STATE)) return;
+  try {
+    const { pid, commit } = JSON.parse(readFileSync(BG_STATE, 'utf8'));
+    const alive = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/NH'], { encoding: 'utf8' }).stdout.includes(String(pid));
+    if (alive) {
+      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { encoding: 'utf8' });
+      console.log(`  ⏹ stopped the background QA of ${String(commit).slice(0, 7)} (this run uses the same QA company)`);
+    }
+  } catch {
+    // nothing readable: nothing to stop
+  }
+  rmSync(BG_STATE, { force: true });
+}
+function startBackground(base, commit) {
+  // the old copy goes first: its node_modules is a link to ours, removed as a link (never followed into ours)
+  if (existsSync(BG_DIR)) {
+    if (existsSync(join(BG_DIR, 'node_modules'))) spawnSync('cmd', ['/c', 'rmdir', join(BG_DIR, 'node_modules')]);
+    run('git', ['worktree', 'remove', '--force', BG_DIR], { quiet: true });
+  }
+  run('git', ['worktree', 'prune'], { quiet: true });
+  const add = run('git', ['worktree', 'add', '--detach', BG_DIR, commit], { quiet: true });
+  if (add.code !== 0) return void console.log(`  ⚠ background QA not started: ${add.out.slice(-300)}`);
+  spawnSync('cmd', ['/c', 'mklink', '/J', join(BG_DIR, 'node_modules'), join(ROOT, 'node_modules')]);
+  copyFileSync(join(ROOT, '.env'), join(BG_DIR, '.env'));
+  mkdirSync(join(ROOT, 'qa-out'), { recursive: true });
+  const log = openSync(join(ROOT, 'qa-out', 'background.log'), 'w');
+  const child = spawn(process.execPath, ['--use-system-ca', join(BG_DIR, 'scripts', 'qa', 'run.mjs'), '--rest', '--since', base], {
+    cwd: BG_DIR,
+    env: ENV,
+    detached: true,
+    windowsHide: true,
+    stdio: ['ignore', log, log],
+  });
+  child.unref();
+  writeFileSync(BG_STATE, JSON.stringify({ pid: child.pid, commit, base, at: new Date().toISOString() }, null, 2) + '\n');
+  console.log(`  ▶ background QA (the other checks of what changed) started: qa-out/background.log`);
+}
 async function sql(query) {
   const r = await fetch(`https://api.supabase.com/v1/projects/${REF}/database/query`, {
     method: 'POST',
@@ -144,6 +190,7 @@ async function goLive() {
   // areas that already passed all their checks on this same code within 24 h (owner, 20 Nov: test only new things);
   // the reset, sign-ins, WhatsApp number and email always run again
   say('QA robot (full run, reusing what is already green)');
+  stopBackground();
   qa(['--full'], 'QA failed, see qa-out/report.md. Nothing went live.');
 
   if (t.group) {
@@ -206,8 +253,9 @@ async function test() {
   stillSame('QA');
 
   // ─── 2. QA ──────────────────────────────────────────────────────────────────
-  say('QA robot');
-  qa([], 'QA failed, see qa-out/report.md');
+  say('QA robot: the release gate (core + new checks)');
+  stopBackground();
+  qa(['--gate'], 'QA failed, see qa-out/report.md');
   stillSame('the database changes');
 
   // QA ran against the server as it was. Anything about to be deployed (database, functions) changes what every area,
@@ -312,6 +360,7 @@ async function test() {
   // ─── 8. done ────────────────────────────────────────────────────────────────
   git('tag', '-f', 'testing');
   run('git', ['push', '-q', '-f', 'origin', 'testing']);
+  startBackground(since, SHIP_AT);
   console.log(
     `\n✔ In testing: ${message}\n  server: ${toDeploy.length ? toDeploy.join(', ') : 'no change'} · Muntej Test: ${appChanged ? 'updated' : 'no change'}${build ? ' · build started' : ''}\n  When it's approved: npm run ship -- --live`,
   );

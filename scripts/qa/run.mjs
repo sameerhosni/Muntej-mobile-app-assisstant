@@ -98,10 +98,17 @@ const WARN_ONLY = new Set(['delivery']);
 // and low priority cases … if we are testing anything related to it"): the core ones always; an area's others when a
 // file of that area changed since the last test release (tag `testing`); a check added or edited since then; all of
 // them with --full (ship --live runs --full) ─────────────────────────────────
-const full = args.includes('--full') || !!only;
+// --gate (owner, 4 Dec 2026: "only the high, the critical test case scenarios … which is actually showstopper", before a
+// test release): the core checks and the checks added or edited since the last test release, nothing else.
+// --rest: the other checks of what changed, run in the background after that release (the gate already ran the core).
+// --since <commit>: compare with this commit instead of the tag `testing` (the background run, after the tag moved)
+const gate = args.includes('--gate');
+const rest = args.includes('--rest');
+const full = (args.includes('--full') || !!only) && !gate && !rest;
 const since = (() => {
-  const r = spawnSync('git', ['rev-parse', '--verify', '--quiet', 'testing'], { cwd: ROOT, encoding: 'utf8' });
-  return r.status === 0 ? 'testing' : null;
+  const ref = args.includes('--since') ? args[args.indexOf('--since') + 1] : 'testing';
+  const r = spawnSync('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: ROOT, encoding: 'utf8' });
+  return r.status === 0 ? ref : null;
 })();
 const git = (...a) => spawnSync('git', a, { cwd: ROOT, encoding: 'utf8' }).stdout ?? '';
 // everything since the test release, the working tree and new files included
@@ -145,6 +152,47 @@ function qaScriptAreas(base, files) {
   }
   return out;
 }
+/** the checks whose own lines changed since `base` («file:line» of each `check(` call): a new feature's or a fix's own
+ *  checks, so the gate runs them with the core */
+function touchedChecks(base, files) {
+  const out = new Set();
+  if (!base) return out;
+  for (const f of files.filter((x) => /^scripts\/qa\/.*\.mjs$/.test(x) && existsSync(join(ROOT, x)))) {
+    const lines = readFileSync(join(ROOT, f), 'utf8').split('\n');
+    const diff = git('diff', '-U0', base, '--', f);
+    // a file new since then (not in `base`): all of it is new
+    const isNew = spawnSync('git', ['cat-file', '-e', `${base}:${f}`], { cwd: ROOT }).status !== 0;
+    const touched = new Set(
+      isNew
+        ? lines.map((_, i) => i)
+        : [...diff.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)].flatMap((m) => Array.from({ length: Number(m[2] ?? 1) }, (_, k) => Number(m[1]) - 1 + k)),
+    );
+    lines.forEach((l, i) => {
+      const m = /check\('(\w+)'/.exec(l);
+      if (!m) return;
+      let depth = 0;
+      let opened = false;
+      for (let j = i; j < lines.length; j++) {
+        for (const ch of lines[j].slice(j === i ? m.index : 0)) {
+          if (ch === '{') (depth++, (opened = true));
+          else if (ch === '}') depth--;
+        }
+        if (opened && depth <= 0) {
+          for (let k = i; k <= j; k++) if (touched.has(k)) return void out.add(`${f.split('/').pop()}:${i + 1}`);
+          return;
+        }
+      }
+    });
+  }
+  return out;
+}
+const touchedSet = gate || rest ? touchedChecks(since, changedFiles) : new Set();
+/** where this check() was called from, as «file:line» */
+const callSite = () => {
+  // frames: Error, callSite, check, the caller
+  const m = /scripts[\\/]qa[\\/]([\w-]+\.mjs):(\d+):\d+/.exec((new Error().stack ?? '').split('\n').slice(3, 4).join('\n'));
+  return m ? `${m[1]}:${m[2]}` : '';
+};
 // exact names; one ending in * matches by its start
 const isCore = (name) => CORE.some((c) => (c.endsWith('*') ? name.startsWith(c.slice(0, -1)) : name === c));
 
@@ -173,9 +221,9 @@ const filesSince = (base) =>
 const clean = !filesSince('HEAD').length;
 const ALWAYS = ['Reset the test company', 'Test sign-in (one-time link)', 'Sign in with the test link', 'Muntej’s WhatsApp number is alive at Meta', 'Email can reach people*'];
 const isAlways = (name) => ALWAYS.some((c) => (c.endsWith('*') ? name.startsWith(c.slice(0, -1)) : name === c));
-const need = (area) => (full || !since || changedAreas.has(area) ? 'all' : 'core');
+const need = (area) => (gate ? 'core' : full || !since || changedAreas.has(area) ? 'all' : 'core');
 const reused = new Map();
-if (!args.includes('--fresh') && !only)
+if (!args.includes('--fresh') && !only && !gate && !rest)
   for (const [area, rec] of Object.entries(state.areas)) {
     if (!rec?.commit || Date.now() - Date.parse(rec.at) > 24 * 3600_000) continue;
     if (rec.level !== 'all' && need(area) === 'all') continue;
@@ -188,7 +236,13 @@ if (!args.includes('--fresh') && !only)
     if (area === 'code' ? files.length : areasFor(files).has(area) || qaScriptAreas(rec.commit, files).has(area)) continue;
     reused.set(area, rec);
   }
-const runs = (area, name) => isAlways(name) || (!reused.has(area) && (full || !since || isCore(name) || changedAreas.has(area)));
+const runs = (area, name, site = '') =>
+  isAlways(name) ||
+  (gate
+    ? isCore(name) || touchedSet.has(site)
+    : rest
+      ? changedAreas.has(area) && !isCore(name) && !touchedSet.has(site)
+      : !reused.has(area) && (full || !since || isCore(name) || changedAreas.has(area)));
 const skipped = [];
 const reusedChecks = [];
 const secondTry = [];
@@ -226,7 +280,7 @@ async function check(area, name, fn) {
   if (early.broken && area !== 'code') throw new Error(early.broken);
   // the network or the server is down: hours of waiting would prove nothing
   if (downInRow >= 5) throw new Error('stopped: 5 checks in a row failed on the network or a busy server, even after a retry');
-  if (!runs(area, name)) return void (reused.has(area) ? reusedChecks.push({ area, name }) : skipped.push({ area, name }));
+  if (!runs(area, name, callSite())) return void (reused.has(area) ? reusedChecks.push({ area, name }) : skipped.push({ area, name }));
   const t0 = Date.now();
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
@@ -1943,7 +1997,7 @@ const ranAreas = [...new Set(results.map((r) => r.area))].filter((a) => !reused.
 const failedAreas = [...new Set(failed.map((r) => r.area))];
 // what failed on the first try, kept for the second try's report (R80: every check that passed only on a second try)
 const firstFailed = second ? (state.last?.failed ?? []) : [];
-if (clean && !only && !crashed) {
+if (clean && !only && !crashed && !rest) {
   for (const a of ranAreas) {
     if (results.filter((r) => r.area === a).every((r) => r.pass)) {
       // an area that was all green before at "all" keeps "all" when this run only needed its core (same commit)
@@ -1982,7 +2036,11 @@ const lines = [
     (warned.length ? ` · ⚠️ ${warned.length} need the owner's setup` : ''),
   '',
   // what this run left out, and why (owner, 11 Nov): core + what changed since the last test release, unless --full
-  full || !since
+  gate
+    ? `Release gate: the core checks and the ${touchedSet.size} checks added or edited since the last test release · ${skipped.length} other checks run in the background after the release.`
+    : rest
+      ? `Background run after the release: the other checks of what changed (${[...changedAreas].join(', ') || 'no area'}) · core and new checks already passed in the gate.`
+      : full || !since
     ? 'Full run: every check.'
     : `Core + changed (${[...changedAreas].join(', ') || 'no area'}) since the last test release · ${skipped.length} other checks left out (run them with --full).`,
   ...(reused.size
@@ -2004,7 +2062,7 @@ const lines = [
   '|---|---|---|---|',
   ...results.map((r) => `| ${r.pass ? '✅' : WARN_ONLY.has(r.area) ? '⚠️' : '❌'} | ${r.area} | ${r.name} | ${r.detail.replace(/\n/g, '<br>').replace(/\|/g, '/')} |`),
 ];
-writeFileSync(join(OUT, 'report.md'), lines.join('\n'));
+writeFileSync(join(OUT, rest ? 'report-background.md' : 'report.md'), lines.join('\n'));
 console.log(lines.join('\n'));
 console.log(`\nTook ${Math.round((Date.now() - RUN_STARTED) / 60_000)} min. Waiting on: ${Object.entries(spent).map(([k, [ms, n]]) => `${k} ${(ms / 60_000).toFixed(1)} min (${n})`).join(' · ')}`);
 process.exit(failed.length ? 1 : 0);

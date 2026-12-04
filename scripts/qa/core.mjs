@@ -1,8 +1,10 @@
 // Which QA checks run on every release, and which run only when their part of Muntej changed (owner, 11 Nov: "QA takes
 // much time now, let's choose the most important test cases and run it every time … the other minor and low priority
 // cases to be done later if needed or if we are testing anything related to it").
-//   core      the checks that touch the whole system: every release
-//   related   an area's other checks: when a file of that area changed since the last test release (git tag `testing`)
+//   core      the checks that touch the whole system: every release (with the new checks: the gate a test release
+//             waits for; owner, 4 Dec 2026)
+//   related   an area's other checks: when a file of that area changed since the last test release (git tag `testing`),
+//             run in the background after the test release (run.mjs --rest)
 //   --full    everything (before --live, or on request: `npm run qa -- --full`)
 
 /** core checks, by their exact name; one ending in * matches by its start (a templated or long name) */
