@@ -3,7 +3,7 @@
 Everything started or promised that is **not finished yet**. Pick items from here to run later; when something is
 done, move it to "Done" at the bottom with the date. Anything left unfinished in a session gets added here.
 
-Last updated: 2026-12-03
+Last updated: 2026-12-04
 
 **Kept up to date automatically:** every `npm run ship` adds its release to Done with the date; Claude adds anything left unfinished (and moves finished items to Done) before each release.
 
@@ -157,6 +157,7 @@ Build: `scripts/build-android.ps1` (needs an Expo token in the Terminal).
 
 (move finished items here with the date)
 
+- 2026-12-04 · In testing: Who owns it, from the chat: «عندي» and names, one-tap choices, no false «تم», no-owner tasks in «يحتاجك»; faster QA (critical checks first, the rest in the background) (server: autopilot, daily-summary, intercom-webhook, muntej-chat, onboarding-nudges, send-followups, sync-sources, team-alerts, whatsapp · Muntej Test update 1.0.0)
 - 2026-12-03 · In testing: Super admin dashboard: gear to Settings and sign out, numbers without our test companies, day names on one line (Muntej Test update 1.0.0)
 - 2026-12-02 · In testing: supermuntej signs in with a code sent to their email only (no password) (server: admin-login · Muntej Test update 1.0.0)
 - 2026-12-02 · In testing: Late tasks are told at their due time on the app and WhatsApp, and the giver hears what really happened; a new chat for every subject (＋ and «محادثاتي»); Home's follow-up count is fast; Google tools can be read every 5 minutes (server: autopilot, connect, daily-summary, intercom-webhook, muntej-chat, onboarding-nudges, send-followups, sync-sources, team-alerts, whatsapp · Muntej Test update 1.0.0)
