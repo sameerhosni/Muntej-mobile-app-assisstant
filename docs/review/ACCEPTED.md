@@ -63,3 +63,4 @@ Line format: ``- `<commit>` · <date> · ACCEPT · <what was reviewed>``
 - `d7e8108` · 2026-12-04 · ACCEPT · Who owns it, QA: the «عندي» taps use a high-priority draft (normal self tasks get no reminders by design). 1 pass.
 - `37196f1` · 2026-12-04 · ACCEPT · Who owns it, QA: the meeting check finds its report through its chat (draft left out, title kept), the someone-else's tap proven by its refusal as a plain manager, role restored. R188. 2 passes: 3 findings fixed.
 - `85bdb1b` · 2026-12-04 · ACCEPT · Background QA fixes: same meeting asked again answered from the data when the AI falsely claims it made it (never for a question, edit or cancel), «رتبت» counts as a claim; the direct-ask check starts with no quote task left open. R189. 3 passes: 3 findings fixed.
+- `936f310` · 2026-12-04 · ACCEPT · QA: inbox chat lines and the meeting header dated from now (fixed November dates had aged into stale asks). R190. 2 passes: 1 finding fixed.
