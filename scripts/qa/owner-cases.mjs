@@ -12,11 +12,13 @@ export async function ownerCases({ check, expect, fn, sql, jwt, ids }) {
   const chats = [];
   const say = (message, chatId) => fn('muntej-chat', { message, source: 'text', lang: 'ar', chat_id: chatId }, jwt);
   // a draft with nobody on it, just made in this chat (as the chat makes it), due Sunday 10:00 Riyadh
-  const draft = async (title) => {
+  // priority: a task you keep yourself at normal priority gets no reminders by design (followup-plan: only what someone
+  // must act on), so the «عندي» taps use a high one to see its plan built
+  const draft = async (title, priority = null) => {
     const chatId = randomUUID();
     chats.push(chatId);
-    const [t] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status, source, due_at)
-      values ('${title}', null, '${QA_BOSS}', 'draft', 'text', date_trunc('week', now() at time zone 'Asia/Riyadh') + interval '13 days 10 hours' - interval '3 hours') returning id, due_at`);
+    const [t] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status, source, due_at${priority ? ', priority' : ''})
+      values ('${title}', null, '${QA_BOSS}', 'draft', 'text', date_trunc('week', now() at time zone 'Asia/Riyadh') + interval '13 days 10 hours' - interval '3 hours'${priority ? `, '${priority}'` : ''}) returning id, due_at`);
     made.push(t.id);
     await sql(`insert into public.chats (id, profile_id) values ('${chatId}', '${QA_BOSS}') on conflict do nothing;
       insert into public.chat_messages (profile_id, chat_id, role, content) values ('${QA_BOSS}', '${chatId}', 'user', 'احتاج ${title}');
@@ -106,7 +108,7 @@ export async function ownerCases({ check, expect, fn, sql, jwt, ids }) {
     await check('chats', '«🙋 عندي» from «يحتاجك» and on WhatsApp: as the right company, and the task gets its follow-ups', async () => {
       const plan = async (id) => (await sql(`select count(*)::int n from public.followups where task_id = '${id}'`))[0].n;
       // the app list: the chat's own path (no card)
-      const a = await draft(`QA list mine ${Date.now()}`);
+      const a = await draft(`QA list mine ${Date.now()}`, 'high');
       const listed = await fn('muntej-chat', { apply: { task_id: a.id, patch: { owner_id: QA_BOSS }, if_unowned: true }, lang: 'ar' }, jwt);
       expect((await row(a.id)).owner_id === QA_BOSS && (await plan(a.id)) > 0, 'from the list: no owner or no follow-ups');
       expect(listed.messages?.at(-1)?.chat_id === a.chatId, 'the answer landed in another chat');
@@ -126,7 +128,7 @@ export async function ownerCases({ check, expect, fn, sql, jwt, ids }) {
       await sql(`insert into public.account_sessions (user_id, account_id, updated_at) values ('${bossUser}', 'c0000000-0000-4000-b000-000000000001', now()) on conflict (user_id) do update set account_id = excluded.account_id, updated_at = now()`);
       const tap = async (id) => ((await fn('whatsapp', { simulate: { from: phone, tap: id } }, null, { 'x-cron-secret': secret })).sent ?? []).map((m) => m.text?.body ?? m.interactive?.body?.text ?? '').join(' | ');
       try {
-        const b = await draft(`QA wa mine ${Date.now()}`);
+        const b = await draft(`QA wa mine ${Date.now()}`, 'high');
         const c = await draft(`QA wa فيصل ${Date.now()}`);
         const said1 = await tap(`om:${b.id}:me`);
         expect((await row(b.id)).owner_id === QA_BOSS && (await plan(b.id)) > 0, `«عندي» on WhatsApp: «${said1.slice(0, 120)}»`);
