@@ -662,6 +662,9 @@ Last updated: 2026-11-09.
 ### R155 · Saree3 looks formal: the Muntej mark, calm motion, status never by colour alone
 - **Why:** 19 Nov, owner: "Change Saree3 to be more formal to fit with big clients" (picked option 2: the mark, no face). The cartoon robot hopped, waved, cried and threw confetti on every screen.
 - **Check:** `Munti.tsx` draws only the orb, the bolt (R157), ring and status sign; no face, arms, tears or confetti; the only motion is a slow breathe or one glow, and none with reduce motion. Each status has its own sign as well as its colour. Nothing drawn on top of the mark (like the floating button's count badge) may cover the sign. QA: «Saree3 is the formal Muntej mark».
+### R196 · A prompt never carries a QA check's own words as its example; an unsure model gets a code rule for the clear case
+- **Why:** 4 Dec 2026: the done-note matcher skipped «أرسلت تقرير المبيعات الشهري لخالد» about half the time; my first fix put that exact QA message in the prompt, so the check would pass by copying it while other wordings still failed (reviewer).
+- **Check:** prompt examples appear in no QA check; the clear case is decided in code (here: a done word and every title word in one clause, no «ما / not»), and a QA check uses wording found in neither the prompt nor the code, next to a must-not-match plan («برفع … بكرة»).
 ### R195 · When the server fills in an action the model didn't take, the reply waits for its result and the action keeps every fact said
 - **Why:** 4 Dec 2026, reviewer: the no-calendar meeting reminder was made with no due date (the «بكرة 10» he said was lost) and its reply «سجلت لك مهمة» was written before the create, which can still end in a duplicate or which-person card.
 - **Check:** a server fallback action carries the date, time and person from the message (read in code or by readWhen), and its reply is set only after the action's result (action === 'created' and an id); otherwise the path's own reply stays.

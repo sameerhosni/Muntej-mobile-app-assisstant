@@ -302,6 +302,28 @@ export async function doneEvidenceCases({ check, expect, fn, sql, rpc, get, jwt,
       }
     });
 
+    // reviewer, 4 Dec 2026 (R196): wording found in neither the prompt nor the code; a plan («برفعها بكرة») raises nothing
+    await check('evidence', 'Saying «رفعت خطة تدريب الموظفين الجدد على الدرايف» raises the note; «برفع …بكرة» raises nothing', async () => {
+      const n = Date.now() % 100000;
+      const done = await task(`QA خطة تدريب الموظفين الجدد ${n}`, { owner_id: QA_BOSS, assigner_id: QA_BOSS });
+      const plan = await task(`QA جدول مناوبات الصيانة ${n}`, { owner_id: QA_BOSS, assigner_id: QA_BOSS });
+      const chatId = randomUUID();
+      await sql(`insert into public.chats (id, profile_id) values ('${chatId}', '${QA_BOSS}') on conflict do nothing`);
+      try {
+        await fn('muntej-chat', { message: 'برفع جدول مناوبات الصيانة بكرة إن شاء الله', source: 'text', lang: 'ar', chat_id: chatId }, jwt);
+        const r = await fn('muntej-chat', { message: 'رفعت خطة تدريب الموظفين الجدد على الدرايف', source: 'text', lang: 'ar', chat_id: chatId }, jwt);
+        const planNotes = await sql(`select id from public.done_evidence where task_id = '${plan.id}'`);
+        expect(!planNotes.length, 'a plan («برفع … بكرة») raised a note');
+        const st = await status(done.id);
+        const notes = await sql(`select quote, source from public.done_evidence where task_id = '${done.id}'`);
+        // Saree3 may close it himself on «رفعت…» (a status change): then no note on top
+        expect(st !== 'in_progress' ? !notes.length : notes.length === 1 && /رفعت خطة تدريب/.test(notes[0].quote), `status ${st}, notes ${JSON.stringify(notes)} · «${r.messages?.at(-1)?.content}»`);
+        return st !== 'in_progress' ? `Saree3 changed it (${st}), no note` : `note «${notes[0].quote}»`;
+      } finally {
+        await sql(`delete from public.chat_messages where chat_id = '${chatId}'; delete from public.chats where id = '${chatId}'`);
+      }
+    });
+
     // reviewer, 4 Dec 2026 (R162, R135, R1, R7): «قفّلها ✓» then «↩️ تراجع» on WhatsApp act as the seat that tapped, even
     // with the app open on the login's other company; the reply claims «بلّغت» only when someone was told
     await check('evidence', 'WhatsApp «قفّلها ✓» then «↩️ تراجع» work as that seat while the app is open on the other company', async () => {
