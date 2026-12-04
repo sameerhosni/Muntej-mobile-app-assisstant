@@ -68,3 +68,4 @@ Line format: ``- `<commit>` · <date> · ACCEPT · <what was reviewed>``
 - `a82c776` · 2026-12-04 · ACCEPT · Calendar QA failures after deploy: the meeting time read in code («الأحد 5» → 17:00), no meeting action without a calendar; 4 check fixes (instants, clean start, fixture ids). 1 pass.
 - `58c83af` · 2026-12-04 · ACCEPT · No-calendar meeting ask: the reminder task is made by the server when the model only talked, with the asked day and time, and its reply only once the task exists. R195. 2 passes.
 - `e95cbe9` · 2026-12-04 · ACCEPT · Done note matcher: the clear case decided in code (done word + whole title, never a question, plan or negation), neutral prompt examples, fresh-wording QA with must-not-match steps. R196, R197. 3 passes.
+- `31c39b8` · 2026-12-04 · ACCEPT · Chat: no done note on top of the model's own «أي مهمة تقصد؟» card. 1 pass.
