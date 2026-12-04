@@ -160,6 +160,11 @@ export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
     await check('whatsapp', 'Meetings on WhatsApp: «⋯ خيارات» lists the free times; a row moves the same card there; «خلها …» typed moves it too', async () => {
       const secret = (await sql("select decrypted_secret as s from vault.decrypted_secrets where name='cron_secret'"))[0]?.s;
       const sim = async (o) => (await fn('whatsapp', { simulate: { from: QA_PHONE, ...o } }, null, { 'x-cron-secret': secret })).sent ?? [];
+      // the number is the QA seat's only for this check (run.mjs clears it after the WhatsApp block, R172), and a
+      // simulated message doesn't open the 24 h window: both set here, put back after
+      const [{ phone: hadPhone, wa: hadWa }] = await sql(`select phone, wa_last_inbound_at wa from public.profiles where id = '${QA_BOSS}'`);
+      await sql(`update public.profiles set phone = '${QA_PHONE}', wa_last_inbound_at = now() where id = '${QA_BOSS}'`);
+      try {
       const buttonsOf = (msgs) => msgs.flatMap((x) => x.interactive?.action?.buttons?.map((b) => b.reply) ?? []);
       const rowsOf = (msgs) => msgs.flatMap((x) => x.interactive?.action?.sections?.flatMap((sec) => sec.rows ?? []) ?? []);
       const before = new Date().toISOString();
@@ -190,6 +195,9 @@ export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
       const late = (await sql(`select * from public.meetings where id = '${m.id}'`))[0];
       expect(late.status === 'dismissed' && ms(late.starts_at) === ms(typed.starts_at), 'an old row changed a dismissed card');
       return `${rows.length} rows`;
+      } finally {
+        await sql(`update public.profiles set phone = ${hadPhone ? `'${hadPhone}'` : 'null'}, wa_last_inbound_at = ${hadWa ? `'${hadWa}'` : 'null'} where id = '${QA_BOSS}'`);
+      }
     });
 
     await check('chat', 'Meetings: with a card waiting, «أضف مهمة لسعد…» makes a task and «خلها الخميس 3» moves that task, never the card', async () => {
