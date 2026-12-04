@@ -662,6 +662,9 @@ Last updated: 2026-11-09.
 ### R155 · Saree3 looks formal: the Muntej mark, calm motion, status never by colour alone
 - **Why:** 19 Nov, owner: "Change Saree3 to be more formal to fit with big clients" (picked option 2: the mark, no face). The cartoon robot hopped, waved, cried and threw confetti on every screen.
 - **Check:** `Munti.tsx` draws only the orb, the bolt (R157), ring and status sign; no face, arms, tears or confetti; the only motion is a slow breathe or one glow, and none with reduce motion. Each status has its own sign as well as its colour. Nothing drawn on top of the mark (like the floating button's count badge) may cover the sign. QA: «Saree3 is the formal Muntej mark».
+### R190 · A QA message is dated relative to now, never a fixed day
+- **Why:** 4 Dec 2026: three inbox checks failed at once. Their chat lines were stamped 4–11 Nov, so «قبل بكرة» and «اليوم» had passed a month later, and Muntej rightly dropped them as stale asks.
+- **Check:** a message a QA check feeds Muntej carries a time made from now (`at(minAgo)` in cases.mjs), with the order between lines kept. A fixed date only where the check is about that date.
 ### R189 · A server fallback that replaces the model's answer fires only on the failure it fixes
 - **Why:** 4 Dec 2026, background QA and the reviewer: the same meeting asked again sometimes got «رتبت لك مهمة… تبي أحد معين؟» with nothing made. The first fix matched on the draft's words alone, so «متى الاجتماع؟» or «الغي الاجتماع» would have been answered «موجودة من قبل».
 - **Check:** the fallback is gated on the model's answer being that failure (here: it claims it made or arranged the task, CLAIMS_DONE now includes «رتبت») and on the message not being a question, edit or cancel. A QA case sends a nearby message the fallback must leave alone.

@@ -15,6 +15,9 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
   const { QA_ACCOUNT, QA_BOSS, FAISAL, ABDULLAH, NOURA, KHALID, SAAD } = ids;
   const NAME = { [FAISAL]: 'فيصل', [ABDULLAH]: 'عبدالله', [NOURA]: 'نورة', [KHALID]: 'خالد', [SAAD]: 'سعد' };
   const inQa = `(select id from public.profiles where account_id = '${QA_ACCOUNT}')`;
+  // a chat line's time, minutes ago: fixed November dates aged out — «قبل بكرة» on 4 Nov is a stale ask a month later and
+  // Muntej rightly drops it (background QA, 4 Dec 2026)
+  const at = (minAgo) => new Date(Date.now() - minAgo * 60_000).toISOString().slice(0, 19) + 'Z';
 
   // ─── inbox ──────────────────────────────────────────────────────────────────
   await sql(`delete from public.incoming_items where owner_id = '${QA_BOSS}'`);
@@ -66,7 +69,7 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
   const [{ full_name: FAISAL_NAME }] = await sql(`select full_name from public.profiles where id = '${FAISAL}'`);
   const dm = (lines) => ['Google Chat · Direct message between: ' + BOSS_NAME + ', ' + FAISAL_NAME, ...lines].join('\n');
   await check('inbox', 'A direct message telling someone goes to them, not you', async () => {
-    const s = live(await ingest(dm([`[2026-11-04T13:04:46Z] ${BOSS_NAME}: Check for explee every 10 min pls`]), BOSS_NAME, 'Direct message'));
+    const s = live(await ingest(dm([`[${at(30)}] ${BOSS_NAME}: Check for explee every 10 min pls`]), BOSS_NAME, 'Direct message'));
     expect(s.length >= 1, 'no task');
     expect(s.every((x) => x.owner_id === FAISAL), `went to ${s.map((x) => NAME[x.owner_id] ?? x.owner_name ?? (x.owner_id === QA_BOSS ? 'you' : 'nobody')).join(', ')}`);
     return s[0].title;
@@ -113,7 +116,7 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
   await check('inbox', 'A direct message goes to the person in it, not a look-alike login', async () => {
     const [{ id: twin }] = await sql(`insert into public.profiles (account_id, full_name, role, status, manager_id) values ('${QA_ACCOUNT}', '${FAISAL_NAME.replace(/\s+/g, '')}', 'employee', 'active', '${QA_BOSS}') returning id`);
     try {
-      const s = live(await ingest(dm([`[2026-11-09T13:42:10Z] ${BOSS_NAME}: ابعتلي تفاصيل الدخول على النظام الجديد لو سمحت`]), BOSS_NAME, 'Direct message'));
+      const s = live(await ingest(dm([`[${at(30)}] ${BOSS_NAME}: ابعتلي تفاصيل الدخول على النظام الجديد لو سمحت`]), BOSS_NAME, 'Direct message'));
       expect(s.length >= 1, 'no task');
       expect(s.every((x) => x.owner_id === FAISAL), `went to ${s.map((x) => (x.owner_id === twin ? 'the look-alike login' : NAME[x.owner_id] ?? x.owner_id ?? 'nobody')).join(', ')}`);
       return s[0].title;
@@ -125,7 +128,7 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
     // starts clean: a quote task another check left open («راجع عرض السعر», the first-name case below) made this ask
     // a duplicate and Muntej rightly dropped it (background QA, 4 Dec 2026, R146)
     await sql(`update public.tasks set status = 'cancelled' where owner_id = '${QA_BOSS}' and title like '%عرض السعر%' and status not in ('done', 'cancelled')`);
-    const s = live(await ingest(dm([`[2026-11-04T13:04:46Z] ${FAISAL_NAME}: ممكن تعتمد لي عرض السعر قبل بكرة؟`]), FAISAL_NAME, 'Direct message'));
+    const s = live(await ingest(dm([`[${at(30)}] ${FAISAL_NAME}: ممكن تعتمد لي عرض السعر قبل بكرة؟`]), FAISAL_NAME, 'Direct message'));
     expect(s.length >= 1, 'no task');
     expect(s.every((x) => x.owner_id === QA_BOSS), `went to ${s.map((x) => NAME[x.owner_id] ?? x.owner_name ?? 'nobody').join(', ')}`);
     return s[0].title;
@@ -177,7 +180,7 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
     const madeFor = async (who, t0) => sql(`select id, title, status from public.tasks where owner_id = '${who}' and assigner_id = '${QA_BOSS}' and created_at >= '${t0}' and status <> 'cancelled'`);
     try {
       await check('inbox', 'Tools: work other people ask each other is never yours', async () => {
-        const s = live(await via(`Google Chat · QA marketing\n[2026-11-10T08:00:00Z] ${FAISAL_NAME}: عبدالله، جهّز عرض المبيعات قبل بكرة الظهر`, 'QA marketing', 'QA marketing', 'google_chat'));
+        const s = live(await via(`Google Chat · QA marketing\n[${at(30)}] ${FAISAL_NAME}: عبدالله، جهّز عرض المبيعات قبل بكرة الظهر`, 'QA marketing', 'QA marketing', 'google_chat'));
         expect(!s.length, `listed ${s.length}: ${s.map((x) => x.title).join(' · ')}`);
         return 'nothing listed';
       });
@@ -185,7 +188,7 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
       // user's own ask is never listed to them
       await check('inbox', 'Tools: your own ask in a group chat never waits on your list', async () => {
         // no teammate named (Nouran's «Prepare client training» named nobody): the old reader listed it to her
-        const s = live(await via(`Google Chat · QA ops\n[2026-11-10T10:00:00Z] ${BOSS_NAME}: جهّزوا تدريب العميل ليوم الخميس`, 'QA ops', 'QA ops', 'google_chat'));
+        const s = live(await via(`Google Chat · QA ops\n[${at(30)}] ${BOSS_NAME}: جهّزوا تدريب العميل ليوم الخميس`, 'QA ops', 'QA ops', 'google_chat'));
         const mine = s.filter((x) => x.state === 'new' && (!x.owner_id || x.owner_id === QA_BOSS));
         expect(!mine.length, `waits on your list: ${mine.map((x) => x.title).join(' · ')}`);
         return s.length ? `${s.length} handed on` : 'nothing for you';
@@ -199,7 +202,7 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
         const [{ full_name_ar: bossAr }] = await sql(`select full_name_ar from public.profiles where id = '${QA_BOSS}'`);
         await sql(`update public.profiles set full_name = '${first}', full_name_ar = ${bossAr ? `'${bossAr.split(' ')[0].replace(/'/g, "''")}'` : 'null'} where id = '${SAAD}'`);
         try {
-          const chat = [`Google Chat · Direct message between: ${BOSS_NAME}, ${first}`, `[2026-11-10T11:00:00Z] ${first}: ممكن تراجع لي عرض السعر اليوم؟`].join('\n');
+          const chat = [`Google Chat · Direct message between: ${BOSS_NAME}, ${first}`, `[${at(30)}] ${first}: ممكن تراجع لي عرض السعر اليوم؟`].join('\n');
           const s = live(await via(chat, first, 'Direct message', 'google_chat'));
           expect(s.some((x) => x.owner_id === QA_BOSS), `the ask was dropped as your own: ${s.map((x) => `${x.title}/${x.state}`).join(' · ') || 'nothing'}`);
           return 'still yours';
@@ -221,7 +224,7 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
       });
       await check('inbox', 'Tools: your chat ask to a teammate goes straight to them', async () => {
         const t0 = new Date(Date.now() - 2000).toISOString();
-        const s = await via(dm([`[2026-11-10T08:05:00Z] ${BOSS_NAME}: ارفع العقد على الدرايف اليوم لو سمحت`]), BOSS_NAME, 'Direct message', 'google_chat');
+        const s = await via(dm([`[${at(30)}] ${BOSS_NAME}: ارفع العقد على الدرايف اليوم لو سمحت`]), BOSS_NAME, 'Direct message', 'google_chat');
         const made = await madeFor(FAISAL, t0);
         expect(made.length >= 1, `not handed to ${FAISAL_NAME}: ${s.map((x) => `${x.title}/${x.state}`).join(' · ') || 'nothing'}`);
         expect(!live(s).some((x) => x.state === 'new'), 'it also waits on your list');
@@ -230,10 +233,10 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
       await check('inbox', 'Tools: asked, then answered in the next messages: it closes by itself', async () => {
         const head = `Google Chat · Direct message between: ${BOSS_NAME}, ${FAISAL_NAME} (qa ${Date.now()})`;
         const space = `gchat:spaces/qa-${Date.now()}`;
-        const first = await via([head, `[2026-11-10T09:00:00Z] ${FAISAL_NAME}: ممكن تراجع لي عقد شركة الريان وترسل ملاحظاتك؟`].join('\n'), FAISAL_NAME, 'Direct message', 'google_chat', space);
+        const first = await via([head, `[${at(30)}] ${FAISAL_NAME}: ممكن تراجع لي عقد شركة الريان وترسل ملاحظاتك؟`].join('\n'), FAISAL_NAME, 'Direct message', 'google_chat', space);
         const mine = live(first).filter((x) => x.owner_id === QA_BOSS);
         expect(mine.length, `the ask wasn't yours: ${first.map((x) => `${x.title}/${x.state}`).join(' · ') || 'nothing'}`);
-        await via([head, `[2026-11-10T09:30:00Z] ${BOSS_NAME}: راجعته وأرسلت لك الملاحظات على الإيميل ✅`].join('\n'), BOSS_NAME, 'Direct message', 'google_chat', space);
+        await via([head, `[${at(10)}] ${BOSS_NAME}: راجعته وأرسلت لك الملاحظات على الإيميل ✅`].join('\n'), BOSS_NAME, 'Direct message', 'google_chat', space);
         const [row] = await sql(`select suggestions from public.incoming_items where owner_id = '${QA_BOSS}' and body like '${head.replace(/'/g, "''")}%' order by received_at limit 1`);
         const s0 = row.suggestions.find((x) => x.owner_id === QA_BOSS);
         const closedTask = s0?.task_id ? (await sql(`select status from public.tasks where id = '${s0.task_id}'`))[0]?.status === 'done' : false;
@@ -911,7 +914,7 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
     const faisal = await jwtFor(FAISAL, QA_ACCOUNT);
     let itemId = null;
     try {
-      const chat = [`Google Chat · Direct message between: ${fa}, ${boss}`, `[2026-11-11T09:00:00Z] ${fa}: ${boss.split(' ')[0]}, please fix the login bugs on the QA site today`].join('\n');
+      const chat = [`Google Chat · Direct message between: ${fa}, ${boss}`, `[${at(30)}] ${fa}: ${boss.split(' ')[0]}, please fix the login bugs on the QA site today`].join('\n');
       const r = await fn('intake', { action: 'ingest', text: `${chat}\n\n[qa ${Date.now()}]`, sender: fa, subject: 'Direct message', source: 'google_chat', connection_id: conn.id }, faisal);
       itemId = r.id;
       const [req] = await sql(`select id, manager_id, status from public.decisions where type = 'task_request' and requested_by = '${FAISAL}' and details->>'item_id' = '${r.id}'`);
