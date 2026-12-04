@@ -42,6 +42,10 @@ const wordsOf = (s: string) =>
     .filter(Boolean)
     .map(foldWord);
 const NEGATION = /(^|\s)(ما|مو|مب|لسه|لسا|للحين ما|لم|لن|ماقد|not|never|haven'?t|hasn'?t|didn'?t|wasn'?t|isn'?t|no)(\s|$)/i;
+/** a question: «هل / ليش / متى …», "did / is / will …" at the start */
+const QUESTION_START = /^(هل|ليش|ليه|متى|متي|وش|ايش|إيش|كيف|وين|مين|did|do|does|have|has|had|is|are|was|were|will|can|could|should|when|why|how|where)(\s|$)/i;
+/** a plan, not a fact: «بـ» + a verb (برفع / بأرسل / بخلص), راح / رح / سوف / بكرة / will / going to / tomorrow */
+const PLAN = /(^|\s)(ب(ا|أ|ي|ن|ت)?(رفع|رسل|ارسل|أرسل|خلص|سلم|جهز|نجز|انجز|سوي)\S*|راح|رح|سوف|بكرة|بكره|باكر|بعدين|الحين بس|will|going to|gonna|tomorrow|later)(\s|$)/i;
 
 /**
  * The clear case in code, no model (reviewer, 4 Dec 2026, R5): one clause of the message has a done word and every word
@@ -50,9 +54,12 @@ const NEGATION = /(^|\s)(ما|مو|مب|لسه|لسا|للحين ما|لم|لن|
 export function titleDoneClause(text: string, title: string): string | null {
   const need = wordsOf(title).filter((w) => w.length >= 3 && !/^\p{N}+$/u.test(w));
   if (need.length < 2) return null;
-  for (const clause of text.split(/[\n.!؟?؛;]+/)) {
-    const c = clause.trim();
-    if (!c || !looksDoneWords(c) || NEGATION.test(squash(c))) continue;
+  // the delimiter is kept: a clause that ends in «؟ / ?» is a question, left to the model (reviewer, 4 Dec 2026)
+  const parts = text.split(/([\n.!؟?؛;]+)/);
+  for (let i = 0; i < parts.length; i += 2) {
+    const c = parts[i].trim();
+    const asked = /[؟?]/.test(parts[i + 1] ?? '');
+    if (!c || asked || !looksDoneWords(c) || NEGATION.test(squash(c)) || QUESTION_START.test(squash(c)) || PLAN.test(squash(c))) continue;
     const have = new Set(wordsOf(c));
     if (need.every((w) => have.has(w))) return c.slice(0, 160);
   }

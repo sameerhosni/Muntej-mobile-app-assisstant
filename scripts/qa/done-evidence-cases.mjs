@@ -311,6 +311,13 @@ export async function doneEvidenceCases({ check, expect, fn, sql, rpc, get, jwt,
       await sql(`insert into public.chats (id, profile_id) values ('${chatId}', '${QA_BOSS}') on conflict do nothing`);
       try {
         await fn('muntej-chat', { message: 'برفع جدول مناوبات الصيانة بكرة إن شاء الله', source: 'text', lang: 'ar', chat_id: chatId }, jwt);
+        // a question and a plan about the very task raise nothing (one open note per task: these come first)
+        for (const q of ['هل خلصت خطة تدريب الموظفين الجدد؟', 'خلاص بأرسل خطة تدريب الموظفين الجدد بكرة']) {
+          await fn('muntej-chat', { message: q, source: 'text', lang: 'ar', chat_id: chatId }, jwt);
+          const early = await sql(`select quote from public.done_evidence where task_id = '${done.id}'`);
+          expect(!early.length, `«${q}» raised a note: ${JSON.stringify(early)}`);
+          expect((await status(done.id)) === 'in_progress', `«${q}» changed the task`);
+        }
         const r = await fn('muntej-chat', { message: 'رفعت خطة تدريب الموظفين الجدد على الدرايف', source: 'text', lang: 'ar', chat_id: chatId }, jwt);
         const planNotes = await sql(`select id from public.done_evidence where task_id = '${plan.id}'`);
         expect(!planNotes.length, 'a plan («برفع … بكرة») raised a note');

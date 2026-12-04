@@ -662,6 +662,9 @@ Last updated: 2026-11-09.
 ### R155 · Saree3 looks formal: the Muntej mark, calm motion, status never by colour alone
 - **Why:** 19 Nov, owner: "Change Saree3 to be more formal to fit with big clients" (picked option 2: the mark, no face). The cartoon robot hopped, waved, cried and threw confetti on every screen.
 - **Check:** `Munti.tsx` draws only the orb, the bolt (R157), ring and status sign; no face, arms, tears or confetti; the only motion is a slow breathe or one glow, and none with reduce motion. Each status has its own sign as well as its colour. Nothing drawn on top of the mark (like the floating button's count badge) may cover the sign. QA: «Saree3 is the formal Muntej mark».
+### R197 · A code shortcut standing in for a model keeps every exclusion the model was given
+- **Why:** 4 Dec 2026, reviewer: the done-note code rule split on «؟» and threw it away, so «هل خلصت خطة التدريب؟» and «خلاص بأرسله بكرة» would have raised «✓ يبان إنها خلصت», though the model's prompt excludes questions and plans.
+- **Check:** the shortcut skips questions (a «؟/?» after the clause, a question word first), plans (بـ+verb, راح, بكرة, will, tomorrow), negation and partial steps; each exclusion has a must-not-match QA step.
 ### R196 · A prompt never carries a QA check's own words as its example; an unsure model gets a code rule for the clear case
 - **Why:** 4 Dec 2026: the done-note matcher skipped «أرسلت تقرير المبيعات الشهري لخالد» about half the time; my first fix put that exact QA message in the prompt, so the check would pass by copying it while other wordings still failed (reviewer).
 - **Check:** prompt examples appear in no QA check; the clear case is decided in code (here: a done word and every title word in one clause, no «ما / not»), and a QA check uses wording found in neither the prompt nor the code, next to a must-not-match plan («برفع … بكرة»).
