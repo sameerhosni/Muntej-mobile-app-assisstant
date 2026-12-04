@@ -1261,7 +1261,7 @@ async function handle(m: WaMessage, dry = false) {
       console.error('whatsapp evidence', error.message);
       return void (await say(ar ? 'ما قدرت أكمّلها الحين 😕 جرّب من التطبيق' : 'I couldn’t do it right now 😕 try in the app'));
     }
-    const r = (data ?? {}) as { result?: string; log_id?: string | null };
+    const r = (data ?? {}) as { result?: string; log_id?: string | null; told_giver?: boolean };
     const res = r.result ?? '';
     if (res === 'not_yours') return void (await say(ar ? `«${title}» مو من مهامك 🙏` : `"${title}" isn't yours to decide 🙏`));
     if (res === 'kept') return void (await say(ar ? `تمام 👍 «${title}» باقية مفتوحة، وما راح أسألك عن هالرسالة مرة ثانية.` : `OK 👍 "${title}" stays open; I won't ask about that message again.`));
@@ -1271,15 +1271,37 @@ async function handle(m: WaMessage, dry = false) {
     if (res !== 'done' && res !== 'submitted') return void (await say(ar ? 'ما قدرت أكمّلها الحين 😕 جرّب من التطبيق' : 'I couldn’t do it right now 😕 try in the app'));
     const line =
       res === 'done'
-        ? ar ? `تم ✓ قفّلت «${title}» وبلّغت اللي عطاها.` : `Done ✓ "${title}" is closed and whoever gave it is told.`
+        // «وبلّغت …» only when the database really told them (R1)
+        ? ar ? `تم ✓ قفّلت «${title}»${r.told_giver ? ' وبلّغت اللي عطاها' : ''}.` : `Done ✓ "${title}" is closed${r.told_giver ? ' and whoever gave it is told' : ''}.`
         : ar ? `تم ✓ «${title}» راحت للمراجعة والرد مرفق معها.` : `Done ✓ "${title}" went for review with the reply attached.`;
     if (!r.log_id) return void (await say(line));
     await waButtons(from, rtl(line), [
       {
-        id: `c:${await pend(admin, me.id, { rpc: 'undo_task_changes', args: { p_log: r.log_id }, done: ar ? `رجّعتها مفتوحة ↩️ «${title}»` : `Back open ↩️ "${title}"` })}`,
+        // as THIS seat (undo_task_changes_as, R162): the app may be open on the other company
+        id: `c:${await pend(admin, me.id, { undo_close: r.log_id, title })}`,
         title: ar ? '↩️ تراجع' : '↩️ Undo',
       },
     ]);
+  }
+
+  /** «↩️ تراجع» after «قفّلها ✓» on WhatsApp: as the seat that tapped (undo_task_changes_as), with what really happened in
+   *  plain words, never the server's English error (R7, R135) */
+  async function undoClose(logId: string, title: string) {
+    const { error } = await admin.rpc('undo_task_changes_as', { p_actor: me.id, p_log: logId });
+    if (!error) return void (await say(ar ? `رجّعتها مفتوحة ↩️ «${title}»` : `Back open ↩️ "${title}"`));
+    console.error('whatsapp undo close', error.message);
+    const m = error.message;
+    await say(
+      /moved on since/i.test(m)
+        ? ar ? `ما أقدر أتراجع: «${title}» صار عليها شي من بعدها (اعتمدها أحد أو تغيّرت) 🙏` : `I can't undo it: "${title}" moved on since (someone acted on it) 🙏`
+        : /Already undone/i.test(m)
+          ? ar ? `«${title}» رجعت مفتوحة من قبل 👍` : `"${title}" is already back open 👍`
+          : /Too late/i.test(m)
+            ? ar ? 'فات وقت التراجع عنها 🙏 افتحها من التطبيق ورجّعها' : 'It’s too late to undo 🙏 open it in the app and reopen it'
+            : /Nothing to undo|can.t be undone/i.test(m)
+              ? ar ? 'هذي ما تقدر تتراجع عنها من هنا 🙏' : 'That can’t be undone from here 🙏'
+              : ar ? 'ما قدرت أتراجع الحين 😕 جرّب من التطبيق' : 'I couldn’t undo it right now 😕 try in the app',
+    );
   }
 
   /** «🙋 عندي» / a name under «ما لها مسؤول» (R185): as THIS seat (set_task_owner_as, R162), only someone it may give
@@ -1370,6 +1392,7 @@ async function handle(m: WaMessage, dry = false) {
           return void (await say(ar ? `ما قدرت أبني الفريق 😕 ${(e as Error).message}` : `I couldn’t build the team 😕 ${(e as Error).message}`));
         }
       }
+      if (action.undo_close) return void (await undoClose(action.undo_close as string, String(action.title ?? '')));
       if (action.rpc) {
         const db = userDb(await userToken(admin, me.user_id));
         const { error } = await db.rpc(action.rpc as string, action.args as Record<string, unknown>);

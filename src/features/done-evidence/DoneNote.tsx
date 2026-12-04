@@ -115,7 +115,7 @@ export function FoundNote({
 const OPEN = ['assigned', 'in_progress', 'blocked', 'returned'];
 
 /** the note on the task page (its own status decides whether there is anything left to answer) */
-export function TaskDoneNote({ taskId, status, proofNeeded }: { taskId: string; status: string; proofNeeded: boolean }) {
+export function TaskDoneNote({ taskId, status, ownerId, proofNeeded }: { taskId: string; status: string; ownerId: string | null; proofNeeded: boolean }) {
   const { t } = useScreenT(NS);
   const q = useTaskEvidence(taskId);
   const me = useMyProfile();
@@ -126,11 +126,15 @@ export function TaskDoneNote({ taskId, status, proofNeeded }: { taskId: string; 
   const [logId, setLogId] = useState<string | null>(null);
   const n: EvidenceNote | null | undefined = q.data;
   if (!n) return null;
-  const open = n.state === 'open' && OPEN.includes(status);
+  // the buttons only for whoever may answer it: the seat doing it, or the one it was found for (else read-only — R138)
+  const mine = ownerId === me.data?.id || n.profile_id === me.data?.id;
+  const open = n.state === 'open' && OPEN.includes(status) && mine;
+  const readOnly = n.state === 'open' && OPEN.includes(status) && !mine;
   // decided: what happened, and «تراجع» while the task is still how the close left it (the server checks the rest)
   // (only the seat that tapped it can undo it: undo_task_changes checks the same)
   const undoable =
     (logId ?? n.log_id) && (!!logId || ((n.state === 'closed' || n.state === 'review') && n.decided_by === me.data?.id)) && (status === 'done' || status === 'submitted');
+  if (readOnly) return <NoteBox quote={n.quote} by={n.said_by} source={n.source} at={n.said_at} link={n.link} />;
   if (!open && !said && !undoable) return null;
 
   const answer = async (a: 'close' | 'keep') => {

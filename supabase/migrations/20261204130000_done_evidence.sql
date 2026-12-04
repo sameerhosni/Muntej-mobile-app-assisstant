@@ -256,15 +256,7 @@ begin
               'closed_by_reply:' || lid || ':giver')
       on conflict (dedupe_key) do nothing;
     end if;
-  elsif reviewer is not null and not public.same_login(reviewer, actor) then
-    insert into public.alerts (profile_id, kind, subject_id, task_id, title, body, title_ar, body_ar, dedupe_key)
-    values (reviewer, 'new_submission', p_profile, t.id,
-            left(format('%s finished "%s": waiting for your approval', coalesce(doer, 'Someone'), t.title), 200),
-            left(ev_en, 300),
-            left(format('%s خلّص «%s» وتنتظر اعتمادك', coalesce(doer_ar, doer, 'أحد'), t.title), 200),
-            left(ev_ar, 300),
-            'closed_by_reply:' || lid || ':review')
-    on conflict (dedupe_key) do nothing;
+  -- (the review waiting on the reviewer is told by reviews_notify: its body is the submission note, the same words — R34)
   end if;
   return to_status::text;
 end;
@@ -348,6 +340,7 @@ declare
   t public.tasks;
   r text;
   lid uuid;
+  told boolean;
 begin
   if p_answer not in ('close', 'keep') then raise exception 'Unknown answer'; end if;
   select * into n from public.done_evidence where id = p_note for update;
@@ -378,7 +371,11 @@ begin
          decided_by = p_actor, decided_at = now(), log_id = lid
    where id = n.id;
   update public.alerts set read_at = now() where dedupe_key like 'evidence:' || n.id || ':%' and read_at is null;
-  return jsonb_build_object('result', r, 'log_id', lid);
+  -- whoever gave it was really told (a close line, or the review waiting on them): the reply says so only then (R1)
+  told := exists (select 1 from public.alerts a where a.dedupe_key = 'closed_by_reply:' || lid || ':giver')
+       or (r = 'submitted' and exists (select 1 from public.alerts a join public.reviews v on a.dedupe_key = 'review:' || v.id
+                                         where v.task_id = t.id and v.decision is null and v.created_at >= now() - interval '1 minute'));
+  return jsonb_build_object('result', r, 'log_id', lid, 'told_giver', told);
 end;
 $$;
 revoke all on function public.done_evidence_answer(uuid, uuid, text) from public, anon, authenticated;
@@ -411,6 +408,27 @@ as $$
 $$;
 revoke all on function public.answer_done_evidence_as(uuid, uuid, text) from public, anon, authenticated;
 
+-- WhatsApp «↩️ تراجع» after «قفّلها ✓»: as the seat that tapped (R162), never the company the login last opened in the
+-- app; undo_task_changes keeps every check (only its own log row, 7 days for a reply close, nobody acted since — R108)
+create or replace function public.undo_task_changes_as(p_actor uuid, p_log uuid)
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $
+declare
+  uid uuid;
+  acct uuid;
+begin
+  select user_id, account_id into uid, acct from public.profiles where id = p_actor;
+  if uid is null then raise exception 'No signed-in user behind this profile'; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'role', 'authenticated')::text, true);
+  perform set_config('muntej.acting_account', acct::text, true);
+  return public.undo_task_changes(p_log);
+end;
+$;
+revoke all on function public.undo_task_changes_as(uuid, uuid) from public, anon, authenticated;
+
 -- ─── undo: the note follows it, the giver is told it came back ────────────────
 create or replace function public.evidence_close_undone()
 returns trigger
@@ -423,8 +441,11 @@ begin
     return new;
   end if;
   update public.done_evidence set state = 'undone' where log_id = new.id;
-  -- the review it opened is gone: so is the reviewer's line
+  -- the review it opened is gone: so are the reviewer's lines (its own close lines, and reviews_notify's «review:<id>»)
   update public.alerts set read_at = now() where dedupe_key like 'closed_by_reply:' || new.id || ':%' and read_at is null;
+  update public.alerts set read_at = now()
+   where task_id = new.task_id and kind = 'new_submission' and dedupe_key like 'review:%' and read_at is null
+     and created_at >= new.created_at - interval '5 seconds';
   insert into public.alerts (profile_id, kind, subject_id, task_id, title, body, title_ar, body_ar, dedupe_key)
   select t.assigner_id, 'changed_for_you', new.actor_id, t.id,
          left(format('"%s" is open again: the close was undone', t.title), 200), '',

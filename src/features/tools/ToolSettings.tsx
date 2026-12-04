@@ -274,12 +274,14 @@ export function GoogleParts({ onNote, part: only }: { onNote: (n: { tone: 'green
 function CalendarSend({ c }: { c: Connection }) {
   const { t } = useScreenT(CONN_NS);
   const on = useFeatureOn('calendar_meetings');
-  const cur = (c.cursor ?? {}) as { calendar_error?: string | null; cal_write_ok?: boolean };
+  const cur = (c.cursor ?? {}) as { calendar_error?: string | null; calendar_error_kind?: string | null; cal_write_ok?: boolean };
+  // one plain sentence per kind (the raw error is for logs only, R7)
+  const kind = ['sign_in', 'api_off', 'tool_down'].includes(cur.calendar_error_kind ?? '') ? cur.calendar_error_kind : 'other';
   return (
     <View style={{ gap: 4, paddingBottom: spacing.xs }}>
       {!!cur.calendar_error && (
         <AppText variant="caption" color="red">
-          {t('calError', { error: cur.calendar_error })}
+          {t(`calErr_${kind}`)}
         </AppText>
       )}
       {on && (

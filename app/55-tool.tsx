@@ -24,7 +24,7 @@ import { WhatsAppCard } from '@/features/sources/WhatsAppCard';
 import { useConnectionActions, useConnections, useProviders, type Connection } from '@/features/sources/connections';
 import { Directions, GoogleParts } from '@/features/tools/ToolSettings';
 import { ReadBar } from '@/features/tools/ReadBar';
-import { connectionsFor, problemOf, toolOf, useToolItems, useToolTasks } from '@/features/tools/tools';
+import { calendarProblem, connectionsFor, problemOf, toolOf, useToolItems, useToolTasks } from '@/features/tools/tools';
 import { TOOL_NS } from '@/features/tools/strings';
 import { TourTarget } from '@/features/walkthrough/TourTarget';
 import { errorText } from '@/lib/errors';
@@ -83,7 +83,9 @@ export default function ToolScreen() {
 
   const mine = connectionsFor(tool, conns.data ?? []);
   const info = (providers.data ?? []).find((p) => p.id === tool.provider);
-  const problem = problemOf(tool, mine);
+  // a failed calendar read: one plain sentence for its kind (3.00f)
+  const calKind = calendarProblem(tool, mine);
+  const problem = problemOf(tool, mine) ?? (calKind ? t(`calErr_${calKind}`) : null);
   const waitingItems = (items.data ?? []).filter((it) => it.status === 'new' && it.suggestions.some((s) => s.state === 'new'));
   const waiting = waitingItems.reduce((n, it) => n + it.suggestions.filter((s) => s.state === 'new').length, 0);
   // open work first; finished and cancelled ones folded under «خلصت (3)» (owner, 30 Nov 2026: "even it is finished it

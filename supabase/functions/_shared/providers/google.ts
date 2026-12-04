@@ -14,7 +14,7 @@
 // Everything found WAITS for the person's OK in "Add from a message" (owner's decision: Gmail tasks are confirmed,
 // never added by themselves): see confirmFirst.
 import { tokenRequest, type Fetched, type Provider, type Tokens } from '../connections.ts';
-import { calendarItems, canWrite, type CalEvent } from '../gcal.ts';
+import { calendarItems, calErrorKind, canWrite, type CalEvent } from '../gcal.ts';
 
 // meetings.space.readonly: Google Meet transcripts (Meet REST API; enable "Google Meet REST API" in Google Cloud)
 const SCOPES =
@@ -497,7 +497,7 @@ export const google: Provider = {
     // a little overlap: the same message is never read twice (external id), so nothing slips between runs
     return {
       items,
-      cursor: { ...cursor, calendar_error: calendarError, cal_write_ok: canWrite(t.scope), meet_ok: meetOk, meet_error: meetError, meet_seen: meetSeen, drive_ok: driveOk, meet_docs: meetDocs, tx_ok: txOk, tx_done: tx.done, tx_error: tx.error, meet_checked: on('meet') && meetOk ? now.toISOString() : (cursor.meet_checked ?? null), chat_ok: chatOk, chat_error: chatError, since: new Date(now.getTime() - 2 * 60_000).toISOString() },
+      cursor: { ...cursor, calendar_error: calendarError, calendar_error_kind: calendarError ? calErrorKind(calendarError) : null, cal_write_ok: canWrite(t.scope), meet_ok: meetOk, meet_error: meetError, meet_seen: meetSeen, drive_ok: driveOk, meet_docs: meetDocs, tx_ok: txOk, tx_done: tx.done, tx_error: tx.error, meet_checked: on('meet') && meetOk ? now.toISOString() : (cursor.meet_checked ?? null), chat_ok: chatOk, chat_error: chatError, since: new Date(now.getTime() - 2 * 60_000).toISOString() },
     };
   },
 };

@@ -192,6 +192,24 @@ export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
       return words.messages?.at(-1)?.content;
     });
 
+    await check('chat', 'Meetings: «الغ اجتماع نورة» with no sent invite is about the task: it cancels it or asks, never «ما لقيت اجتماع»', async () => {
+      // (every invite to Noura above is cancelled by now, R188: the task is named by its id and chat)
+      const title = `QA اجتماع مع نورة ${Date.now()}`;
+      const [t] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status, source, due_at)
+        values ('${title}', '${QA_BOSS}', '${QA_BOSS}', 'assigned', 'text', now() + interval '2 days') returning id`);
+      tasks.push(t.id);
+      const chatId = await newChat();
+      await sql(`insert into public.chat_messages (profile_id, chat_id, role, content) values ('${QA_BOSS}', '${chatId}', 'user', 'ذكرني ${title}');
+        insert into public.chat_messages (profile_id, chat_id, role, content, task_id, action, created_at)
+          values ('${QA_BOSS}', '${chatId}', 'assistant', 'سجلتها.', '${t.id}', 'created', now() + interval '1 second')`);
+      const r = await say('الغ اجتماع نورة', chatId);
+      const bot = r.messages?.at(-1);
+      const [now2] = await sql(`select status from public.tasks where id = '${t.id}'`);
+      expect(!bot?.payload?.meeting_change && !/ما لقيت اجتماع/.test(bot?.content ?? ''), `went to the calendar: «${bot?.content}»`);
+      expect(now2.status === 'cancelled' || bot?.payload?.confirm_delete || bot?.task_id === t.id || (bot?.payload?.candidates ?? []).length > 0, `task ${now2.status}: «${bot?.content}»`);
+      return bot.content;
+    });
+
     await check('chat', 'Meetings: no Google Calendar → the reminder as before, with «اربط تقويمك»', async () => {
       await sql(`update public.connections set status = 'error' where id = '${conn.id}'`);
       try {
@@ -281,8 +299,10 @@ export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
     await check('inbox', 'Calendar reading: a failed read shows on the connection, and clears when it works', async () => {
       await setCursor({ qa_events: [], qa_fail_calendar: true });
       await sync();
-      const [bad] = await sql(`select cursor ->> 'calendar_error' e from public.connections where id = '${conn.id}'`);
+      const [bad] = await sql(`select cursor ->> 'calendar_error' e, cursor ->> 'calendar_error_kind' k from public.connections where id = '${conn.id}'`);
       expect(!!bad.e, 'the failure was only logged');
+      // the app shows a sentence for the kind, never the raw text (R7)
+      expect(bad.k === 'api_off', `kind ${bad.k}`);
       await setCursor({ qa_fail_calendar: false });
       await sync();
       const [good] = await sql(`select cursor ->> 'calendar_error' e from public.connections where id = '${conn.id}'`);

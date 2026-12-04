@@ -8,7 +8,7 @@
 //   Teams     chat messages that @mention you
 //   Calendar  meetings that just ended and have notes / an agenda in the invite
 import { tokenRequest, type Fetched, type Provider, type Tokens } from '../connections.ts';
-import { hashText } from '../gcal.ts';
+import { calErrorKind, hashText } from '../gcal.ts';
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const SCOPES = 'offline_access openid profile email User.Read Mail.Read Chat.Read Calendars.Read';
@@ -263,6 +263,6 @@ export const microsoft: Provider = {
     }
 
     // a little overlap: the same message is never read twice (external id), so nothing slips between runs
-    return { items, cursor: { ...cursor, me_id: meId, calendar_error: calendarError, since: new Date(now.getTime() - 2 * 60_000).toISOString() } };
+    return { items, cursor: { ...cursor, me_id: meId, calendar_error: calendarError, calendar_error_kind: calendarError ? calErrorKind(calendarError) : null, since: new Date(now.getTime() - 2 * 60_000).toISOString() } };
   },
 };

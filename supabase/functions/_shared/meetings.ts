@@ -459,7 +459,7 @@ async function taskFor(admin: SupabaseClient, profileId: string, focus: string |
 }
 
 /** «أجّل اجتماع نورة للاثنين» / «ألغ اجتماع نورة» → a confirm card (nothing changes before the tap) */
-async function changeTurn(admin: SupabaseClient, input: TurnInput, ask: Ask): Promise<Reply> {
+async function changeTurn(admin: SupabaseClient, input: TurnInput, ask: Ask): Promise<Reply | 'pass'> {
   const ar = input.ar;
   const { data: rows } = await admin
     .from('meetings')
@@ -477,8 +477,8 @@ async function changeTurn(admin: SupabaseClient, input: TurnInput, ask: Ask): Pr
         return words.some((w) => hay.includes(w));
       })
     : sent;
-  if (!fits.length)
-    return { reply: ar ? 'ما لقيت اجتماع أرسلته من منتج بهالوصف 🤔' : "I couldn't find a meeting I sent for you that fits 🤔", payload: null };
+  // no meeting Muntej sent fits: it's about a task (cancel / move «اجتماع مع نورة» the task), the chat handles it as before
+  if (!fits.length) return 'pass';
   if (fits.length > 1)
     return {
       reply: ar ? 'أي اجتماع تقصد؟' : 'Which meeting do you mean?',
@@ -772,7 +772,9 @@ export async function sendMeeting(admin: SupabaseClient, meetingId: string, prof
   // the "make a meeting" task closes the normal way (close_by_reply: the same rule as Done, undoable, R105/R107)
   let closed: { log_id: string; title: string; status: string } | null = null;
   if (m.task_id) {
-    const { data: st, error } = await admin.rpc('close_by_reply', { p_task: m.task_id, p_profile: profileId, p_why: ar ? 'أرسلت الدعوة' : 'Invite sent' });
+    // his own tap closed it (p_actor = him): no «انقفلت … افتحها وتراجع» alert to himself (R34); the giver is still
+    // told, and the undo stays his (the log row's actor_id is him)
+    const { data: st, error } = await admin.rpc('close_by_reply', { p_task: m.task_id, p_profile: profileId, p_why: ar ? 'أرسلت الدعوة' : 'Invite sent', p_actor: profileId });
     if (error) console.warn('meeting close_by_reply', error.message);
     if (st === 'done' || st === 'submitted') {
       const { data: t } = await admin.from('tasks').select('title').eq('id', m.task_id).maybeSingle();

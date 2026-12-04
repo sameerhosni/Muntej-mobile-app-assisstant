@@ -662,6 +662,12 @@ Last updated: 2026-11-09.
 ### R155 · Saree3 looks formal: the Muntej mark, calm motion, status never by colour alone
 - **Why:** 19 Nov, owner: "Change Saree3 to be more formal to fit with big clients" (picked option 2: the mark, no face). The cartoon robot hopped, waved, cried and threw confetti on every screen.
 - **Check:** `Munti.tsx` draws only the orb, the bolt (R157), ring and status sign; no face, arms, tears or confetti; the only motion is a slow breathe or one glow, and none with reduce motion. Each status has its own sign as well as its colour. Nothing drawn on top of the mark (like the floating button's count badge) may cover the sign. QA: «Saree3 is the formal Muntej mark».
+### R192 · An RPC never writes the alert its own table trigger already sends
+- **Why:** 4 Dec 2026, reviewer on the «يبان إنها خلصت» close: `close_by_reply` inserted a `reviews` row (whose `reviews_notify` trigger alerts the reviewer) and then wrote its own `new_submission` alert, so one submission gave two alerts and undo cleared only one.
+- **Check:** before an RPC inserts into a table with an alert trigger (reviews, decisions, activity_log…), read that table’s triggers; put the extra words in the row the trigger reads (submission_note, recommendation…), never a second alert. Undo clears the trigger’s alert key too.
+### R191 · Muntej never closes work on its reading of someone’s words
+- **Why:** 4 Dec 2026, owner: «if we found something meant it is done, so a note saying we found something meant task done so user can close it directly» (option B: even the same-thread «تم» reply only asks). Before, the reader closed tasks by itself, skipped the proof gate (no signed-in actor) and never told the giver.
+- **Check:** a later message that looks like done raises one `done_evidence` note with the exact words, who, where and when; a person answers it. Only Muntej’s own completed actions (an invite it sent) close by themselves, with undo. Any server-side close applies the proof gate itself and tells the giver with the evidence. «لا، باقية» is final for that message. QA: done-evidence-cases.
 ### R190 · A QA message is dated relative to now, never a fixed day
 - **Why:** 4 Dec 2026: three inbox checks failed at once. Their chat lines were stamped 4–11 Nov, so «قبل بكرة» and «اليوم» had passed a month later, and Muntej rightly dropped them as stale asks.
 - **Check:** a message a QA check feeds Muntej carries a time made from now (`at(minAgo)` in cases.mjs), with the order between lines kept. A fixed date only where the check is about that date.

@@ -181,7 +181,11 @@ export function useNeedsYou() {
   const looksDone: NeedRow[] = Object.values(
     (notes.data ?? []).reduce<Record<string, EvidenceNote>>((m, n) => (m[n.task_id] ??= n, m), {}),
   )
-    .filter((n) => OPEN_TASK.includes((tasks.data ?? []).find((x) => x.id === n.task_id)?.status ?? ''))
+    // only notes this seat may answer: doing the task, or it was found in their mailbox (the giver reads the rest — R138)
+    .filter((n) => {
+      const tk = (tasks.data ?? []).find((x) => x.id === n.task_id);
+      return OPEN_TASK.includes(tk?.status ?? '') && (tk?.owner_id === meId || n.profile_id === meId);
+    })
     .map((n) => ({
       key: `e-${n.task_id}`,
       kind: 'evidence' as const,

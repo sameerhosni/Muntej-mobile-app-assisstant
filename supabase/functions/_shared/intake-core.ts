@@ -410,14 +410,31 @@ export async function doneBefore(admin: SupabaseClient, profileId: string, item:
   // the tapper's own record: theirs, so nobody else gets a "new task" for it (reviewer, 11 Nov)
   s.owner_id = profileId;
   s.outside = false;
-  // finished work has no proof left to send (reviewer, 11 Nov: require_proof refused the close)
-  s.proof_required = 'none';
+  // «سجّلها خلصت ✓» under «✓ يبان إنها خلصت» on work that asked for proof (reviewer, 4 Dec 2026): the requirement stays,
+  // the words found are attached as its proof, and it goes for review when someone is above them (close_by_reply's gate)
+  const withProof = !!s.looks_done?.quote && !!s.proof_required && s.proof_required !== 'none';
+  // otherwise finished work has no proof left to send (reviewer, 11 Nov: require_proof refused the close)
+  if (!withProof) s.proof_required = 'none';
   // no reminders for work that is already finished
   const taskId = await createFromSuggestion(admin, profileId, item, s, async (p) => create({ ...p, followup_plan: [] }));
   // closed the normal way, as them (set_task_status: who may close it, a review when it goes to a manager)
   let status: string;
   try {
-    status = await close(taskId);
+    if (withProof) {
+      const { data, error } = await admin.rpc('close_by_reply', {
+        p_task: taskId,
+        p_profile: profileId,
+        p_why: s.looks_done!.quote,
+        p_quote: s.looks_done!.quote,
+        p_link: null,
+        p_source: s.looks_done!.source,
+        p_actor: profileId,
+        p_said_at: s.looks_done!.at,
+      });
+      if (error) throw new Error(error.message);
+      status = String(data ?? '');
+      if (status !== 'done' && status !== 'submitted') throw new Error(`could not close: ${status}`);
+    } else status = await close(taskId);
   } catch (e) {
     await admin.rpc('undo_found_core', { p_task: taskId, p_actor: profileId });
     throw e;

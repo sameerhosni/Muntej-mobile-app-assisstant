@@ -12,6 +12,8 @@ const untyped = supabase as any;
 export type EvidenceNote = {
   id: string;
   task_id: string;
+  /** the seat it was found for (the doer, or the giver whose mailbox showed it): may answer it */
+  profile_id: string;
   source: string;
   quote: string;
   said_by: string | null;
@@ -24,7 +26,7 @@ export type EvidenceNote = {
   created_at: string;
 };
 
-const COLS = 'id, task_id, source, quote, said_by, said_at, link, state, decided_by, decided_at, log_id, created_at';
+const COLS = 'id, task_id, profile_id, source, quote, said_by, said_at, link, state, decided_by, decided_at, log_id, created_at';
 export const EVIDENCE_KEY = ['doneEvidence'] as const;
 
 /** the note on one task: the open one, else the newest decided in the last 7 days (its «تراجع») */

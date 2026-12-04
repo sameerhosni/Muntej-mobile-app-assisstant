@@ -75,7 +75,10 @@ export async function doneEvidenceCases({ check, expect, fn, sql, rpc, get, jwt,
       expect((await status(t.id)) === 'submitted', `task ${await status(t.id)}`);
       const [rv] = await sql(`select reviewer_id, submission_note from public.reviews where task_id = '${t.id}' and decision is null`);
       expect(rv?.reviewer_id === QA_BOSS && /العقد جاهز وأرسلته لهم/.test(rv.submission_note ?? ''), `review: ${JSON.stringify(rv)}`);
-      const [al] = await sql(`select title_ar, body_ar from public.alerts where task_id = '${t.id}' and profile_id = '${QA_BOSS}' and kind = 'new_submission'`);
+      // one review line for Ahmed, carrying the words (reviews_notify's own; never a second one — R34)
+      const subs = await sql(`select title_ar, body_ar from public.alerts where task_id = '${t.id}' and profile_id = '${QA_BOSS}' and kind = 'new_submission'`);
+      const al = subs[0];
+      expect(subs.length === 1, `${subs.length} review lines for Ahmed`);
       expect(al && /العقد جاهز وأرسلته لهم/.test(al.body_ar) && al.title_ar.includes(t.title), `Ahmed's line: ${JSON.stringify(al)}`);
       expect((await note(t.id)).state === 'review', 'the note is still open');
       // the doer's own tap: no alert to himself (R34)
@@ -196,7 +199,11 @@ export async function doneEvidenceCases({ check, expect, fn, sql, rpc, get, jwt,
         expect(s.state === 'accepted' && s.done_before && s.task_id, `not recorded: ${JSON.stringify(s).slice(0, 200)}`);
         made.push(s.task_id);
         const st = await status(s.task_id);
-        expect(st === 'done' || st === 'submitted', `the task is «${st}»`);
+        // it asked for a photo and Faisal has Ahmed above him: the requirement stays, the words are its proof, and it
+        // goes for review (reviewer, 4 Dec 2026: never cleared and closed)
+        expect(st === 'submitted', `the task is «${st}»`);
+        const [pr] = await sql(`select t.proof_required, (select count(*)::int from public.evidence e where e.task_id = t.id and e.title like '%وقعتها ورجعتها%') ev from public.tasks t where t.id = '${s.task_id}'`);
+        expect(pr?.proof_required === 'image' && pr.ev === 1, `proof: ${JSON.stringify(pr)}`);
         const [log] = await sql(`select reason from public.activity_log where task_id = '${s.task_id}' and action = 'task_done_before'`);
         expect(/وقعتها ورجعتها/.test(log?.reason ?? ''), `logged without the words: ${log?.reason}`);
         return `added as ${st}`;
@@ -217,6 +224,13 @@ export async function doneEvidenceCases({ check, expect, fn, sql, rpc, get, jwt,
         // a nearby question is not this one (R111)
         const r2 = await fn('muntej-chat', { message: 'وين وصلت المهمة؟', source: 'text', lang: 'ar', chat_id: chatId }, jwt);
         expect(!r2.messages?.at(-1)?.payload?.evidence_ids, 'a progress question got the evidence list');
+        // a bare «وين؟» right after an ordinary answer is Saree3's, not the note's (reviewer, 4 Dec 2026, R111)
+        const r3 = await fn('muntej-chat', { message: 'وين؟', source: 'text', lang: 'ar', chat_id: chatId }, jwt);
+        expect(!r3.messages?.at(-1)?.payload?.evidence_ids, '«وين؟» after a normal reply got the evidence list');
+        // …and right after the note's list, it is the note's
+        await fn('muntej-chat', { message: 'وش الدليل؟', source: 'text', lang: 'ar', chat_id: chatId }, jwt);
+        const r4 = await fn('muntej-chat', { message: 'وين؟', source: 'text', lang: 'ar', chat_id: chatId }, jwt);
+        expect(!!r4.messages?.at(-1)?.payload?.evidence_ids, '«وين؟» right after the note list went elsewhere');
         return bot.content.split('\n')[1];
       } finally {
         await sql(`delete from public.chat_messages where chat_id = '${chatId}'; delete from public.chats where id = '${chatId}'`);
@@ -285,6 +299,46 @@ export async function doneEvidenceCases({ check, expect, fn, sql, rpc, get, jwt,
         return changed ? `Saree3 changed it (${st}), no note` : proposed ? 'Saree3 asked on a card, no note' : `note «${notes[0].quote}»`;
       } finally {
         await sql(`delete from public.chat_messages where chat_id = '${chatId}'; delete from public.chats where id = '${chatId}'`);
+      }
+    });
+
+    // reviewer, 4 Dec 2026 (R162, R135, R1, R7): «قفّلها ✓» then «↩️ تراجع» on WhatsApp act as the seat that tapped, even
+    // with the app open on the login's other company; the reply claims «بلّغت» only when someone was told
+    await check('evidence', 'WhatsApp «قفّلها ✓» then «↩️ تراجع» work as that seat while the app is open on the other company', async () => {
+      const secret = (await sql("select decrypted_secret as s from vault.decrypted_secrets where name='cron_secret'"))[0]?.s;
+      const t = await task(`QA تسليم المخطط ${Date.now() % 100000}`, { closes_itself: true });
+      const id = await raise(t.id, 'سلمت المخطط للمقاول');
+      const [{ user_id: bossUser, phone: hadPhone, wa: hadWa }] = await sql(`select user_id, phone, wa_last_inbound_at wa from public.profiles where id = '${QA_BOSS}'`);
+      const bossPhone = '966500000010';
+      await sql(`update public.profiles set phone = '${bossPhone}', wa_last_inbound_at = now() where id = '${QA_BOSS}'`);
+      const [session] = await sql(`select account_id, updated_at from public.account_sessions where user_id = '${bossUser}'`);
+      const [twin] = await sql(`insert into public.profiles (account_id, full_name, role, status, user_id, phone) values ('c0000000-0000-4000-b000-000000000001', 'QA boss other seat evidence', 'manager', 'active', '${bossUser}', '${bossPhone}') returning id`);
+      await sql(`insert into public.account_sessions (user_id, account_id, updated_at) values ('${bossUser}', 'c0000000-0000-4000-b000-000000000001', now()) on conflict (user_id) do update set account_id = excluded.account_id, updated_at = now()`);
+      const tap = async (id_) => {
+        const out = await fn('whatsapp', { simulate: { from: bossPhone, tap: id_ } }, null, { 'x-cron-secret': secret });
+        return out.sent ?? [];
+      };
+      const textOf = (sent) => sent.map((m) => m.text?.body ?? m.interactive?.body?.text ?? '').join(' | ');
+      try {
+        const sent = await tap(`evc:${id}`);
+        const said = textOf(sent);
+        expect((await status(t.id)) === 'done', `not closed: ${said.slice(0, 160)}`);
+        // he gave it and closed it himself: nobody else was told, so no «وبلّغت» (R1)
+        expect(!/بلّغت|is told/.test(said), `claims someone was told: ${said.slice(0, 160)}`);
+        const undoId = sent.flatMap((m) => m.interactive?.action?.buttons ?? []).map((b) => b.reply?.id).find((x) => /^c:/.test(x ?? ''));
+        expect(undoId, `no «↩️ تراجع»: ${said.slice(0, 160)}`);
+        const back = textOf(await tap(undoId));
+        expect((await status(t.id)) === 'in_progress', `undo didn't bring it back: ${back.slice(0, 160)}`);
+        expect(/رجّعتها مفتوحة|Back open/.test(back) && !/[A-Za-z]{4,} [a-z]+ undo|Nothing to undo|Too late/.test(back), `reply: ${back.slice(0, 160)}`);
+        // a second tap on the same old button: plain words, never the server's English (R7)
+        const again = textOf(await tap(undoId));
+        expect(!/Already undone|Nothing to undo|moved on since|exception/i.test(again), `raw error: ${again.slice(0, 160)}`);
+        return back.slice(0, 80);
+      } finally {
+        if (session) await sql(`update public.account_sessions set account_id = '${session.account_id}', updated_at = '${session.updated_at}' where user_id = '${bossUser}'`);
+        else await sql(`delete from public.account_sessions where user_id = '${bossUser}'`);
+        await sql(`delete from public.wa_pending where profile_id in ('${QA_BOSS}', '${twin.id}'); delete from public.profiles where id = '${twin.id}'`);
+        await sql(`update public.profiles set phone = ${hadPhone ? `'${hadPhone}'` : 'null'}, wa_last_inbound_at = ${hadWa ? `'${hadWa}'` : 'null'} where id = '${QA_BOSS}'`);
       }
     });
 

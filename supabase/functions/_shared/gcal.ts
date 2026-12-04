@@ -21,6 +21,15 @@ const RIYADH_MS = 3 * 3_600_000;
 export const canWrite = (scope: string | null | undefined) =>
   (scope ?? '').split(/\s+/).some((s) => s === WRITE_SCOPE || s === 'https://www.googleapis.com/auth/calendar');
 
+/** what kind of failure a calendar read hit (the app shows one plain sentence per kind; the raw text is for logs, R7) */
+export type CalErrorKind = 'sign_in' | 'api_off' | 'tool_down' | 'other';
+export function calErrorKind(msg: string): CalErrorKind {
+  if (/has not been used|is disabled|accessNotConfigured|SERVICE_DISABLED|API not enabled/i.test(msg)) return 'api_off';
+  if (/sign in again|invalid_grant|revoked|expired|unauthori[sz]ed|\b401\b|\b403\b|insufficient/i.test(msg)) return 'sign_in';
+  if (/\b5\d\d\b|\b429\b|timed? ?out|fetch failed|ECONN|unavailable|socket/i.test(msg)) return 'tool_down';
+  return 'other';
+}
+
 /** a Google event id from the meeting's id (base32hex: 0-9 a-v): a retried insert gets 409, never a second invite */
 export const eventIdOf = (meetingId: string) => `mtj${meetingId.replace(/-/g, '').toLowerCase()}`;
 

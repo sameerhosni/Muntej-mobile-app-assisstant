@@ -79,8 +79,21 @@ export function problemOf(tool: Tool, conns: Connection[]): string | null {
     if (tool.part === 'meet' && typeof cur.meet_error === 'string') return cur.meet_error;
     if (tool.part === 'meet' && typeof cur.tx_error === 'string') return cur.tx_error;
     if (tool.part === 'chat' && typeof cur.chat_error === 'string') return cur.chat_error;
-    // the calendar read failed (its own line since 3.00f; it used to fail silently)
-    if ((tool.part === 'calendar' || tool.key === 'microsoft') && typeof cur.calendar_error === 'string' && cur.calendar_error) return cur.calendar_error;
+  }
+  return null;
+}
+
+export type CalErrorKind = 'sign_in' | 'api_off' | 'tool_down' | 'other';
+/** the calendar read failed (3.00f; it used to fail silently): its kind, shown as one plain sentence (the raw text is
+ *  for logs only, R7) */
+export function calendarProblem(tool: Tool, conns: Connection[]): CalErrorKind | null {
+  if (tool.part !== 'calendar' && tool.key !== 'microsoft') return null;
+  for (const c of conns) {
+    const cur = (c.cursor ?? {}) as Record<string, unknown>;
+    if (typeof cur.calendar_error === 'string' && cur.calendar_error) {
+      const k = cur.calendar_error_kind;
+      return k === 'sign_in' || k === 'api_off' || k === 'tool_down' ? k : 'other';
+    }
   }
   return null;
 }

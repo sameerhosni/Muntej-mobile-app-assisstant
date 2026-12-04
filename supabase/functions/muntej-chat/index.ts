@@ -451,11 +451,36 @@ async function seatsElsewhere(userId: string, profileId: string) {
 
 /** the bare «what did you find?» after a «يبان إنها خلصت» note (no \b with Arabic — R112; the whole message, so
  *  «وين وصلت المهمة؟» or «وين الملف؟» never fire it — R111) */
-const WHAT_FOUND = /^\s*(وين|وينها|وين لقيتها|وين لقيته|من وين|وش لقيت|ايش لقيت|إيش لقيت|شو لقيت|وش اللي لقيته|وش الدليل|where|where is it|what did you find|what did you see)\s*[؟?!.]*\s*$/i;
+const WHAT_FOUND = /^\s*(وش لقيت|ايش لقيت|إيش لقيت|شو لقيت|وش اللي لقيته|وش الدليل|what did you find|what did you see)\s*[؟?!.]*\s*$/i;
+/** a bare «وين؟ / وينها / من وين / where» means the note only right after one (reviewer, 4 Dec 2026, R111): the chat's
+ *  last answer listed notes, or a note's alert reached this seat since that answer */
+const WHERE_FOUND = /^\s*(وين|وينها|وين لقيتها|وين لقيته|من وين|where|where is it)\s*[؟?!.]*\s*$/i;
 
 /** «وش لقيت؟»: the quote, where, who and when (and the link) of the newest notes this seat can see, or null (then the
  *  message goes on to Saree3 as usual) */
 async function whatFoundReply(db: Caller['db'], profileId: string, chatId: string, message: string, ar: boolean, viaWhatsApp: boolean): Promise<Response | null> {
+  if (!WHAT_FOUND.test(message)) {
+    const { data: last } = await db
+      .from('chat_messages')
+      .select('payload, created_at')
+      .eq('chat_id', chatId)
+      .eq('role', 'assistant')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const aboutNote = !!(last?.payload as { evidence_ids?: unknown } | null)?.evidence_ids;
+    const { data: alert } = aboutNote
+      ? { data: null }
+      : await db
+          .from('alerts')
+          .select('id')
+          .eq('profile_id', profileId)
+          .eq('kind', 'done_evidence')
+          .gte('created_at', (last?.created_at as string | undefined) ?? new Date(Date.now() - DAY).toISOString())
+          .limit(1)
+          .maybeSingle();
+    if (!aboutNote && !alert) return null;
+  }
   const { data } = await db
     .from('done_evidence')
     .select('id, task_id, source, quote, said_by, said_at, link, state, task:tasks(title)')
@@ -607,17 +632,19 @@ serve(async (req) => {
   //    «اربط تقويمك» (payload.connect_calendar). Testers first (R69).
   let connectCalendar = false;
   const meetingOn = !!message && !tapped && !body.setup && (await meetingsOn(adminClient(), profileId));
-  const calendarLinked = meetingOn && !!(await googleConnFor(adminClient(), profileId));
+  let calendarLinked = meetingOn && !!(await googleConnFor(adminClient(), profileId));
   const meetingFollowUp = meetingOn && (await lastMeetingAsk(db, chatId));
   if (meetingOn && (isMeetingAsk(message) || meetingFollowUp)) {
     const turn = await runMeetingTurn(db, profileId, chatId, message, body.focus_task_id ?? null, viaWhatsApp);
     if (turn === null) connectCalendar = isMeetingAsk(message);
     else if (turn !== 'pass') return turn;
+    // not a calendar meeting after all («الغ اجتماع نورة» with nothing sent = the task): the model never routes it back
+    else calendarLinked = false;
   }
 
   // «وش لقيت؟ / وين؟» after «يبان إنها خلصت» (owner, 4 Dec 2026): the words Muntej found, where and when, read from the
   // notes themselves, never the model (R5, R110); only the bare question, and only with a note from the last 3 days
-  if (message && !tapped && WHAT_FOUND.test(message)) {
+  if (message && !tapped && (WHAT_FOUND.test(message) || WHERE_FOUND.test(message))) {
     const answered = await whatFoundReply(db, profileId, chatId, message, body.lang === 'ar' || /[؀-ۿ]/.test(message), viaWhatsApp);
     if (answered) return answered;
   }
@@ -1179,7 +1206,7 @@ serve(async (req) => {
               content:
                 'Only the messages of THIS chat are shown to you. A pronoun or "it" / «خلها» / «عدّلها» with nothing in this chat to refer to and no focused task: ask which task («أي مهمة تقصد؟»), never pick one. If they say they told you something before and it is not here, say this is a new chat and ask them to name the task, or open «محادثاتي» for the older chat. People, tasks and objectives in the context are always known.',
             },
-            ...(calendarLinked ? [{ role: 'system', content: 'The calendar is connected: a request to put, arrange, move or cancel a meeting in the calendar is action "meeting" (see its rule), never "create".' }] : []),
+            ...(calendarLinked ? [{ role: 'system', content: 'The calendar is connected: a request to put or arrange a NEW meeting in the calendar is action "meeting" (see its rule), never "create". Moving or cancelling is "meeting" only for the calendar invite itself; cancelling or moving a TASK (even one titled «اجتماع مع …») stays "cancel" / "update".' }] : []),
             ...conversation,
             ...(correction ? [{ role: 'system', content: correction }] : []),
             // anchor the turn on the focused task so the reply talks about it (the saved message stays as typed)

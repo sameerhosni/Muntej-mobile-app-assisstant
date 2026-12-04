@@ -85,6 +85,8 @@ type Need = {
   href: Href;
   /** one-tap action on the row (Approve / Nudge); tapping the row still opens the details */
   action?: { label: string; done: string; tone: 'primary' | 'green'; run: () => Promise<boolean> };
+  /** a second answer on the row («لا، باقية» under «✓ يبان إنها خلصت») */
+  action2?: { label: string; done: string; tone: 'primary' | 'green'; run: () => Promise<boolean> };
   /** finished work: when Muntej approves it by itself */
   autoAt?: string | null;
 };
@@ -213,6 +215,19 @@ export function NeedsYou({ children, hasMore = false }: { children?: ReactNode; 
             }
           },
         },
+        // «لا، باقية», as on «يحتاجك» (never asked again for that message)
+        action2: {
+          label: tde('stillOpen'),
+          done: tde('keptShort'),
+          tone: 'primary' as const,
+          run: async () => {
+            try {
+              return (await evidence.answer(r.note!, 'keep')).result === 'kept';
+            } catch {
+              return false;
+            }
+          },
+        },
       };
     return {
       key: r.key,
@@ -300,6 +315,7 @@ export function NeedsYou({ children, hasMore = false }: { children?: ReactNode; 
                 {!n.action && <ChevronRight color={colors.textFaint} size={16} strokeWidth={2.2} style={flip} />}
               </Pressable>
               {n.action && <ActionPill label={n.action.label} doneLabel={n.action.done} tone={n.action.tone} onPress={n.action.run} />}
+              {n.action2 && <ActionPill label={n.action2.label} doneLabel={n.action2.done} tone={n.action2.tone} onPress={n.action2.run} />}
             </View>
           ))}
           {shownNeeds.length > 3 && (
