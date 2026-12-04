@@ -88,7 +88,7 @@ export async function ownerCases({ check, expect, fn, sql, jwt, ids }) {
       // the model may give the draft an owner from the team here («احد يسويلي»): whoever it is, later turns keep it
       const ownerNow = (await row(t.id)).owner_id;
       // a question about it is answered, never taken for the same ask again (reviewer, 4 Dec 2026)
-      const q = await say('متى الاجتماع مع فيصل؟', t.chatId);
+      const q = await say('متى الاجتماع مع فيصل', t.chatId);
       const qBot = q.messages?.at(-1)?.content ?? '';
       expect(!/موجودة من قبل|ما سويت ثانية/.test(qBot), `a question got «already there»: «${qBot}»`);
       const dq = await row(t.id);

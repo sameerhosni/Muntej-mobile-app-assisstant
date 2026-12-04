@@ -1521,7 +1521,7 @@ serve(async (req) => {
   // question, an edit or a cancel about it («متى الاجتماع؟», «خل الاجتماع ١٠», «الغي الاجتماع» keep the model's answer —
   // reviewer, 4 Dec 2026)
   const claimsMade = CLAIMS_DONE.test(parsed.reply.trim()) || /^(i('ve| have)? )?(set up|arranged)\b/i.test(parsed.reply.trim());
-  const asksAbout = /[?؟]\s*$/.test(message ?? '') || /^(متى|وش|ايش|كم|هل|ليش|كيف|مين|الغ|كنسل|احذف|امسح|خل|خلي|غير|اجل|أجل|when|what|how|who|why|cancel|delete|move|change)/i.test(fold(message ?? '').trim());
+  const asksAbout = /[?؟]\s*$/.test(message ?? '') || /^(متي|متى|وش|ايش|كم|هل|ليش|كيف|مين|الغ|كنسل|احذف|امسح|خل|خلي|غير|اجل|أجل|when|what|how|who|why|cancel|delete|move|change)/i.test(fold(message ?? '').trim());
   if (!sameDraft && parsed.action === 'none' && claimsMade && !asksAbout && !focus && !body.apply && message && !parsed.candidates.length && !parsed.brief?.rows.length) {
     const said = coreWords(message);
     const d =
