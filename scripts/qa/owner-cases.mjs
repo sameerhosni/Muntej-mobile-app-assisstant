@@ -77,7 +77,8 @@ export async function ownerCases({ check, expect, fn, sql, jwt, ids }) {
     });
 
     await check('chats', 'The same meeting asked again in the chat updates its draft, never a second one', async () => {
-      const t = await draft(`اجتماع مع فيصل الأحد QA${Date.now() % 100000}`);
+      const meetingTitle = `اجتماع مع فيصل الأحد QA${Date.now() % 100000}`;
+      const t = await draft(meetingTitle);
       const [{ before }] = await sql(`select count(*)::int before from public.tasks where assigner_id = '${QA_BOSS}' and status <> 'cancelled' and created_at > now() - interval '1 hour'`);
       const r = await say('احتاج احد يسويلي اجتماع مع فيصل الأحد القادم', t.chatId);
       const [{ after }] = await sql(`select count(*)::int after from public.tasks where assigner_id = '${QA_BOSS}' and status <> 'cancelled' and created_at > now() - interval '1 hour'`);
@@ -86,10 +87,15 @@ export async function ownerCases({ check, expect, fn, sql, jwt, ids }) {
       expect(!bot?.payload?.duplicate && bot?.task_id === t.id, `not its draft: task ${bot?.task_id}, duplicate card ${!!bot?.payload?.duplicate}`);
       // different work with the same person is still its own task («تقرير» is not «اجتماع»)
       const r2 = await say('احتاج تقرير المبيعات من فيصل يوم الخميس', t.chatId);
-      const made2 = (await sql(`select id from public.tasks where assigner_id = '${QA_BOSS}' and created_at > now() - interval '2 minutes' and title ilike '%تقرير%'`)).map((x) => x.id);
+      // the tasks this chat made, the draft left out (a count of everything made in the last hour also caught other
+      // checks' tasks; a time window plus a title word would count a draft renamed into the report — reviewer, 4 Dec)
+      const made2 = (
+        await sql(`select distinct m.task_id id from public.chat_messages m join public.tasks x on x.id = m.task_id
+          where m.chat_id = '${t.chatId}' and m.task_id <> '${t.id}' and x.title ilike '%تقرير%'`)
+      ).map((x) => x.id);
       made.push(...made2);
-      // only this chat's report counts (a count of everything made in the last hour also caught other checks' tasks)
-      expect(made2.length === 1 && !(await row(t.id)).owner_id, `the report went onto the meeting draft: «${r2.messages?.at(-1)?.content}»`);
+      const d = await row(t.id);
+      expect(made2.length === 1 && !d.owner_id && d.title === meetingTitle, `the report went onto the meeting draft («${d.title}»): «${r2.messages?.at(-1)?.content}»`);
       expect(!(r2.messages?.at(-1)?.payload?.suggestions ?? []).some((x) => x.includes(t.title)), 'offers to cancel the unrelated meeting draft');
       return bot.content;
     });
@@ -141,13 +147,16 @@ export async function ownerCases({ check, expect, fn, sql, jwt, ids }) {
         // company (R25), so this tap is made as a plain manager)
         const [other] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status, source) values ('QA not mine ${Date.now()}', null, '${FAISAL}', 'draft', 'text') returning id`);
         made.push(other.id);
+        const [{ role: hadRole }] = await sql(`select role from public.profiles where id = '${QA_BOSS}'`);
         await sql(`update public.profiles set role = 'manager' where id = '${QA_BOSS}'`);
+        let said4 = '';
         try {
-          await tap(`om:${other.id}:me`);
+          said4 = await tap(`om:${other.id}:me`);
         } finally {
-          await sql(`update public.profiles set role = 'admin' where id = '${QA_BOSS}'`);
+          await sql(`update public.profiles set role = '${hadRole}' where id = '${QA_BOSS}'`);
         }
         expect(!(await row(other.id)).owner_id, 'took a task someone else gave');
+        expect(/مو من مهامك|isn.t yours/.test(said4), `someone else's task: «${said4.slice(0, 120)}»`);
       } finally {
         if (session) await sql(`update public.account_sessions set account_id = '${session.account_id}', updated_at = '${session.updated_at}' where user_id = '${bossUser}'`);
         else await sql(`delete from public.account_sessions where user_id = '${bossUser}'`);
