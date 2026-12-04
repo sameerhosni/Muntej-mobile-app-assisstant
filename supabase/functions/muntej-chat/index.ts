@@ -1276,6 +1276,21 @@ serve(async (req) => {
     parsed.reply = parsed.language === 'ar' ? 'وش الاجتماع اللي تبيه بالضبط؟ قل لي مع مين ومتى.' : 'Which meeting exactly? Tell me with whom and when.';
   }
 
+  // a meeting ask with no calendar connected: the reminder task as before (backlog 3.00f), even when the model only
+  // talked («بجهز لك اجتماع…» with nothing made, QA 4 Dec 2026). Only this case, nothing else (R189)
+  if (connectCalendar && parsed.action === 'none' && !parsed.candidates.length && !parsed.brief?.rows.length) {
+    const what = message.trim().replace(/^(لو سمحت\s+)?(حط|حطي|رتب|رتّب|سو|سوّ|سوي|احجز|ضيف|اضف|أضف|set up|schedule|book|arrange)\s+(لي\s+)?/i, '').slice(0, 90);
+    const ar = parsed.language === 'ar' || /[؀-ۿ]/.test(message);
+    parsed.action = 'create';
+    parsed.task = {
+      title: ar ? `ترتيب ${what}` : `Arrange ${what}`,
+      owner_id: profileId, owner_reason: null, helper_id: null, helper_reason: null, due_at: null,
+      priority: 'medium', goal: null, definition_of_done: null, budget: null, workspace_id: null, objective_id: null,
+      also_for_ids: [], each: [], estimate_hours: null, proof: 'none',
+    };
+    parsed.reply = ar ? `سجلت لك مهمة «ترتيب ${what}». اربط تقويمك وأرسل الدعوة أنا بنفسي.` : `I added a task «Arrange ${what}». Connect your calendar and I'll send the invite myself.`;
+  }
+
   // ── act ──
   const teamIds = new Set(team.map((p) => p.id));
   const wsIds = new Set((workspaces ?? []).map((w) => w.id));
