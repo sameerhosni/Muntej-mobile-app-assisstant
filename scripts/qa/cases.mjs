@@ -93,7 +93,7 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
   // should read the attendees and get tasks for them not any other persons".
   await check('inbox', 'Meeting tasks go only to people in the meeting', async () => {
     const meeting = [
-      'Google Meet meeting: QA marketing weekly (2026-11-08T11:07:09Z → 2026-11-08T11:29:36Z)',
+      `Google Meet meeting: QA marketing weekly (${at(60)} → ${at(38)})`,
       'Organiser: Ahmed QA',
       'Invited: Meeting Room - QA (5), Ahmed QA, mbadawy.qa@gmail.com',
       'Lines are "speaker: words". Whoever asks someone to do something is who assigned it.',
