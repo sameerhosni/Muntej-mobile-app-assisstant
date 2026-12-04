@@ -25,8 +25,9 @@
 // gets exactly what was tested), turns on every feature in testing, logs "Live", moves `shipped` to `testing`, pushes.
 // Needs: SUPABASE_ACCESS_TOKEN and EXPO_TOKEN (user env vars), GitHub sign-in already saved on this PC.
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { stopBackground as stopBg } from './qa/background.mjs';
 
 const ROOT = join(import.meta.dirname, '..');
 const REF = 'katwiedukkvssuxbjbqf';
@@ -93,35 +94,34 @@ function qa(argv, failMsg) {
 }
 // ─── the background QA run (owner, 4 Dec 2026: "only the high, the critical test case scenarios" before a test release;
 // "after we release the sprint onto the testing, we can run in the background another round of the QA"): the test
-// release waits only for the gate (core + new checks); the other checks of what changed run after it, in their own copy
+// release waits only for the gate (core + new checks); every check of what changed runs after it, in their own copy
 // of the released commit (../muntej-qa-bg) so work can go on here meanwhile. Its report: qa-out/background.log and
 // ../muntej-qa-bg/qa-out/report-background.md. Both runs use the one QA company, so a new ship stops a background run first.
 const BG_DIR = join(ROOT, '..', 'muntej-qa-bg');
 const BG_STATE = join(ROOT, 'qa-out', 'background.json');
-function stopBackground() {
-  if (!existsSync(BG_STATE)) return;
+const stopBackground = () => stopBg(ROOT);
+/** a link (junction) that is gone, or never was */
+const gone = (p) => {
   try {
-    const { pid, commit } = JSON.parse(readFileSync(BG_STATE, 'utf8'));
-    const alive = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/NH'], { encoding: 'utf8' }).stdout.includes(String(pid));
-    if (alive) {
-      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { encoding: 'utf8' });
-      console.log(`  ⏹ stopped the background QA of ${String(commit).slice(0, 7)} (this run uses the same QA company)`);
-    }
+    lstatSync(p);
+    return false;
   } catch {
-    // nothing readable: nothing to stop
+    return true;
   }
-  rmSync(BG_STATE, { force: true });
-}
+};
 function startBackground(base, commit) {
-  // the old copy goes first: its node_modules is a link to ours, removed as a link (never followed into ours)
+  // the old copy goes first: its node_modules is a link to ours, removed as a link (never followed into ours). If the
+  // link is still there, nothing is removed and no new run starts (reviewer, 4 Dec)
+  const link = join(BG_DIR, 'node_modules');
   if (existsSync(BG_DIR)) {
-    if (existsSync(join(BG_DIR, 'node_modules'))) spawnSync('cmd', ['/c', 'rmdir', join(BG_DIR, 'node_modules')]);
+    if (!gone(link)) spawnSync('cmd', ['/c', 'rmdir', link]);
+    if (!gone(link)) return void console.log(`  ⚠ background QA not started: couldn't unlink ${link} (remove that link by hand, never its contents)`);
     run('git', ['worktree', 'remove', '--force', BG_DIR], { quiet: true });
   }
   run('git', ['worktree', 'prune'], { quiet: true });
   const add = run('git', ['worktree', 'add', '--detach', BG_DIR, commit], { quiet: true });
   if (add.code !== 0) return void console.log(`  ⚠ background QA not started: ${add.out.slice(-300)}`);
-  spawnSync('cmd', ['/c', 'mklink', '/J', join(BG_DIR, 'node_modules'), join(ROOT, 'node_modules')]);
+  if (spawnSync('cmd', ['/c', 'mklink', '/J', link, join(ROOT, 'node_modules')]).status !== 0) return void console.log('  ⚠ background QA not started: linking node_modules failed');
   copyFileSync(join(ROOT, '.env'), join(BG_DIR, '.env'));
   mkdirSync(join(ROOT, 'qa-out'), { recursive: true });
   const log = openSync(join(ROOT, 'qa-out', 'background.log'), 'w');
@@ -133,8 +133,8 @@ function startBackground(base, commit) {
     stdio: ['ignore', log, log],
   });
   child.unref();
-  writeFileSync(BG_STATE, JSON.stringify({ pid: child.pid, commit, base, at: new Date().toISOString() }, null, 2) + '\n');
-  console.log(`  ▶ background QA (the other checks of what changed) started: qa-out/background.log`);
+  writeFileSync(BG_STATE, JSON.stringify({ pid: child.pid, commit, base, dir: BG_DIR, at: new Date().toISOString() }, null, 2) + '\n');
+  console.log(`  ▶ background QA (every check of what changed) started: qa-out/background.log`);
 }
 async function sql(query) {
   const r = await fetch(`https://api.supabase.com/v1/projects/${REF}/database/query`, {

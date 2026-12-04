@@ -31,6 +31,7 @@ import { lateCases } from './late-cases.mjs';
 import { chatCases } from './chat-cases.mjs';
 import { ownerCases } from './owner-cases.mjs';
 import { AREA_PATHS, areasFor, CORE } from './core.mjs';
+import { stopBackground } from './background.mjs';
 
 // the company network re-signs HTTPS; without the system certificates every call to Supabase fails ("fetch failed")
 if (!process.execArgv.includes('--use-system-ca') && !(process.env.NODE_OPTIONS ?? '').includes('--use-system-ca')) {
@@ -45,6 +46,9 @@ const args = process.argv.slice(2);
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
 const want = (part) => !only || only === part;
 const noUi = args.includes('--no-ui');
+// a background round after a test release uses the same QA company and web port: it stops first, after saying how far
+// it got (reviewer, 4 Dec 2026)
+if (!args.includes('--rest')) stopBackground(ROOT);
 
 const env = Object.fromEntries(
   readFileSync(join(ROOT, '.env'), 'utf8')
@@ -152,21 +156,25 @@ function qaScriptAreas(base, files) {
   }
   return out;
 }
-/** the checks whose own lines changed since `base` («file:line» of each `check(` call): a new feature's or a fix's own
- *  checks, so the gate runs them with the core */
-function touchedChecks(base, files) {
+/** what the gate runs with the core (owner, 4 Dec 2026): every check of the same file and area as a check added or
+ *  edited since `base` («file|area»), so a new check runs with the checks that set up and undo its data (R146; reviewer,
+ *  4 Dec). A changed line outside every check (a data row a loop of checks reads, a helper) selects the next check's
+ *  group when it comes within 40 lines, else every group of that file (the runner's own code: none, it is not a check) */
+function touchedGroups(base, files) {
   const out = new Set();
   if (!base) return out;
   for (const f of files.filter((x) => /^scripts\/qa\/.*\.mjs$/.test(x) && existsSync(join(ROOT, x)))) {
+    const file = f.split('/').pop();
     const lines = readFileSync(join(ROOT, f), 'utf8').split('\n');
-    const diff = git('diff', '-U0', base, '--', f);
     // a file new since then (not in `base`): all of it is new
     const isNew = spawnSync('git', ['cat-file', '-e', `${base}:${f}`], { cwd: ROOT }).status !== 0;
-    const touched = new Set(
-      isNew
-        ? lines.map((_, i) => i)
-        : [...diff.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)].flatMap((m) => Array.from({ length: Number(m[2] ?? 1) }, (_, k) => Number(m[1]) - 1 + k)),
-    );
+    const touched = isNew
+      ? lines.map((_, i) => i)
+      : [...git('diff', '-U0', base, '--', f).matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)].flatMap((m) =>
+          // a hunk that only deletes (+N,0): the lines around where it was
+          m[2] === '0' ? [Number(m[1]) - 1, Number(m[1])] : Array.from({ length: Number(m[2] ?? 1) }, (_, k) => Number(m[1]) - 1 + k),
+        );
+    const spans = [];
     lines.forEach((l, i) => {
       const m = /check\('(\w+)'/.exec(l);
       if (!m) return;
@@ -177,21 +185,29 @@ function touchedChecks(base, files) {
           if (ch === '{') (depth++, (opened = true));
           else if (ch === '}') depth--;
         }
-        if (opened && depth <= 0) {
-          for (let k = i; k <= j; k++) if (touched.has(k)) return void out.add(`${f.split('/').pop()}:${i + 1}`);
-          return;
-        }
+        if (opened && depth <= 0) return void spans.push({ area: m[1], from: i, to: j });
       }
+      spans.push({ area: m[1], from: i, to: lines.length - 1 });
     });
+    for (const n of touched) {
+      const inside = spans.filter((s) => n >= s.from && n <= s.to);
+      if (inside.length) {
+        for (const s of inside) out.add(`${file}|${s.area}`);
+        continue;
+      }
+      const next = spans.find((s) => s.from > n);
+      if (next && next.from - n <= 40) out.add(`${file}|${next.area}`);
+      else if (file !== 'run.mjs') for (const s of spans) out.add(`${file}|${s.area}`);
+    }
   }
   return out;
 }
-const touchedSet = gate || rest ? touchedChecks(since, changedFiles) : new Set();
-/** where this check() was called from, as «file:line» */
-const callSite = () => {
-  // frames: Error, callSite, check, the caller
-  const m = /scripts[\\/]qa[\\/]([\w-]+\.mjs):(\d+):\d+/.exec((new Error().stack ?? '').split('\n').slice(3, 4).join('\n'));
-  return m ? `${m[1]}:${m[2]}` : '';
+const touchedSet = gate || rest ? touchedGroups(since, changedFiles) : new Set();
+/** which file called check(), for its «file|area» group */
+const callerFile = () => {
+  // frames: Error, callerFile, check, the caller
+  const m = /scripts[\/]qa[\/]([\w-]+\.mjs):\d+:\d+/.exec((new Error().stack ?? '').split('\n').slice(3, 4).join('\n'));
+  return m ? m[1] : '';
 };
 // exact names; one ending in * matches by its start
 const isCore = (name) => CORE.some((c) => (c.endsWith('*') ? name.startsWith(c.slice(0, -1)) : name === c));
@@ -223,7 +239,7 @@ const ALWAYS = ['Reset the test company', 'Test sign-in (one-time link)', 'Sign 
 const isAlways = (name) => ALWAYS.some((c) => (c.endsWith('*') ? name.startsWith(c.slice(0, -1)) : name === c));
 const need = (area) => (gate ? 'core' : full || !since || changedAreas.has(area) ? 'all' : 'core');
 const reused = new Map();
-if (!args.includes('--fresh') && !only && !gate && !rest)
+if (!args.includes('--fresh') && !only && !rest)
   for (const [area, rec] of Object.entries(state.areas)) {
     if (!rec?.commit || Date.now() - Date.parse(rec.at) > 24 * 3600_000) continue;
     if (rec.level !== 'all' && need(area) === 'all') continue;
@@ -239,9 +255,9 @@ if (!args.includes('--fresh') && !only && !gate && !rest)
 const runs = (area, name, site = '') =>
   isAlways(name) ||
   (gate
-    ? isCore(name) || touchedSet.has(site)
+    ? !reused.has(area) && (isCore(name) || touchedSet.has(`${site}|${area}`))
     : rest
-      ? changedAreas.has(area) && !isCore(name) && !touchedSet.has(site)
+      ? changedAreas.has(area) || touchedSet.has(`${site}|${area}`)
       : !reused.has(area) && (full || !since || isCore(name) || changedAreas.has(area)));
 const skipped = [];
 const reusedChecks = [];
@@ -280,7 +296,7 @@ async function check(area, name, fn) {
   if (early.broken && area !== 'code') throw new Error(early.broken);
   // the network or the server is down: hours of waiting would prove nothing
   if (downInRow >= 5) throw new Error('stopped: 5 checks in a row failed on the network or a busy server, even after a retry');
-  if (!runs(area, name, callSite())) return void (reused.has(area) ? reusedChecks.push({ area, name }) : skipped.push({ area, name }));
+  if (!runs(area, name, callerFile())) return void (reused.has(area) ? reusedChecks.push({ area, name }) : skipped.push({ area, name }));
   const t0 = Date.now();
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
@@ -2037,9 +2053,9 @@ const lines = [
   '',
   // what this run left out, and why (owner, 11 Nov): core + what changed since the last test release, unless --full
   gate
-    ? `Release gate: the core checks and the ${touchedSet.size} checks added or edited since the last test release · ${skipped.length} other checks run in the background after the release.`
+    ? `Release gate: the core checks and the checks next to the ones added or edited since the last test release (${[...touchedSet].join(', ') || 'none'}) · ${skipped.length} other checks run in the background after the release.`
     : rest
-      ? `Background run after the release: the other checks of what changed (${[...changedAreas].join(', ') || 'no area'}) · core and new checks already passed in the gate.`
+      ? `Background run after the release: every check of what changed (${[...changedAreas].join(', ') || 'no area'}), the core ones again with the checks they set up for.`
       : full || !since
     ? 'Full run: every check.'
     : `Core + changed (${[...changedAreas].join(', ') || 'no area'}) since the last test release · ${skipped.length} other checks left out (run them with --full).`,
