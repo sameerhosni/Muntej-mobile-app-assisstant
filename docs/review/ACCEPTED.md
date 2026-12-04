@@ -62,3 +62,4 @@ Line format: ``- `<commit>` · <date> · ACCEPT · <what was reviewed>``
 - `bc4ed1b` · 2026-12-04 · ACCEPT · QA gate: a test release waits only for the core + new checks; every check of what changed runs in the background after it (owner, 4 Dec)
 - `d7e8108` · 2026-12-04 · ACCEPT · Who owns it, QA: the «عندي» taps use a high-priority draft (normal self tasks get no reminders by design). 1 pass.
 - `37196f1` · 2026-12-04 · ACCEPT · Who owns it, QA: the meeting check finds its report through its chat (draft left out, title kept), the someone-else's tap proven by its refusal as a plain manager, role restored. R188. 2 passes: 3 findings fixed.
+- `85bdb1b` · 2026-12-04 · ACCEPT · Background QA fixes: same meeting asked again answered from the data when the AI falsely claims it made it (never for a question, edit or cancel), «رتبت» counts as a claim; the direct-ask check starts with no quote task left open. R189. 3 passes: 3 findings fixed.
