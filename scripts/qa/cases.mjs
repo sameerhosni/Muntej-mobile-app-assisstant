@@ -122,6 +122,9 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
     }
   });
   await check('inbox', 'What they ask of you in a direct message stays yours', async () => {
+    // starts clean: a quote task another check left open («راجع عرض السعر», the first-name case below) made this ask
+    // a duplicate and Muntej rightly dropped it (background QA, 4 Dec 2026, R146)
+    await sql(`update public.tasks set status = 'cancelled' where owner_id = '${QA_BOSS}' and title like '%عرض السعر%' and status not in ('done', 'cancelled')`);
     const s = live(await ingest(dm([`[2026-11-04T13:04:46Z] ${FAISAL_NAME}: ممكن تعتمد لي عرض السعر قبل بكرة؟`]), FAISAL_NAME, 'Direct message'));
     expect(s.length >= 1, 'no task');
     expect(s.every((x) => x.owner_id === QA_BOSS), `went to ${s.map((x) => NAME[x.owner_id] ?? x.owner_name ?? 'nobody').join(', ')}`);

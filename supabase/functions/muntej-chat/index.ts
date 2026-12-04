@@ -1514,6 +1514,41 @@ serve(async (req) => {
       parsed.task = null;
     }
   }
+  // the same ask answered with a question instead («رتبت لك مهمة… تبي أحد معين؟» with nothing made — background QA,
+  // 4 Dec 2026, 2 in 8 tries): when every work word of an ownerless draft in this chat is in the message, it is that
+  // draft, answered from the data («موجودة من قبل… لسا ما لها مسؤول» with the owner choices), never a claim (R185)
+  if (!sameDraft && parsed.action === 'none' && !focus && !body.apply && message && !parsed.candidates.length && !parsed.brief?.rows.length) {
+    const said = coreWords(message);
+    const d =
+      recentIds
+        .map((id) => taskById.get(id))
+        .filter((x): x is TaskRow => !!x && x.status === 'draft' && !x.owner_id)
+        .find((x) => {
+          const w = coreWords(x.title);
+          return w.size > 0 && [...w].every((v) => said.has(v));
+        }) ?? null;
+    if (d) {
+      sameDraft = d;
+      parsed.action = 'update';
+      parsed.update = {
+        task_id: d.id,
+        title: null,
+        owner_id: null,
+        owner_reason: null,
+        helper_id: null,
+        due_at: null,
+        priority: null,
+        goal: null,
+        definition_of_done: null,
+        budget: null,
+        objective_id: null,
+        unlink_objective: false,
+        estimate_hours: null,
+        proof: null,
+      };
+      parsed.suggestions = [];
+    }
+  }
 
   if (parsed.action === 'create' && parsed.task) {
     const { objective_id: wantObjective, also_for_ids: alsoFor, estimate_hours: estRaw, each: eachRaw, ...t } = parsed.task;
