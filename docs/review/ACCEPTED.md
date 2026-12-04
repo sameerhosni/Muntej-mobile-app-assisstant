@@ -69,3 +69,4 @@ Line format: ``- `<commit>` · <date> · ACCEPT · <what was reviewed>``
 - `58c83af` · 2026-12-04 · ACCEPT · No-calendar meeting ask: the reminder task is made by the server when the model only talked, with the asked day and time, and its reply only once the task exists. R195. 2 passes.
 - `e95cbe9` · 2026-12-04 · ACCEPT · Done note matcher: the clear case decided in code (done word + whole title, never a question, plan or negation), neutral prompt examples, fresh-wording QA with must-not-match steps. R196, R197. 3 passes.
 - `31c39b8` · 2026-12-04 · ACCEPT · Chat: no done note on top of the model's own «أي مهمة تقصد؟» card. 1 pass.
+- `890bafe` · 2026-12-05 · ACCEPT · Meeting card details: every invitee's email, team/outside, free/busy; «عدّل» on the same card; WhatsApp lines and «⋯ خيارات»; Google-email line; length + time zone; description sent with the invite; typo warning. R198. 2 passes.
