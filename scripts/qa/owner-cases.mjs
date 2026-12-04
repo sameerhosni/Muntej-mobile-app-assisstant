@@ -86,10 +86,10 @@ export async function ownerCases({ check, expect, fn, sql, jwt, ids }) {
       expect(!bot?.payload?.duplicate && bot?.task_id === t.id, `not its draft: task ${bot?.task_id}, duplicate card ${!!bot?.payload?.duplicate}`);
       // different work with the same person is still its own task («تقرير» is not «اجتماع»)
       const r2 = await say('احتاج تقرير المبيعات من فيصل يوم الخميس', t.chatId);
-      const [{ n }] = await sql(`select count(*)::int n from public.tasks where assigner_id = '${QA_BOSS}' and status <> 'cancelled' and created_at > now() - interval '1 hour'`);
       const made2 = (await sql(`select id from public.tasks where assigner_id = '${QA_BOSS}' and created_at > now() - interval '2 minutes' and title ilike '%تقرير%'`)).map((x) => x.id);
       made.push(...made2);
-      expect(n === after + 1 && !(await row(t.id)).owner_id, `the report went onto the meeting draft: «${r2.messages?.at(-1)?.content}»`);
+      // only this chat's report counts (a count of everything made in the last hour also caught other checks' tasks)
+      expect(made2.length === 1 && !(await row(t.id)).owner_id, `the report went onto the meeting draft: «${r2.messages?.at(-1)?.content}»`);
       expect(!(r2.messages?.at(-1)?.payload?.suggestions ?? []).some((x) => x.includes(t.title)), 'offers to cancel the unrelated meeting draft');
       return bot.content;
     });
@@ -137,10 +137,16 @@ export async function ownerCases({ check, expect, fn, sql, jwt, ids }) {
         expect((await row(c.id)).owner_id === FAISAL && (await plan(c.id)) > 0, `a name on WhatsApp: «${said2.slice(0, 120)}»`);
         const said3 = await tap(`om:${b.id}:me`);
         expect(/صار لها مسؤول/.test(said3), `an old button: «${said3.slice(0, 120)}»`);
-        // someone else's task: no change
+        // someone else's task: no change (QA's Ahmed is the company's admin, and an admin may give any task of the
+        // company (R25), so this tap is made as a plain manager)
         const [other] = await sql(`insert into public.tasks (title, owner_id, assigner_id, status, source) values ('QA not mine ${Date.now()}', null, '${FAISAL}', 'draft', 'text') returning id`);
         made.push(other.id);
-        await tap(`om:${other.id}:me`);
+        await sql(`update public.profiles set role = 'manager' where id = '${QA_BOSS}'`);
+        try {
+          await tap(`om:${other.id}:me`);
+        } finally {
+          await sql(`update public.profiles set role = 'admin' where id = '${QA_BOSS}'`);
+        }
         expect(!(await row(other.id)).owner_id, 'took a task someone else gave');
       } finally {
         if (session) await sql(`update public.account_sessions set account_id = '${session.account_id}', updated_at = '${session.updated_at}' where user_id = '${bossUser}'`);
