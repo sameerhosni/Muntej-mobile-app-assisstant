@@ -157,6 +157,7 @@ Build: `scripts/build-android.ps1` (needs an Expo token in the Terminal).
 
 (move finished items here with the date)
 
+- 2026-12-04 · In testing: Same meeting asked again: no false «رتبت لك مهمة», answered from the data with the owner choices (server: muntej-chat)
 - 2026-12-04 · In testing: Who owns it, from the chat: «عندي» and names, one-tap choices, no false «تم», no-owner tasks in «يحتاجك»; faster QA (critical checks first, the rest in the background) (server: autopilot, daily-summary, intercom-webhook, muntej-chat, onboarding-nudges, send-followups, sync-sources, team-alerts, whatsapp · Muntej Test update 1.0.0)
 - 2026-12-03 · In testing: Super admin dashboard: gear to Settings and sign out, numbers without our test companies, day names on one line (Muntej Test update 1.0.0)
 - 2026-12-02 · In testing: supermuntej signs in with a code sent to their email only (no password) (server: admin-login · Muntej Test update 1.0.0)
