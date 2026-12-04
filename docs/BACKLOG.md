@@ -159,6 +159,7 @@ Build: `scripts/build-android.ps1` (needs an Expo token in the Terminal).
 
 (move finished items here with the date)
 
+- 2026-12-04 · In testing: Google Calendar: ask for a meeting, the invite goes after your tap (clashes, free times, change/cancel, invites and prep in, reading fixes); «✓ يبان إنها خلصت» note with the words found, one tap to close, nothing closes on a guess (server: autopilot, connect, daily-summary, intake, intercom-webhook, invite, muntej-chat, onboarding-nudges, phone-auth, public-api, send-followups, sync-sources, team-alerts, team-import, whatsapp · Muntej Test update 1.0.0)
 - 2026-12-04 · In testing: Same meeting asked again: no false «رتبت لك مهمة», answered from the data with the owner choices (server: muntej-chat)
 - 2026-12-04 · In testing: Who owns it, from the chat: «عندي» and names, one-tap choices, no false «تم», no-owner tasks in «يحتاجك»; faster QA (critical checks first, the rest in the background) (server: autopilot, daily-summary, intercom-webhook, muntej-chat, onboarding-nudges, send-followups, sync-sources, team-alerts, whatsapp · Muntej Test update 1.0.0)
 - 2026-12-03 · In testing: Super admin dashboard: gear to Settings and sign out, numbers without our test companies, day names on one line (Muntej Test update 1.0.0)
