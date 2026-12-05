@@ -35,6 +35,8 @@ import { NS } from '@/features/decisions/strings';
 import { NEEDS_TAB_NS } from '@/features/decisions/needsStrings';
 import { groupOf, NeedsYouList, useNeedsYou, type NeedGroup } from '@/features/tasks/NeedsYou';
 import { router, type Href } from 'expo-router';
+import { EscalationCard } from '@/features/escalation/EscalationCard';
+import { escalationOf, type EscalationCardRow } from '@/features/escalation/api';
 
 const DECISIONS_STEPS = [{ target: 'decisions.card', key: 'decisionsCard', demo: 'approve' as const }];
 
@@ -330,6 +332,8 @@ export default function DecisionsScreen() {
           )}
 
           {(showCards ? shown : []).map((c, i) => {
+            // a late-task card (escalation matrix, 3.00b): its own answers, decided on the server
+            if (c.raw && escalationOf(c.raw)) return <EscalationCard key={c.id} card={c.raw as unknown as EscalationCardRow} team={teamList} />;
             const card = (
               <DecisionCard
                 key={c.id}

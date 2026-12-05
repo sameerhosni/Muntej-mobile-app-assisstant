@@ -92,6 +92,7 @@ const PUSH_NS = registerStrings('pushButtons', {
   whatsBlocking: "What's in the way?",
   howMuchTime: 'How much more, and why?',
   whatsInTheWay: "What's in the way?",
+  snooze: '🔕 Remind me later',
  },
  ar: {
   done: 'خلصت ✓',
@@ -104,6 +105,7 @@ const PUSH_NS = registerStrings('pushButtons', {
   whatsBlocking: 'وش اللي موقفها؟',
   howMuchTime: 'كم تحتاج زيادة وليش؟',
   whatsInTheWay: 'وش اللي موقفك؟',
+  snooze: '🔕 ذكّرني بعدين',
  },
 });
 
@@ -136,6 +138,18 @@ async function registerCheckinButtons() {
       options: { opensAppToForeground: true },
     },
   ]).catch((e) => console.warn('[push] hand-off buttons', e));
+  // a late reminder from the 2nd one on (escalation matrix, 3.00b): Done · Need time · «🔕 ذكّرني بعدين», which opens
+  // the task where the two choices are (2 hours / the next working morning 8:00)
+  await Notifications.setNotificationCategoryAsync('late_snooze', [
+    { identifier: 'done', buttonTitle: tp('done'), options: { opensAppToForeground: true } },
+    {
+      identifier: 'need_time',
+      buttonTitle: tp('needTime'),
+      textInput: { submitButtonTitle: tp('send'), placeholder: tp('howMuchTime') },
+      options: { opensAppToForeground: true },
+    },
+    { identifier: 'snooze', buttonTitle: tp('snooze'), options: { opensAppToForeground: true } },
+  ]).catch((e) => console.warn('[push] late buttons', e));
 }
 
 /** a check-in button was tapped: save the answer (checkin_reply), then open the task */
@@ -171,7 +185,8 @@ function openFrom(data: unknown) {
     Promise.resolve(loose.from('alerts').update({ read_at: new Date().toISOString() }).eq('id', d.alertId)).catch(() => {});
   }
   if (d.taskId) router.push({ pathname: '/14-task-detail', params: { id: d.taskId } } as Href);
-  else if (d.kind === 'decision_waiting') router.push('/04-decisions' as Href);
+  // a decision, or several late-task cards at once (escalation matrix): where they're answered
+  else if (d.kind === 'decision_waiting' || d.kind === 'escalation') router.push('/04-decisions' as Href);
   // the Muntej team replied in the support chat
   else if (d.kind === 'idea_update') router.push('/59-ideas' as Href);
   // someone you invited joined: your team

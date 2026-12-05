@@ -47,7 +47,7 @@ type Task = {
   estimate_hours: number | null;
 };
 type Rule = { enabled?: boolean; channels?: string[]; time?: string };
-type Section = { key: 'risks' | 'wins' | 'needs' | 'support' | 'yours' | 'handled' | 'waiting' | 'new' | 'since' | 'unreached' | 'owner' | 'evidence'; title: string; items: string[] };
+type Section = { key: 'risks' | 'wins' | 'needs' | 'support' | 'yours' | 'handled' | 'waiting' | 'new' | 'since' | 'unreached' | 'owner' | 'evidence' | 'escalation'; title: string; items: string[] };
 type Summary = {
   subject: string;
   hello: string;
@@ -673,6 +673,28 @@ async function sendOne(
               ? `${looks.size} पूरे लगते हैं`
               : `${looks.size} look${looks.size === 1 ? 's' : ''} done`,
         items: [...looks.values()].slice(0, 3),
+      });
+    // late work that climbed to them (escalation matrix, backlog 3.00b): outside the 24 h window WhatsApp gets no
+    // template for it, so the morning report names it (owner, 2 Dec 2026: "outside it the morning report line")
+    const { data: climbed } = await admin
+      .from('alerts')
+      .select('title, title_ar')
+      .eq('profile_id', me.id)
+      .eq('kind', 'escalation')
+      .eq('whatsapp_status', 'outside_window')
+      .gte('created_at', new Date(now.getTime() - DAY).toISOString())
+      .order('created_at', { ascending: false })
+      .limit(10);
+    if (climbed?.length)
+      s.sections.push({
+        key: 'escalation',
+        title:
+          lang === 'ar'
+            ? climbed.length === 1 ? '⬆️ تصعيد وصلك' : climbed.length === 2 ? '⬆️ تصعيدين وصلوك' : `⬆️ ${num(climbed.length, lang)} تصعيدات وصلتك`
+            : (lang as string) === 'hi'
+              ? `⬆️ ${climbed.length} एस्केलेशन`
+              : `⬆️ ${climbed.length} escalation${climbed.length === 1 ? '' : 's'}`,
+        items: climbed.slice(0, 3).map((a) => ((lang === 'ar' && a.title_ar) || a.title) as string),
       });
     // "New for you": up to two features from the last 2 weeks this person hasn't tried (or turned down) yet
     const { data: feats } = await admin.from('features').select('key, audience, released_at, title, title_ar, benefit, benefit_ar').eq('testing', false).order('sort');

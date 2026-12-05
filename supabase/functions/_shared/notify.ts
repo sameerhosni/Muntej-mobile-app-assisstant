@@ -6,8 +6,9 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { translationPending } from './task-text.ts';
 import { companyTags, consoleSeats, sendPush } from './push.ts';
-import { ACTION_TEMPLATE, inWindow, rtl, waButtons, waTemplate, localizedFor } from './wa.ts';
-import { foundItemIds, needsYouCards, toolCardsFor } from './wa-actions.ts';
+import { ACTION_TEMPLATE, inWindow, rtl, waButtons, waList, waTemplate, localizedFor } from './wa.ts';
+import { escalationCardsFor, foundItemIds, needsYouCards, shortTitle, toolCardsFor } from './wa-actions.ts';
+import { escalationDecisionIds } from './escalation.ts';
 import { phCapture } from './posthog.ts';
 import { sendEmail } from './email.ts';
 
@@ -52,8 +53,11 @@ export type AlertKind =
   | 'cancel_asked'
   // «✓ يبان إنها خلصت» (raise_done_evidence, owner 4 Dec 2026): a later message shows a task finished: [قفّلها ✓] /
   // [لا، باقية]. Pushes at once; on WhatsApp only inside the 24 h window (no template: the morning report names them)
-  | 'done_evidence';
-
+  | 'done_evidence'
+  // a late task climbed the escalation ladder (backlog 3.00b, owner 2 Dec 2026): a late-task card for whoever decides now,
+  // or «بلّغت سعد» for the doer and the giver, and «خلّص ✓» after. Several in one run come as one message. Pushes at once;
+  // WhatsApp only inside the 24 h window (no template: the morning report names them)
+  | 'escalation';
 /** Which Alerts-screen rule (notification_prefs.rules) switches each kind; null = always on (things done to you). */
 export const RULE_FOR: Record<AlertKind, string | null> = {
   task_late: 'task_overdue',
@@ -88,6 +92,7 @@ export const RULE_FOR: Record<AlertKind, string | null> = {
   tools_found: null,
   cancel_asked: null,
   done_evidence: null,
+  escalation: null,
 };
 
 // Notification budget (BRD v1.2 FR-ZLG-02): one morning brief + exceptions. Exceptions always push; a few everyday
@@ -112,11 +117,13 @@ export const EXCEPTION_KINDS = new Set<AlertKind>([
   'task_late',
   // a task looks finished: one tap closes it (owner, 4 Dec 2026); outside the 24 h window it waits for the report
   'done_evidence',
+  // a late task climbed to someone (escalation matrix): they decide now
+  'escalation',
 ]);
 /** exceptions that never use the WhatsApp template outside the 24 h window: the morning report names them instead */
-export const NO_TEMPLATE_KINDS = new Set<AlertKind>(['done_evidence']);
+export const NO_TEMPLATE_KINDS = new Set<AlertKind>(['done_evidence', 'escalation']);
 /** someone is waiting on the reader: sent through prayer time (not after hours / Friday) */
-export const PRAYER_SKIP_KINDS = new Set<AlertKind>(['new_submission', 'detail_asked', 'task_comment', 'decision_waiting', 'escalated', 'request_answered', 'cancel_asked']);
+export const PRAYER_SKIP_KINDS = new Set<AlertKind>(['new_submission', 'detail_asked', 'task_comment', 'decision_waiting', 'escalated', 'request_answered', 'cancel_asked', 'escalation']);
 /** these go out at once too when the task is high or urgent priority */
 export const URGENT_WHEN_HIGH = new Set<AlertKind>(['task_late', 'task_at_risk', 'no_reply']);
 export const BRIEF_ONLY_KINDS = new Set<AlertKind>([
@@ -611,7 +618,27 @@ async function whatsAppAlert(
         { id: `evk:${note}`, title: ar ? 'لا، باقية' : 'No, still open' },
       ])) && ok;
   }
-  const rest = m.alerts.filter((a) => !carded(a) && !replyable.includes(a) && !questions.includes(a) && !cancelAsks.includes(a) && !looksDone.includes(a));
+  // late-task cards (escalation matrix, backlog 3.00b): exactly the cards the alert names (R116). One: the card with its
+  // buttons. Several: ONE list message «خالد عنده 3 مهام متأخرة», a row per task opening its card (R121)
+  const escAlerts = m.alerts.filter((a) => a.kind === 'escalation' && escalationDecisionIds(a.dedupe_key).length > 0);
+  const escSent: PendingAlert[] = [];
+  for (const a of escAlerts) {
+    const ids = escalationDecisionIds(a.dedupe_key);
+    const list = await escalationCardsFor(admin, ids, [person.id], ar);
+    if (!list.length) continue;
+    escSent.push(a);
+    if (list.length === 1) {
+      ok = (await waButtons(person.phone, pre(list[0].taskId, list[0].body), list[0].buttons)) && ok;
+      continue;
+    }
+    // one row per card, its own id (R123), its task's name whole (R134) and what the alert said about it
+    const rows = list
+      .slice(0, 10)
+      .map((c) => ({ id: `ec:${c.decisionId}`, title: shortTitle({ title: c.taskTitle ?? c.title ?? '…' }, 24), description: (c.line ?? '').slice(0, 72) }))
+      .filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i);
+    ok = (await waList(person.phone, rtl(ar, `*${(ar ? a.title_ar : null) ?? a.title}*\n${ar ? 'اختر مهمة وقرّر فيها' : 'Pick one to decide'}`), ar ? '📋 المهام' : '📋 Tasks', rows)) && ok;
+  }
+  const rest = m.alerts.filter((a) => !carded(a) && !replyable.includes(a) && !questions.includes(a) && !cancelAsks.includes(a) && !looksDone.includes(a) && !escSent.includes(a));
   if (rest.length) {
     const line = (a: PendingAlert) => (ar ? a.title_ar : null) ?? a.title;
     const text = rest.length === m.alerts.length ? rtl(ar, `*${m.title}*\n${m.body}`) : rest.length === 1 ? pre(rest[0].task_id, `*${line(rest[0])}*\n${(ar ? rest[0].body_ar : null) ?? rest[0].body}`) : pre(null, rest.map(line).join('\n'));

@@ -20,6 +20,8 @@ import { useIncomingCount } from '@/features/incoming/api';
 import { useEvidenceActions, useOpenEvidence, type EvidenceNote } from '@/features/done-evidence/api';
 import { useNoteLine } from '@/features/done-evidence/DoneNote';
 import { TourTarget } from '@/features/walkthrough/TourTarget';
+import { EscalationCard } from '@/features/escalation/EscalationCard';
+import { escalationOf, type EscalationCardRow } from '@/features/escalation/api';
 
 const NS = registerStrings('needsYouTab', {
   en: {
@@ -295,6 +297,7 @@ export function NeedsYouList({ only, noDecisions = false }: { only?: NeedGroup; 
   // on «يحتاجك» (the Decisions tab) the decisions are the screen's own cards: the rest is listed here
   const rows = all.rows.filter((r) => (!only || groupOf(r.kind) === only) && !(noDecisions && r.decision));
   const resolve = useResolveDecision();
+  const teamRows = useTeam();
   const cancelFlow = useCancelFlow();
   const evidence = useEvidenceActions();
   const [state, setState] = useState<Record<string, 'busy' | 'done' | 'failed'>>({});
@@ -344,6 +347,9 @@ export function NeedsYouList({ only, noDecisions = false }: { only?: NeedGroup; 
   return (
     <View style={{ gap: spacing.sm }}>
       {rows.map((r) => {
+        // a late-task card (escalation matrix, 3.00b): its own answers (⏳ / 🔁 / ⬆️ or ✋ / 💬 / 🔁), never yes / no
+        if (r.decision && escalationOf(r.decision))
+          return <EscalationCard key={r.key} card={r.decision as unknown as EscalationCardRow} team={teamRows.data ?? []} />;
         const tone = TONE[r.kind];
         const st = state[r.key];
         const buttons: { label: string; primary?: boolean; onPress: () => void }[] =

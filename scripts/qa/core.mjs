@@ -70,16 +70,24 @@ export const CORE = [
   '«قفّلها» on a task Faisal does for Ahmed goes to Ahmed’s review with the words',
   'A task that needs proof never closes from the note*',
   '«لا، باقية» keeps it open, and the same message never raises it again',
+  // the escalation matrix + snooze (backlog 3.00b): who a late task climbs to, never twice, never for your own task
+  'Escalation: 2 working days without a reply → a card for the giver*',
+  'Escalation: 3 working days → the doer’s own manager*',
+  'Escalation: a task you gave yourself gets reminders only',
+  'Escalation: a cron run twice*',
+  'Escalation: done after escalating*',
 ];
 
 /** every QA area (a change nothing below explains selects all of them) */
-export const ALL_AREAS = ['code', 'server', 'whatsapp', 'tasks', 'translation', 'hindi', 'invites', 'testing', 'team', 'rules', 'inbox', 'chat', 'numbers', 'ai', 'review', 'deletion', 'delivery', 'emails', 'screens', 'flows', 'dates', 'activity', 'late', 'chats', 'evidence'];
+export const ALL_AREAS = ['code', 'server', 'whatsapp', 'tasks', 'translation', 'hindi', 'invites', 'testing', 'team', 'rules', 'inbox', 'chat', 'numbers', 'ai', 'review', 'deletion', 'delivery', 'emails', 'screens', 'flows', 'dates', 'activity', 'late', 'chats', 'evidence', 'escalation'];
 const SERVER_AREAS = ALL_AREAS.filter((a) => !['screens', 'flows', 'hindi'].includes(a));
 
 /** which files belong to which QA areas: a change there runs the area's other checks too */
 export const AREA_PATHS = [
   [/^supabase\/functions\/(whatsapp|_shared\/wa|_shared\/notify|_shared\/push)/, ['whatsapp', 'delivery', 'invites', 'late', 'chats']],
-  [/^supabase\/functions\/_shared\/late-now/, ['late', 'server', 'whatsapp']],
+  [/^supabase\/functions\/_shared\/late-now/, ['late', 'server', 'whatsapp', 'escalation']],
+  // the escalation matrix + snooze (backlog 3.00b): the ladder, its cards on WhatsApp and in the app, the report line
+  [/^(supabase\/functions\/(_shared\/(escalation|wa-actions|notify)|send-followups|autopilot|whatsapp|daily-summary)|src\/features\/(escalation|tasks\/NeedsYou|notifications\/push))/, ['escalation', 'late']],
   // «✓ يبان إنها خلصت»: the readers that raise notes, the places that show and answer them
   [/^(supabase\/functions\/(_shared\/(done-evidence|intake-core|review|notify|wa-actions)|intake|whatsapp|muntej-chat|daily-summary)|src\/features\/(done-evidence|incoming|tasks\/NeedsYou))/, ['evidence']],
   [/^supabase\/functions\/(intake|connect|sync-sources|public-api|_shared\/(intake-core|connections|providers|review))/, ['inbox', 'team']],

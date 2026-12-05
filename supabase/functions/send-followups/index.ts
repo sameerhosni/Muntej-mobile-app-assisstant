@@ -14,10 +14,11 @@ import { ACTION_TEMPLATE, inWindow, pend, rtl, waConfigured, waList, waTemplate 
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { arTasks, dueText, giverLine, lateCardWa, lateNowText, planLateNow } from '../_shared/late-now.ts';
 import { shortTitle } from '../_shared/wa-actions.ts';
+import { runEscalation } from '../_shared/escalation.ts';
 
 serve(async (req) => {
   if (req.method !== 'POST') throw new HttpError(405, 'POST only');
-  const body = (await req.json().catch(() => ({}))) as { test?: boolean };
+  const body = (await req.json().catch(() => ({}))) as { test?: boolean; escalate?: { at?: string; task_ids?: string[] } };
 
   // ── test notification for the caller ──
   if (body.test) {
@@ -39,8 +40,18 @@ serve(async (req) => {
   if (!secret || req.headers.get('x-cron-secret') !== secret) throw new HttpError(401, 'Not allowed');
 
   const admin = adminClient();
+  // the escalation ladder alone, for given tasks at a given moment (QA: the same result at any hour — R177, R190)
+  if (body.escalate) {
+    const at = body.escalate.at ? Date.parse(body.escalate.at) : Date.now();
+    if (!Number.isFinite(at)) throw new HttpError(400, 'escalate.at is not a date');
+    const escalation = await runEscalation(admin, { now: at, taskIds: body.escalate.task_ids });
+    const alerts = await deliverPending(admin).catch(() => null);
+    return json({ escalation, alerts });
+  }
   // a task that just passed its due time: its reminder is planned now and goes out in this same run (owner, 1 Dec 2026)
   await planLateNow(admin).catch((e) => console.error('late now', String(e)));
+  // the escalation matrix (backlog 3.00b): late work climbs to the giver, the doer's manager, the next level
+  await runEscalation(admin).catch((e) => console.error('escalation', String(e)));
   const now = new Date();
   // every skip says why (owner, 1 Dec 2026: "why was it delayed?" must be answerable from the data)
   const skip = (id: string, reason: string) => admin.from('followups').update({ status: 'skipped', skip_reason: reason }).eq('id', id);
@@ -358,8 +369,10 @@ async function sendLate(admin: SupabaseClient, to: string, items: LateItem[], wa
   const many = items.length > 1;
   if (!many) {
     const it = items[0];
-    pushed = !pushOff && (await sendPush([to], { title: it.title, body: it.text, data: { taskId: it.taskId, checkin: true }, ...(it.self ? {} : { categoryId: 'checkin' }) }, admin)) > 0;
-    if (waOn) wa = await lateOnWhatsApp(admin, to, items, ar);
+    // from the 2nd reminder a given task offers «🔕 ذكّرني بعدين» (escalation matrix; snooze_state_for decides)
+    const snooze = !it.self && ((await admin.rpc('snooze_state_for', { p_task: it.taskId, p_profile: to })).data as { allowed?: boolean } | null)?.allowed === true;
+    pushed = !pushOff && (await sendPush([to], { title: it.title, body: it.text, data: { taskId: it.taskId, checkin: true }, ...(it.self ? {} : { categoryId: snooze ? 'late_snooze' : 'checkin' }) }, admin)) > 0;
+    if (waOn) wa = await lateOnWhatsApp(admin, to, items, ar, undefined, snooze);
   } else {
     const names = items.map((x) => `«${x.title}»`).join(ar ? '، ' : ', ');
     const title = ar ? `⏰ عندك ${arTasks(items.length)} فات موعدها` : `⏰ ${items.length} of your tasks passed their due time`;
@@ -430,7 +443,7 @@ async function sendLate(admin: SupabaseClient, to: string, items: LateItem[], wa
 /** late tasks on WhatsApp. Inside the 24 h window: one task = its card with buttons; 2+ = ONE list message, a row per
  *  task (a tap opens its card, «lt:<task>»). Outside it Meta allows only the template: its tap opens that task's card
  *  (one) or the doer's late list (2+), never a list without them. */
-async function lateOnWhatsApp(admin: SupabaseClient, profileId: string, items: LateItem[], ar: boolean, header?: string): Promise<string> {
+async function lateOnWhatsApp(admin: SupabaseClient, profileId: string, items: LateItem[], ar: boolean, header?: string, snooze = false): Promise<string> {
   if (!waConfigured()) return 'not_configured';
   if ((await consoleSeats(admin, [profileId])).has(profileId)) return 'console';
   const { data: p } = await admin.from('profiles').select('phone, full_name, full_name_ar, wa_last_inbound_at').eq('id', profileId).maybeSingle();
@@ -444,7 +457,7 @@ async function lateOnWhatsApp(admin: SupabaseClient, profileId: string, items: L
       const tap = items.length === 1 ? `lt:${items[0].taskId}` : `lm:${await pend(admin, profileId, { late_ids: items.map((x) => x.taskId) })}`;
       return (await waTemplate(p.phone as string, ACTION_TEMPLATE(), ar ? 'ar' : 'en', [name, company ? `${company} · ${what}` : what], tap)) ? 'sent' : 'error';
     }
-    if (items.length === 1) return await lateCardWa(admin, profileId, items[0].taskId, items[0].title, items[0].text, ar, items[0].self);
+    if (items.length === 1) return await lateCardWa(admin, profileId, items[0].taskId, items[0].title, items[0].text, ar, items[0].self, snooze);
     const rows = items.slice(0, 10).map((x) => ({ id: `lt:${x.taskId}`, title: shortTitle({ title: x.title }, 24), description: `${ar ? 'فات موعدها' : 'Due'} ${dueText(x.dueAt, ar)}`.slice(0, 72) }));
     const more = items.length > 10 ? (ar ? `\nوفيه ${arTasks(items.length - 10)} ثانية بالتطبيق` : `\n${items.length - 10} more in the app`) : '';
     const ask = ar ? 'اختر وحدة وقل لي: خلصت، تبي وقت، ولا تحتاج مساعدة' : 'Pick one and tell me: done, need time, or need help';

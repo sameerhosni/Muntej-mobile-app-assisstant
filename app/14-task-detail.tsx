@@ -42,6 +42,7 @@ import { NS } from '@/features/task-detail/strings';
 import { DetailAnswer, useAnswersOn, type What as AnswerWhat } from '@/features/task-detail/DetailAnswer';
 import { WhenFinished } from '@/features/task-detail/WhenFinished';
 import { TaskDoneNote } from '@/features/done-evidence/DoneNote';
+import { TaskLadder } from '@/features/escalation/TaskLadder';
 
 type CheckKey = 'owner' | 'due' | 'doneDef' | 'budget';
 type SubVM = { id: string; name: string; who: string; done: boolean };
@@ -325,6 +326,8 @@ export default function TaskDetailScreen() {
           {live && d && <FromToRow task={d} me={me.data} team={team.data ?? []} />}
           {/* when it's finished: I review it / closes by itself (Nouran, 11 Nov) */}
           {live && d && <WhenFinished task={d} me={me.data ?? undefined} team={team.data ?? []} />}
+          {/* the late-work ladder: the doer's «🔕 ذكّرني بعدين», the level and snoozes for the giver, a card waiting on me (3.00b) */}
+          {live && d && <TaskLadder task={d} meId={me.data?.id} team={team.data ?? []} />}
           {/* «✓ يبان إنها خلصت»: a later message shows it finished; close it or keep it (owner, 4 Dec 2026) */}
           {live && d && <TaskDoneNote taskId={d.id} status={d.status} ownerId={d.owner_id} proofNeeded={!!(d as { proof_required?: string | null }).proof_required && (d as { proof_required?: string | null }).proof_required !== 'none'} />}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>

@@ -38,7 +38,7 @@ import {
 } from '../_shared/wa.ts';
 import { hhmm, waCardLines } from '../_shared/meetings.ts';
 import { planForNewOwner } from '../_shared/owner-answer.ts';
-import { choicesOnFor, needsYouList, waitingLine, foundItemIds, lateTeamLines, MAX_LIST, needsYouCards, parsePick, sendCards, toolButtons, toolCardsFor, toolListButtons, toolListIntro, toolListRows, waProfileFor, whenText, shortTitle, type Pick, type WaCard } from '../_shared/wa-actions.ts';
+import { choicesOnFor, needsYouList, waitingLine, foundItemIds, lateTeamLines, MAX_LIST, needsYouCards, parsePick, sendCards, toolButtons, toolCardsFor, toolListButtons, toolListIntro, toolListRows, waProfileFor, whenText, shortTitle, escalationCardsFor, type Pick, type WaCard } from '../_shared/wa-actions.ts';
 import { deliverPending } from '../_shared/notify.ts';
 import { dueText, lateCardWa, lateNowText } from '../_shared/late-now.ts';
 import { quickDates, readWhen } from '../_shared/when.ts';
@@ -425,6 +425,14 @@ async function whoseTap(m: WaMessage, people: { id: string; account_id: string }
     const { data } = await admin.from('done_evidence').select('profile_id, task:tasks(owner_id, assigner_id)').eq('id', a).maybeSingle();
     const t = (data?.task ?? null) as { owner_id: string | null; assigner_id: string | null } | null;
     related = [(data?.profile_id as string | undefined) ?? null, t?.owner_id ?? null, t?.assigner_id ?? null];
+  } else if ((verb === 'es' && b) || (verb === 'ec' && a)) {
+    // a late-task card (escalation matrix): the seat it went to
+    const { data } = await admin.from('decisions').select('manager_id').eq('id', verb === 'es' ? b : a).maybeSingle();
+    related = [data?.manager_id ?? null];
+  } else if (verb === 'sz' && b) {
+    // «🔕 ذكّرني بعدين» under a late reminder: the seat doing the task
+    const { data } = await admin.from('tasks').select('owner_id').eq('id', b).maybeSingle();
+    related = [data?.owner_id ?? null];
   } else if (verb === 'nd' && a) {
     // «📅 موعد جديد» under a late reminder: the seat doing the task (reviewer, 30 Nov, R162)
     const { data } = await admin.from('tasks').select('owner_id, assigner_id').eq('id', a).maybeSingle();
@@ -1421,6 +1429,10 @@ async function handle(m: WaMessage, dry = false) {
     // "✅ تمام" under a report: the tap itself keeps the 24 h window open
     if (verb === 'ack') return void (await say(ar ? 'تمام 👍 أنا ماسك الباقي. اسألني أي وقت عن مهامك أو فريقك.' : 'Great 👍 I’ve got the rest. Ask me anytime about your tasks or team.'));
     if (verb === 'd') return void (await decide(rest[0] as 'ok' | 'no' | 'mv', rest[1]));
+    // a late-task card (escalation matrix, backlog 3.00b): its answers, a list row opening one, and the doer's snooze
+    if (verb === 'es' && rest[0] && rest[1]) return void (await answerEscalation(rest[0], rest[1]));
+    if (verb === 'ec' && rest[0]) return void (await openEscalation(rest[0]));
+    if (verb === 'sz' && rest[0] && rest[1]) return void (await snoozeTap(rest[0], rest[1]));
     if (verb === 'r') return void (await review(rest[0] as 'ok' | 'back', rest[1]));
     // «💬 رد عليه» under a question / comment / call for help: the next message is the answer (N17)
     if (verb === 'cm' && rest[0]) {
@@ -1453,7 +1465,9 @@ async function handle(m: WaMessage, dry = false) {
         const seat = t.owner_id as string;
         const self = !t.assigner_id || t.assigner_id === seat;
         const w = lateNowText(t.due_at as string, self);
-        const sent = await lateCardWa(admin, seat, t.id as string, titleIn(t as never, lang), ar ? w.message_ar : w.message, ar, self);
+        // from the 2nd reminder: «🔕 ذكّرني بعدين» too (escalation matrix)
+        const snooze = !self && ((await admin.rpc('snooze_state_for', { p_task: t.id, p_profile: seat })).data as { allowed?: boolean } | null)?.allowed === true;
+        const sent = await lateCardWa(admin, seat, t.id as string, titleIn(t as never, lang), ar ? w.message_ar : w.message, ar, self, snooze);
         if (sent !== 'sent') await say(ar ? 'ما قدرت أفتحها هنا، افتحها من التطبيق.' : 'I could not open it here, open it in the app.');
         return;
       }
@@ -1818,6 +1832,79 @@ async function handle(m: WaMessage, dry = false) {
     } catch (e) {
       await say(ar ? `ما قدرت أجهّز التقرير 😕 ${String((e as Error).message ?? e).slice(0, 120)}` : `I couldn’t make the report 😕 ${String((e as Error).message ?? e).slice(0, 120)}`);
     }
+  }
+
+  /** a late-task card's answer (escalation matrix, backlog 3.00b), as the seat the card went to (R162): the same
+   *  answer_escalation the app calls, which re-reads the card and the task first (R133); the reply says what the server
+   *  really did (R1) */
+  async function answerEscalation(code: string, decisionId: string) {
+    const CHOICE: Record<string, string> = { mt: 'more_time', mv: 'move', up: 'escalate', me: 'mine', ak: 'ask' };
+    const choice = CHOICE[code];
+    if (!choice) return void (await say(ar ? 'ما فهمت هالزر 🤔' : 'I didn’t get that button 🤔'));
+    const seats = (people ?? [me]).map((p) => p.id);
+    const { data: d } = await admin.from('decisions').select('id, manager_id').eq('id', decisionId).maybeSingle();
+    if (!d || !seats.includes(d.manager_id as string)) return void (await say(ar ? 'ما لقيت هالبطاقة عندك 🤔' : 'I couldn’t find that card for you 🤔'));
+    const { data, error } = await admin.rpc('answer_escalation_as', { p_actor: d.manager_id, p_decision: decisionId, p_choice: choice });
+    if (error) {
+      console.error('whatsapp escalation', error.message);
+      return void (await say(ar ? 'ما قدرت أحفظها الحين 😕 جرّب من منتج ← يحتاجك' : 'I couldn’t save it right now 😕 Try in Muntej → Needs you'));
+    }
+    const r = (data ?? {}) as { result?: string; due_at?: string; to?: string | null; at?: string };
+    // Level 2 already went: to whom and when, from task_escalations; nothing changed (R1)
+    if (r.result === 'already_up')
+      return void (await say(ar ? `سبق وبلّغت ${r.to} ${r.at ? whenText(r.at, ar) : ''}، ما تغيّر شي`.replace(/\s+،/, '،') : `I already told ${r.to}${r.at ? ` (${whenText(r.at, ar)})` : ''}; nothing changed`));
+    const when = r.due_at ? whenText(r.due_at, ar) : '';
+    let name = '';
+    if (r.result === 'moved' && r.to) {
+      const { data: p } = await admin.from('profiles').select('full_name, full_name_ar').eq('id', r.to).maybeSingle();
+      name = p ? (((ar && p.full_name_ar) || p.full_name) as string).split(' ')[0] : '';
+    }
+    const lines: Record<string, [string, string]> = {
+      more_time: [`تم ⏳ عطيته وقت لين ${when}، وبلّغته وحرّكت تذكيراته`, `Done ⏳ Gave them until ${when}; they’re told and their reminders moved`],
+      moved: [`تم 🔁 صارت عند ${name}، وموعدها ${when}. بلّغتهم`, `Done 🔁 It’s with ${name} now, due ${when}. They’re told`],
+      escalate: [r.to ? `تمام ⬆️ أبلّغ ${r.to} الحين` : 'ما فيه أحد فوقه أبلّغه 🤔 تقدر تعطيه وقت أو تنقلها', r.to ? `OK ⬆️ Telling ${r.to} now` : 'There’s nobody above to tell 🤔 You can give more time or move it'],
+      mine: ['تمام ✋ صارت عندك، وما أصعّدها للمستوى اللي بعده', 'OK ✋ It’s yours to follow; it won’t go a level up'],
+      asked: ['تم 💬 أرسلت له سؤالك باسمك', 'Done 💬 I asked them in your name'],
+      closed: ['هذي خلصت أو انقفلت 👌 ما يحتاج شي', 'That one is done or closed 👌 nothing to do'],
+      stale: ['تغيّرت من بعدها (موعد جديد أو شخص ثاني)، فما سويت شي', 'It changed since (a new date or another person), so I did nothing'],
+      already: ['سبق وانحسمت ✓', 'Already decided ✓'],
+      same: ['هي أصلاً عنده 👌', 'It’s already with them 👌'],
+      not_allowed: ['ما تقدر تعطيها له 🤔 افتحها من منتج وعطها لغيره', 'You can’t give it to them 🤔 Open it in Muntej and pick someone else'],
+    };
+    const line = lines[r.result ?? ''];
+    await say(line ? (ar ? line[0] : line[1]) : ar ? 'ما قدرت أحفظها الحين 😕' : 'I couldn’t save it right now 😕');
+  }
+
+  /** a row of the grouped late-task list: that card with its buttons (R121) */
+  async function openEscalation(decisionId: string) {
+    const seats = (people ?? [me]).map((p) => p.id);
+    const [c] = await escalationCardsFor(admin, [decisionId], seats, ar);
+    if (!c) return void (await say(ar ? 'هذي انحسمت أو خلصت ✓' : 'That one is decided or done ✓'));
+    await waButtons(from, c.body, c.buttons);
+  }
+
+  /** «🔕 ذكّرني بعدين» (2 hours / the next working morning 8:00), as the seat doing the task; the escalation keeps its
+   *  days, and the reply says so (owner, 2 Dec 2026: a snooze never stops it) */
+  async function snoozeTap(code: string, taskId: string) {
+    const seats = (people ?? [me]).map((p) => p.id);
+    const { data: t } = await admin.from('tasks').select('owner_id').eq('id', taskId).maybeSingle();
+    if (!t || !seats.includes(t.owner_id as string)) return void (await say(ar ? 'ما لقيت هالمهمة عندك 🤔' : 'I couldn’t find that task for you 🤔'));
+    const { data, error } = await admin.rpc('snooze_task_as', { p_actor: t.owner_id, p_task: taskId, p_choice: code === 'tm' ? 'tomorrow' : '2h' });
+    if (error) {
+      console.error('whatsapp snooze', error.message);
+      return void (await say(ar ? 'ما قدرت أأجّلها الحين 😕' : 'I couldn’t snooze it right now 😕'));
+    }
+    const r = (data ?? {}) as { result?: string; until?: string; left?: number };
+    if (r.result === 'snoozed')
+      return void (await say(
+        ar
+          ? `تمام 🔕 أذكّرك ${whenText(r.until!, ar)}.${r.left ? ` باقي لك تأجيل واحد اليوم.` : ' هذا آخر تأجيل اليوم.'}\nوالتصعيد يمشي بموعده، تأجيل التذكير ما يوقفه.`
+          : `OK 🔕 I’ll remind you ${whenText(r.until!, ar)}.${r.left ? ' One more snooze left today.' : ' That was the last snooze today.'}\nThe escalation keeps its days; a snooze doesn’t stop it.`,
+      ));
+    if (r.result === 'limit')
+      return void (await say(ar ? 'أجّلتها مرتين اليوم، هذا الحد 🙏 تبي وقت أطول؟ اضغط «⏳ أبي وقت» ويقرر اللي عطاك' : 'You snoozed it twice today, that’s the limit 🙏 Need longer? Tap «⏳ Need time» and whoever gave it decides'));
+    if (r.result === 'closed') return void (await say(ar ? 'هذي خلصت أو انقفلت 👌' : 'That one is done or closed 👌'));
+    await say(ar ? '«ذكّرني بعدين» يطلع من التذكير الثاني، وهالمهمة لسه ما وصلته' : '"Remind me later" comes from the 2nd reminder; this task isn’t there yet');
   }
 
   /** a decision, exactly like the Decisions screen (useResolveDecision): optional move, resolve, new date, log */

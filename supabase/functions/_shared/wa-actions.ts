@@ -7,6 +7,7 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { titleIn } from './task-text.ts';
 import { namedIn } from './owner-answer.ts';
 import { rtl, waButtons, waText, type WaButton, type WaRow } from './wa.ts';
+import { arWorkDays, enWorkDays } from './escalation.ts';
 
 export type WaCard = {
   kind: 'decision' | 'review' | 'question' | 'comment' | 'cancel' | 'tool' | 'mine' | 'owner' | 'evidence';
@@ -24,6 +25,9 @@ export type WaCard = {
   who?: string | null;
   at?: string | null;
   due?: string | null;
+  /** a late-task card: its decision, its task's name and one line about it (a row of the WhatsApp list) */
+  decisionId?: string;
+  taskTitle?: string | null;
 };
 
 /** "اليوم 4:02م" / "أمس" / "الأحد 8 نوفمبر": short, Riyadh time (owner, 10 Nov: the full date on every line was noise) */
@@ -111,7 +115,7 @@ export async function needsYouCards(admin: SupabaseClient, meId: string, ar: boo
   const [{ data: decisions }, { data: reviewRows }, { data: items }, { data: mine }] = await Promise.all([
     admin
       .from('decisions')
-      .select('id, type, task_id, requested_by, title, title_ar, recommendation, recommendation_ar, details, task:tasks(title, owner_id)')
+      .select('id, type, task_id, requested_by, title, title_ar, recommendation, recommendation_ar, recommendation_reason, details, task:tasks(title, owner_id)')
       .eq('manager_id', meId)
       .eq('status', 'pending')
       .order('created_at')
@@ -149,6 +153,11 @@ export async function needsYouCards(admin: SupabaseClient, meId: string, ar: boo
   for (const d of decisions ?? []) {
     const det = (d.details ?? {}) as Record<string, unknown>;
     const sug = typeof det.suggested_owner_id === 'string' ? person.get(det.suggested_owner_id) : undefined;
+    // a late-task card (escalation matrix, backlog 3.00b): its own buttons, the same as the app's
+    if (det.escalation) {
+      cards.push(escalationCard(d as unknown as EscDecision, sug, ar));
+      continue;
+    }
     const rec = ((ar && d.recommendation_ar) || d.recommendation) as string | null;
     const reason = typeof det.reason === 'string' && det.reason ? det.reason : null;
     cards.push({
@@ -639,4 +648,76 @@ export async function sendCards(phone: string, ar: boolean, cards: WaCard[], max
   for (const c of cards.slice(0, max)) await waButtons(phone, c.body, c.buttons);
   if (cards.length > max)
     await waText(phone, rtl(ar, ar ? `و${cards.length - max} غيرها في منتج، أو قل «وش يحتاجني» وأرسلها لك 👌` : `+${cards.length - max} more in Muntej, or say "what needs me" and I'll send them 👌`));
+}
+
+// ─── late-task cards (escalation matrix, backlog 3.00b) ─────────────────────────
+type EscDecision = {
+  id: string;
+  task_id: string | null;
+  title: string;
+  title_ar: string | null;
+  recommendation: string | null;
+  recommendation_ar: string | null;
+  recommendation_reason?: string | null;
+  details: Record<string, unknown> | null;
+  task?: { title: string; translations?: unknown } | null;
+};
+
+/** one late-task card: Level 1 (the giver) ⏳ عطه يومين · 🔁 لـ<name> · ⬆️ صعّدها الحين; Level 2 / 3 ✋ أتابعها أنا ·
+ *  💬 اسأله عني · 🔁 لـ<name>. Each button its own id (R123); a tap re-reads the card and the task (R133) */
+export function escalationCard(d: EscDecision, sug: { full_name: string; full_name_ar: string | null } | undefined, ar: boolean): WaCard {
+  const det = (d.details ?? {}) as Record<string, unknown>;
+  const esc = (det.escalation ?? {}) as { level?: number; next_ar?: string | null; next_en?: string | null };
+  const level = Number(esc.level ?? 1);
+  const rec = ((ar && d.recommendation_ar) || d.recommendation) as string | null;
+  const sugName = sug ? ((ar && sug.full_name_ar) || sug.full_name).split(' ')[0] : null;
+  const move = sugName && d.task_id ? [{ id: `es:mv:${d.id}`, title: clip(`🔁 ${ar ? 'لـ' : 'To '}${sugName}`, 20) }] : [];
+  const buttons: WaButton[] =
+    level === 1
+      ? [
+          { id: `es:mt:${d.id}`, title: ar ? '⏳ عطه يومين' : '⏳ Give 2 days' },
+          ...move,
+          { id: `es:up:${d.id}`, title: clip(esc.next_ar && ar ? `⬆️ بلّغ ${esc.next_ar}` : esc.next_en && !ar ? `⬆️ Tell ${esc.next_en}` : ar ? '⬆️ صعّدها الحين' : '⬆️ Escalate now', 20) },
+        ]
+      : [{ id: `es:me:${d.id}`, title: ar ? '✋ أتابعها أنا' : "✋ I'll follow up" }, { id: `es:ak:${d.id}`, title: ar ? '💬 اسأله عني' : '💬 Ask for me' }, ...move];
+  // (R123: never two buttons with one id)
+  const unique = buttons.filter((b, i, all) => all.findIndex((x) => x.id === b.id) === i);
+  const days = Number(det.overdue ?? 0);
+  return {
+    kind: 'decision',
+    taskId: d.task_id,
+    decisionId: d.id,
+    taskTitle: d.task ? titleIn(d.task as never, ar ? 'ar' : 'en') : null,
+    line: days ? (ar ? `متأخرة ${arWorkDays(days)}` : `${enWorkDays(days)} late`) : '',
+    title: (ar && d.title_ar) || d.title,
+    body: rtl(
+      ar,
+      [
+        `${level === 1 ? '⏰ ' : ''}*${(ar && d.title_ar) || d.title}*`,
+        // what the reminders did, in the reader's language (built from the data by the runner, R160)
+        ...(ar ? (typeof det.reason_ar === 'string' && det.reason_ar ? [det.reason_ar] : []) : d.recommendation_reason ? [d.recommendation_reason] : []),
+        ...(rec ? [`💡 ${ar ? 'اقتراحي' : 'My suggestion'}: ${rec}`] : []),
+      ].join('\n'),
+    ),
+    buttons: unique,
+  };
+}
+
+/** the late-task cards with these ids still waiting on one of `seats` (an alert names them in its key — R116) */
+export async function escalationCardsFor(admin: SupabaseClient, ids: string[], seats: string[], ar: boolean): Promise<WaCard[]> {
+  if (!ids.length) return [];
+  const { data } = await admin
+    .from('decisions')
+    .select('id, task_id, title, title_ar, recommendation, recommendation_ar, recommendation_reason, details, task:tasks(title, translations)')
+    .in('id', ids)
+    .in('manager_id', seats)
+    .eq('status', 'pending');
+  const rows = (data ?? []) as unknown as EscDecision[];
+  const sugIds = [...new Set(rows.map((d) => (d.details as Record<string, unknown> | null)?.suggested_owner_id).filter((x): x is string => typeof x === 'string'))];
+  const { data: ppl } = sugIds.length ? await admin.from('profiles').select('id, full_name, full_name_ar').in('id', sugIds) : { data: [] };
+  const person = new Map(((ppl ?? []) as P[]).map((p) => [p.id, p]));
+  return ids
+    .map((id) => rows.find((d) => d.id === id))
+    .filter((d): d is EscDecision => !!d)
+    .map((d) => escalationCard(d, person.get(String((d.details as Record<string, unknown> | null)?.suggested_owner_id ?? '')), ar));
 }

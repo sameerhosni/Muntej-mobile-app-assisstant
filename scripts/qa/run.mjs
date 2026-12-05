@@ -28,6 +28,7 @@ import { taskCases } from './task-cases.mjs';
 import { dateCases } from './date-cases.mjs';
 import { activityCases } from './activity-cases.mjs';
 import { lateCases } from './late-cases.mjs';
+import { escalationCases } from './escalation-cases.mjs';
 import { chatCases } from './chat-cases.mjs';
 import { ownerCases } from './owner-cases.mjs';
 import { calendarCases } from './calendar-cases.mjs';
@@ -1966,6 +1967,8 @@ if (JWT && (want('server') || want('cases') || want('tasks'))) {
   await taskCases({ check, expect, fn, sql, jwt: JWT, jwtFor, rpc, insert, get, ids: { QA_ACCOUNT, QA_BOSS } });
   await dateCases({ check, expect, fn, sql, jwt: JWT, jwtFor, rpc, ids: { QA_ACCOUNT, QA_BOSS, QA_PHONE } });
   await lateCases({ check, expect, fn, sql, ids: { QA_ACCOUNT, QA_BOSS } });
+  // the escalation matrix + snooze (backlog 3.00b): judged at a moment made from now, the same at any hour
+  await escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids: { QA_ACCOUNT, QA_BOSS } });
   await chatCases({ check, expect, fn, sql, rpc, jwt: JWT, ids: { QA_ACCOUNT, QA_BOSS, QA_PHONE } });
   await ownerCases({ check, expect, fn, sql, jwt: JWT, ids: { QA_BOSS } });
   await calendarCases({ check, expect, fn, sql, jwt: JWT, ids: { QA_ACCOUNT, QA_BOSS, QA_PHONE } });

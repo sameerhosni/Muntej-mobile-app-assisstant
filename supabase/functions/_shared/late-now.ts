@@ -8,7 +8,7 @@
 // Only tasks that went late in the last LOOKBACK minutes: turning this on never sends a burst for old late work.
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { companyTags, consoleSeats } from './push.ts';
-import { inWindow, pend, rtl, waButtons, waConfigured } from './wa.ts';
+import { inWindow, pend, rtl, waButtons, waConfigured, waList, type WaRow } from './wa.ts';
 
 export const LOOKBACK_MIN = 30;
 const ACTIVE = ['assigned', 'in_progress', 'blocked', 'returned'];
@@ -41,7 +41,7 @@ export function lateNowText(dueAt: string, self: boolean, now = Date.now()) {
 }
 
 /** a late task's WhatsApp card (title, when it was due, 3 buttons), for the reminder and for a tap on «lt:<task>» */
-export async function lateCardWa(admin: SupabaseClient, profileId: string, taskId: string, title: string, text: string, ar: boolean, self: boolean): Promise<string> {
+export async function lateCardWa(admin: SupabaseClient, profileId: string, taskId: string, title: string, text: string, ar: boolean, self: boolean, snooze = false): Promise<string> {
   if (!waConfigured()) return 'not_configured';
   // the super admin's console seat: never WhatsApp (as notify.ts and sendPush)
   if ((await consoleSeats(admin, [profileId])).has(profileId)) return 'console';
@@ -50,6 +50,12 @@ export async function lateCardWa(admin: SupabaseClient, profileId: string, taskI
   if (!inWindow(p.wa_last_inbound_at as string | null)) return 'outside_window';
   // «T2 · …» when the login has two companies (R95)
   const company = (await companyTags(admin, [profileId])).get(profileId) ?? '';
+  // from the 2nd reminder (escalation matrix, owner 2 Dec 2026): the same three answers + «🔕 ذكّرني بعدين» as two rows
+  // (2 hours / the next working morning 8:00). WhatsApp allows 3 buttons, so it's one list; every row its own id (R123)
+  if (snooze && !self) {
+    const rows = snoozeRows(taskId, ar);
+    return (await waList(p.phone as string, rtl(ar, `${company ? `*${company}*\n` : ''}*⏰ ${title}*\n${text}`), ar ? 'اختر' : 'Choose', rows)) ? 'sent' : 'error';
+  }
   const buttons = self
     ? [
         { id: `h:done:${taskId}`, title: ar ? '✅ خلصت' : '✅ Done' },
@@ -62,6 +68,30 @@ export async function lateCardWa(admin: SupabaseClient, profileId: string, taskI
         { id: `h:blocked:${taskId}`, title: ar ? '🆘 أبي مساعدة' : '🆘 Need help' },
       ];
   return (await waButtons(p.phone as string, rtl(ar, `${company ? `*${company}*\n` : ''}*⏰ ${title}*\n${text}`), buttons)) ? 'sent' : 'error';
+}
+
+/** «بكرة 8:00» when the next working morning is tomorrow, else its day («الأحد 8:00»: Thursday → Sunday) */
+export function morningLabel(ar: boolean, now = Date.now()) {
+  const R = 3 * 3_600_000;
+  const day = (ms: number) => new Date(ms + R).toISOString().slice(0, 10);
+  const l = new Date(now + R);
+  l.setUTCHours(8, 0, 0, 0);
+  let m = l.getTime() - R + 86_400_000;
+  while ([5, 6].includes(new Date(m + R).getUTCDay())) m += 86_400_000;
+  if (day(m) === day(now + 86_400_000)) return ar ? 'بكرة 8:00' : 'tomorrow 8:00';
+  return `${new Date(m).toLocaleDateString(ar ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB', { timeZone: 'Asia/Riyadh', weekday: 'long' })} 8:00`;
+}
+
+/** a late reminder's five answers as list rows: done · need time · need help · 🔕 2 hours · 🔕 the next morning */
+export function snoozeRows(taskId: string, ar: boolean): WaRow[] {
+  const rows: WaRow[] = [
+    { id: `h:done:${taskId}`, title: ar ? '✅ خلصت' : '✅ Done' },
+    { id: `h:need_time:${taskId}`, title: ar ? '⏳ أبي وقت' : '⏳ Need time', description: ar ? 'تطلب موعد جديد من اللي عطاك' : 'Ask whoever gave it for a new date' },
+    { id: `h:blocked:${taskId}`, title: ar ? '🆘 أبي مساعدة' : '🆘 Need help' },
+    { id: `sz:2h:${taskId}`, title: ar ? '🔕 ذكّرني بعد ساعتين' : '🔕 Remind me in 2 h', description: ar ? 'التصعيد يمشي بموعده' : 'Escalation keeps its days' },
+    { id: `sz:tm:${taskId}`, title: ar ? `🔕 ذكّرني ${morningLabel(true)}` : `🔕 ${morningLabel(false).replace(/^t/, 'T')}`, description: ar ? 'التصعيد يمشي بموعده' : 'Escalation keeps its days' },
+  ];
+  return rows.filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i);
 }
 
 /** the giver's line about this late task, while it hasn't gone out: what really happened to the reminder. `release` sends

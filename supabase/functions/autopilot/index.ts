@@ -15,6 +15,7 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { getCaller, HttpError, json, serve } from '../_shared/http.ts';
 import { adminClient } from '../_shared/push.ts';
 import { deliverPending } from '../_shared/notify.ts';
+import { escalationOn, nextUpName, settingsFor, whenNext, workingMornings } from '../_shared/escalation.ts';
 
 type Rule = 'chase_late' | 'help_blocked' | 'rebalance' | 'find_owner' | 'auto_approve';
 type Person = {
@@ -255,6 +256,11 @@ async function run(admin: SupabaseClient, dry: boolean) {
     .eq('done', false)
     .in('task_id', tasks.map((t) => t.id).slice(0, 500));
   const openSteps = (stepRows ?? []) as { id: string; task_id: string; title: string; owner_id: string | null; due_at: string | null; position: number }[];
+  // «🔕 ذكّرني بعدين» (escalation matrix): a snooze's own reminder stands in for the next morning one
+  const ladderOn = new Map<string, boolean>();
+  const { data: snz } = await admin.from('task_snoozes').select('task_id, until').gte('until', new Date(now - DAY).toISOString());
+  const snoozedUntil = new Map<string, number>();
+  for (const s of (snz ?? []) as { task_id: string; until: string }[]) snoozedUntil.set(s.task_id, Math.max(snoozedUntil.get(s.task_id) ?? 0, Date.parse(s.until)));
 
   // ── 1. chase late work ──
   for (const t of tasks) {
@@ -283,6 +289,10 @@ async function run(admin: SupabaseClient, dry: boolean) {
     }
     const manager = managerOf(owner.id, t.assigner_id);
     if (!on(manager?.id, 'chase_late')) continue;
+    // the escalation matrix (backlog 3.00b, testers first): the reminders name who hears it next, the snooze holds the
+    // next reminder, and the giver's card / the doer's manager come from the ladder (_shared/escalation.ts), not here
+    const ladder = await escalationOn(admin, t.assigner_id, ladderOn);
+    if (ladder && (snoozedUntil.get(t.id) ?? 0) >= now - 12 * HOUR) continue;
     // at most 2 reminders, then the manager decides (quiet Saree3); the first one only right away for high / urgent work
     const limit = Math.min(2, prefs(manager?.id).chase_reminders);
     // (the due-time reminder already went: the next one waits for the morning, high priority too)
@@ -299,6 +309,15 @@ async function run(admin: SupabaseClient, dry: boolean) {
       // first reminder · the ones in between · the last one (says the manager decides next)
       const tone = n === limit && limit > 1 ? 2 : n === 1 ? 0 : 1;
       const txt = chaseText(tone, t.title, t.due_at, first(manager), first(manager, true));
+      if (ladder && !dry) {
+        // «لو ما رديت، بعد يومين أبلّغ سعد»: the person Level 2 goes to, and when (the company's days, Fri/Sat not counted)
+        const next = await nextUpName(admin, t.id);
+        const l2 = (await settingsFor(admin, [owner.account_id])).get(owner.account_id)?.l2 ?? 3;
+        const left = l2 - workingMornings(due, now);
+        const lead = n === 1 ? chaseText(0, t.title, t.due_at, '', '') : chaseText(1, t.title, t.due_at, '', '');
+        txt.message = next ? `${lead.message}. If I don't hear back, I'll tell ${next.en} ${whenNext(left, false)}` : lead.message;
+        txt.message_ar = next ? `${lead.message_ar}. لو ما رديت، ${whenNext(left, true)} أبلّغ ${next.ar}` : lead.message_ar;
+      }
       // the next open step makes the ask concrete
       const next = openSteps.filter((s) => s.task_id === t.id).sort((a, b) => a.position - b.position)[0];
       if (next) {
@@ -310,9 +329,9 @@ async function run(admin: SupabaseClient, dry: boolean) {
       actions.push({ kind: 'chase', key: `${base}:${n}`, detail: `${first(owner)} · ${t.title} (${n}/${limit})` });
       continue;
     }
-    // all reminders sent, no answer → one decision for the manager
+    // all reminders sent, no answer → one decision for the manager (with the ladder on: Level 1 to the giver instead)
     const dkey = `chase_decision:${t.id}:${t.due_at}`;
-    if (marks.has(dkey) || decided.has(t.id) || !manager) continue;
+    if (ladder || marks.has(dkey) || decided.has(t.id) || !manager) continue;
     const hours = t.estimate_hours != null ? Number(t.estimate_hours) : DEFAULT_TASK_HOURS;
     const helper = freest(manager, owner.id, hours);
     const overdueDays = Math.max(1, workingDaysSince(due, now));

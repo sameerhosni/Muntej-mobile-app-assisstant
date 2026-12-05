@@ -23,6 +23,9 @@ export type FeatureEvent = { feature_key: string; state: FeatureState; later_cou
 
 /** where "Show me" takes you, and which spotlight lights up there (none = Saree3 shows it himself) */
 export const FEATURE_PLACES: Record<string, { href?: Href; spot?: string }> = {
+  // escalation matrix + snooze (backlog 3.00b): the ladder box on a late task's page (LaunchCard opens one you gave or
+  // do); with no late task, the late list
+  escalation: { href: '/38-tasks?filter=late' as Href, spot: 'task.escalation' },
   // «✓ يبان إنها خلصت» (4 Dec 2026): the notes wait in «يحتاجك»; the task page has it too (task.doneNote)
   done_evidence: { href: '/04-decisions', spot: 'needs.evidence' },
   new_chat: { href: { pathname: '/02-capture', params: { mode: 'text' } } as Href, spot: 'chat.new' },

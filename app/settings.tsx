@@ -49,6 +49,7 @@ import { NS as ALERTS_NS } from '@/features/alerts/strings';
 import { ReachMe } from '@/features/alerts/ReachMe';
 import { useAiConsent } from '@/features/ai-consent/api';
 import { AiSettingCard } from '@/features/ai-consent/AiDisclosure';
+import { EscalationSettings } from '@/features/escalation/EscalationSettings';
 
 export default function SettingsScreen() {
   const { t } = useTranslation();
@@ -208,6 +209,9 @@ export default function SettingsScreen() {
 
       {/* which account you're in; switch when you have more than one (super admin: all) */}
       <AccountSwitcher />
+
+      {/* the company admin: when late work reaches the doer's manager and the next level (escalation matrix, 3.00b) */}
+      {isAdmin && <EscalationSettings />}
 
       {/* super admin: everything not finished yet (docs/BACKLOG.md) */}
       {realRole === 'super_admin' && (
