@@ -165,7 +165,13 @@ const sameMs = (a: string | null | undefined, b: string | null | undefined) => !
 async function sweep(admin: SupabaseClient, now: number) {
   const since = new Date(now - 2 * DAY).toISOString();
   const stale = new Date(Date.now() - 5 * 60_000).toISOString();
-  await admin.from('task_escalations').delete().is('decision_id', null).lt('created_at', stale).gte('created_at', since);
+  const { data: loose } = await admin.from('task_escalations').select('id').is('decision_id', null).lt('created_at', stale).gte('created_at', since).limit(200);
+  for (const e of (loose ?? []) as { id: string }[]) {
+    // a card made for this claim whose link-back failed: attach it, never a second card
+    const { data: made } = await admin.from('decisions').select('id').filter('details->escalation->>escalation_id', 'eq', e.id).limit(1).maybeSingle();
+    if (made) await admin.from('task_escalations').update({ decision_id: made.id }).eq('id', e.id);
+    else await admin.from('task_escalations').delete().eq('id', e.id).is('decision_id', null);
+  }
   const { data: rows } = await admin
     .from('task_escalations')
     .select('to_id, decision_id, owner_id, task_id, decision:decisions!inner(id, status, title, title_ar, recommendation, recommendation_ar, recommendation_reason, details)')
@@ -331,7 +337,10 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
     if (!level) continue;
 
     // never someone who is the doer under another seat (R34)
-    const to = (level === 1 ? [giver.id] : await targets(admin, t.id, level)).filter((x) => !sameLogin(x, t.owner_id));
+    const raw = level === 1 ? [giver.id] : await targets(admin, t.id, level);
+    // their logins first, so the same-login check sees them
+    await loadPeople(raw);
+    const to = raw.filter((x) => !sameLogin(x, t.owner_id));
     if (!to.length) {
       // nobody above, no contact, no other admin: said once in the log (R72), never a guess
       const { error: once } = await admin.from('autopilot_marks').insert({ key: `esc_none:${t.id}:${t.due_at}:${level}`, task_id: t.id, profile_id: t.owner_id });
@@ -347,7 +356,6 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
         });
       continue;
     }
-    await loadPeople(to);
     const doerEn = first(doer, false);
     const doerAr = first(doer, true);
     const giverEn = first(giver, false);
@@ -462,7 +470,10 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
       const told = [...new Set(others)].filter((x) => x && !to.some((y) => sameLogin(x, y)));
       // whoever tapped «⬆️ صعّدها الحين» knows already: no line for his own tap, but he hears «خلّص ✓» later (R34)
       const quiet = reason === 'escalate_now' ? tapper.get(t.id) : undefined;
-      await admin.from('task_escalations').update({ decision_id: dec.id, told_ids: told }).eq('id', escId);
+      // the claim must point at its card, or sweep() would give the step back and a second card would go (R76)
+      let linked = false;
+      for (let i = 0; i < 3 && !linked; i++) linked = !(await admin.from('task_escalations').update({ decision_id: dec.id, told_ids: told }).eq('id', escId)).error;
+      if (!linked) console.error('escalation claim link', escId, dec.id);
       const nameEn = first(target, false);
       const nameAr = first(target, true);
       for (const pid of told) {

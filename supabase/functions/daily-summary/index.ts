@@ -18,6 +18,7 @@ import { loadPrefs, type Prefs } from '../_shared/notify.ts';
 import { inWindow, REPORT_TEMPLATE, rtl, waButtons, waConfigured, waTemplate } from '../_shared/wa.ts';
 import { needsYouCards, needsYouList, waProfileFor } from '../_shared/wa-actions.ts';
 import { escalationDecisionIds } from '../_shared/escalation.ts';
+import { arTasks } from '../_shared/late-now.ts';
 import { phCapture } from '../_shared/posthog.ts';
 
 type Lang = 'en' | 'ar';
@@ -697,7 +698,7 @@ async function sendOne(
         key: 'escalation',
         title:
           lang === 'ar'
-            ? n === 1 ? '⬆️ مهمة متأخرة تنتظر قرارك' : n === 2 ? '⬆️ مهمتين متأخرة تنتظر قرارك' : `⬆️ ${num(n, lang)} مهام متأخرة تنتظر قرارك`
+            ? `⬆️ ${arTasks(n)} ${n === 2 ? 'متأخرتين تنتظر' : 'متأخرة تنتظر'} قرارك`
             : (lang as string) === 'hi'
               ? `⬆️ ${n} देर वाले काम आपके फ़ैसले के इंतज़ार में`
               : `⬆️ ${n} late task${n === 1 ? '' : 's'} wait for your call`,

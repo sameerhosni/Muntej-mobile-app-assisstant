@@ -40,7 +40,7 @@ import { hhmm, waCardLines } from '../_shared/meetings.ts';
 import { planForNewOwner } from '../_shared/owner-answer.ts';
 import { choicesOnFor, needsYouList, waitingLine, foundItemIds, lateTeamLines, MAX_LIST, needsYouCards, parsePick, sendCards, toolButtons, toolCardsFor, toolListButtons, toolListIntro, toolListRows, waProfileFor, whenText, shortTitle, escalationCardsFor, escalationListRows, type Pick, type WaCard } from '../_shared/wa-actions.ts';
 import { deliverPending } from '../_shared/notify.ts';
-import { dueText, lateCardWa, lateNowText } from '../_shared/late-now.ts';
+import { arTasks, dueText, lateCardWa, lateNowText } from '../_shared/late-now.ts';
 import { quickDates, readWhen } from '../_shared/when.ts';
 
 /** "what is it?" about the last thing Muntej sent (whole message; Arabic without \b, R112) */
@@ -1902,7 +1902,7 @@ async function handle(m: WaMessage, dry = false) {
     if (!cards.length) return void (await say(ar ? 'كلها انحسمت أو خلصت ✓' : 'All of them are decided or done ✓'));
     if (cards.length === 1) return void (await waButtons(from, cards[0].body, cards[0].buttons));
     const rows = await escalationListRows(admin, (pe?.profile_id as string | undefined) ?? me.id, cards, ar);
-    await waList(from, rtl(ar ? `⬆️ باقي ${cards.length} مهام متأخرة، اختر وحدة` : `⬆️ ${cards.length} more late tasks, pick one`), ar ? '📋 المهام' : '📋 Tasks', rows);
+    await waList(from, rtl(ar ? `⬆️ باقي ${arTasks(cards.length)} ${cards.length === 2 ? 'متأخرتين' : 'متأخرة'}، اختر وحدة` : `⬆️ ${cards.length} more late tasks, pick one`), ar ? '📋 المهام' : '📋 Tasks', rows);
   }
 
   /** a row of the grouped late-task list: that card with its buttons (R121) */
