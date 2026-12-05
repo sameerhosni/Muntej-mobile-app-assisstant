@@ -573,7 +573,7 @@ serve(async (req) => {
     /** one-tap fix(es) on a team brief row: "Move to Faisal", "+2 days" (Undo for 5 minutes) */
     apply_brief?: { source_id: string; items: BriefApplyItem[] };
     /** a tap on a meeting card (backlog 3.00f): send / times / retime / not_now / reschedule / cancel */
-    apply_meeting?: { meeting_id: string; op: string; starts_at?: string | null; confirmed?: boolean; redirect?: string | null; edit?: { remove?: unknown[]; add?: unknown[]; description?: unknown } };
+    apply_meeting?: { meeting_id: string; op: string; starts_at?: string | null; confirmed?: boolean; keep?: boolean; redirect?: string | null; edit?: { remove?: unknown[]; add?: unknown[]; description?: unknown } };
     /** Undo after "Do all" on a brief (one log per change) */
     undo_log_ids?: string[];
     lang?: string;
@@ -641,10 +641,14 @@ serve(async (req) => {
   //    «اربط تقويمك» (payload.connect_calendar). Testers first (R69).
   let connectCalendar = false;
   const meetingOn = !!message && !tapped && !body.setup && (await meetingsOn(adminClient(), profileId));
-  let calendarLinked = meetingOn && !!(await googleConnFor(adminClient(), profileId));
-  const meetingFollowUp = meetingOn ? await lastMeetingAsk(db, chatId) : null;
+  // meetings are app-only (owner, 5 Dec 2026, backlog 3.00o): on WhatsApp a meeting ask gets one line pointing to the
+  // app, no card, no row; nothing else on WhatsApp is read as a meeting (no edits, no «خلها …», no meeting action)
+  if (meetingOn && viaWhatsApp && isMeetingAsk(message))
+    return await saveMeetingTurn(db, profileId, chatId, message, { reply: meetingsInApp(/[؀-ۿ]/.test(message)), payload: null }, viaWhatsApp);
+  let calendarLinked = meetingOn && !viaWhatsApp && !!(await googleConnFor(adminClient(), profileId));
+  const meetingFollowUp = meetingOn && !viaWhatsApp ? await lastMeetingAsk(db, chatId) : null;
   // also a typed edit while a card waits («شيل علي», «ضيف sara@x.com»; owner, 5 Dec 2026)
-  if (meetingOn && (isMeetingAsk(message) || !!meetingFollowUp || MEETING_EDIT.test(message) || isMeetingRetime(message))) {
+  if (meetingOn && !viaWhatsApp && (isMeetingAsk(message) || !!meetingFollowUp || MEETING_EDIT.test(message) || isMeetingRetime(message))) {
     const turn = await runMeetingTurn(db, profileId, chatId, message, body.focus_task_id ?? null, viaWhatsApp, meetingFollowUp);
     if (turn === null) connectCalendar = isMeetingAsk(message);
     else if (turn !== 'pass') return turn;
@@ -2926,6 +2930,11 @@ function proposeRecurring(
 // (function declarations: the handler calls them before these lines, R137)
 
 /** the last line in this chat is the meeting's one question (who / which email / which one), under 30 minutes old */
+/** WhatsApp's one line about meetings (app-only since 5 Dec 2026, 3.00o) */
+function meetingsInApp(ar: boolean) {
+  return ar ? 'الاجتماعات من التطبيق: افتح منتج واطلبها من المحادثة 📅' : 'Meetings are in the app: open Muntej and ask in the chat 📅';
+}
+
 async function lastMeetingAsk(db: Caller['db'], chatId: string): Promise<Record<string, unknown> | null> {
   const { data } = await db.from('chat_messages').select('role, payload, created_at').eq('chat_id', chatId).order('created_at', { ascending: false }).limit(1).maybeSingle();
   const p = (data?.payload ?? null) as Record<string, unknown> | null;
@@ -2985,21 +2994,24 @@ async function meetingTap(
   db: Caller['db'],
   profileId: string,
   chatId: string,
-  raw: { meeting_id: string; op: string; starts_at?: string | null; confirmed?: boolean; redirect?: string | null; edit?: { remove?: unknown[]; add?: unknown[]; description?: unknown } },
+  raw: { meeting_id: string; op: string; starts_at?: string | null; confirmed?: boolean; keep?: boolean; redirect?: string | null; edit?: { remove?: unknown[]; add?: unknown[]; description?: unknown } },
   ar: boolean,
   viaWhatsApp: boolean,
 ): Promise<Response> {
-  const ops = ['send', 'times', 'retime', 'not_now', 'reschedule', 'cancel', 'edit', 'edit_ask', 'options'] as const;
+  const ops = ['send', 'times', 'retime', 'not_now', 'reschedule', 'cancel', 'edit', 'edit_ask', 'options', 'free'] as const;
   const op = ops.find((o) => o === raw?.op);
   if (!raw?.meeting_id || !UUID.test(raw.meeting_id) || !op) throw new HttpError(400, 'Nothing to do');
   const admin = adminClient();
   if (!(await meetingsOn(admin, profileId))) throw new HttpError(403, 'Not available yet');
+  // an older WhatsApp meeting button (meetings are app-only now, 3.00o): it changes nothing and says where (R133)
+  if (viaWhatsApp) return await saveMeetingTurn(db, profileId, chatId, null, { reply: meetingsInApp(ar), payload: null }, viaWhatsApp);
   const r = await applyMeeting(admin, {
     profileId,
     meetingId: raw.meeting_id,
     op,
     startsAt: typeof raw.starts_at === 'string' ? raw.starts_at : null,
     confirmed: raw.confirmed === true,
+    keep: raw.keep === true,
     // «عدّل»: names / emails to remove and add, and the description (strings only)
     edit:
       raw.edit && typeof raw.edit === 'object'

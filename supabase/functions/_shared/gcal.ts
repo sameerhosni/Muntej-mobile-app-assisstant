@@ -183,18 +183,29 @@ export const riyadhDate = (at: Date | number | string) => {
   return `${p.y}-${pad(p.m)}-${pad(p.d)}`;
 };
 
-const overlaps = (a0: number, a1: number, b: Busy) => a0 < Date.parse(b.end) && Date.parse(b.start) < a1;
+/** a meeting and a busy time overlap, keeping bufferMin free before and after the busy time */
+const overlaps = (a0: number, a1: number, b: Busy, bufferMin = 0) => a0 < Date.parse(b.end) + bufferMin * 60_000 && Date.parse(b.start) - bufferMin * 60_000 < a1;
 
-/** the person's own meetings that overlap this time */
-export function clashesAt(own: Busy[], start: string, end: string): Busy[] {
+/** the busy times that overlap this time (with a buffer around each, for meetings Muntej proposes) */
+export function clashesAt(own: Busy[], start: string, end: string, bufferMin = 0): Busy[] {
   const a0 = Date.parse(start);
   const a1 = Date.parse(end);
-  return own.filter((b) => overlaps(a0, a1, b));
+  return own.filter((b) => overlaps(a0, a1, b, bufferMin));
+}
+
+/** the free start nearest the asked one (owner, 5 Dec 2026, option A): the same day first (before or after, the later on
+ *  a tie), then the next working days; work days 09–17 Riyadh on the half hour, bufferMin around busy times */
+export function nearestFree(busy: Busy[], durationMin: number, asked: string, now = Date.now(), bufferMin = 0): string | null {
+  const day = riyadhDate(asked);
+  const a = Date.parse(asked);
+  const same = freeSlots(busy, durationMin, `${day}T00:00:00+03:00`, now, undefined, 16, bufferMin).filter((s) => riyadhDate(s) === day);
+  if (same.length) return same.sort((x, y) => Math.abs(Date.parse(x) - a) - Math.abs(Date.parse(y) - a) || Date.parse(y) - Date.parse(x))[0];
+  return freeSlots(busy, durationMin, new Date(Date.parse(`${day}T00:00:00+03:00`) + 86_400_000).toISOString(), now, undefined, 1, bufferMin)[0] ?? null;
 }
 
 /** three free times (work days 09–17 Riyadh, on the half hour) from the asked day on, when nobody whose calendar is
  *  seen is busy; never the asked time itself, never in the next 15 minutes */
-export function freeSlots(busy: Busy[], durationMin: number, from: string, now = Date.now(), skip?: string, count = 3): string[] {
+export function freeSlots(busy: Busy[], durationMin: number, from: string, now = Date.now(), skip?: string, count = 3, bufferMin = 0): string[] {
   const out: string[] = [];
   const dur = durationMin * 60_000;
   let day = riyadhDate(Math.max(Date.parse(from), now));
@@ -206,7 +217,7 @@ export function freeSlots(busy: Busy[], durationMin: number, from: string, now =
         if (s + dur > Date.parse(riyadhIso(day, DAY_END))) break;
         if (s < now + 15 * 60_000 || s < Date.parse(from) - 12 * 3_600_000) continue;
         if (skip && Math.abs(s - Date.parse(skip)) < 60_000) continue;
-        if (busy.some((b) => overlaps(s, s + dur, b))) continue;
+        if (busy.some((b) => overlaps(s, s + dur, b, bufferMin))) continue;
         out.push(new Date(s).toISOString());
       }
     day = riyadhDate(Date.parse(`${day}T12:00:00+03:00`) + 86_400_000);

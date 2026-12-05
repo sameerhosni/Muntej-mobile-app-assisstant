@@ -64,14 +64,15 @@ export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
       return bot.content;
     });
 
-    await check('chat', 'Meetings: your own 10:00 meeting shows on the card, with 3 free times', async () => {
+    await check('chat', 'Meetings: your own 10:00 meeting moves the card to the nearest free time, says why, with 3 free times', async () => {
       const chatId = await newChat();
       const r = await say('حط اجتماع مع نورة الأحد 10 الصبح', chatId);
       const bot = r.messages?.at(-1);
       const [m] = await meetingsIn(chatId);
       expect(!!m, `no card: «${bot?.content}»`);
-      expect(riyadhHour(m.starts_at) === 10, `starts ${m.starts_at}`);
-      expect(m.clash.length > 0 && /10:00/.test(bot.content), `clash ${JSON.stringify(m.clash)} · «${bot.content}»`);
+      // (his own 10:00–11:00 with the 10-minute buffer: the nearest free half hour is 09:00, never 10:00 or 11:00)
+      expect(riyadhHour(m.starts_at) !== 10 && m.clash.length === 0, `starts ${m.starts_at}, clash ${JSON.stringify(m.clash)}`);
+      expect(bot.payload?.meeting?.plan?.moved === true && /10:00 عندك اجتماع ثاني/.test(bot.content), `«${bot.content}» ${JSON.stringify(bot.payload?.meeting?.plan)}`);
       expect(m.free_slots.length === 3, `${m.free_slots.length} free times`);
       expect(m.free_slots.every((s) => riyadhHour(s) >= 9 && riyadhHour(s) < 17 && ![5, 6].includes(riyadhDow(s)) && !(riyadhHour(s) === 10)), `free times ${m.free_slots.join(', ')}`);
       // «غيّر الوقت» → a chip: the card moves, still unsent
@@ -157,46 +158,110 @@ export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
       return `${bot.content} · ${e.messages?.at(-1)?.content}`;
     });
 
-    await check('whatsapp', 'Meetings on WhatsApp: «⋯ خيارات» lists the free times; a row moves the same card there; «خلها …» typed moves it too', async () => {
+    // meetings are app-only (owner, 5 Dec 2026, 3.00o): on WhatsApp one line pointing to the app, no card, no row
+    await check('whatsapp', 'Meetings on WhatsApp: a meeting ask gets the app line and makes no invite', async () => {
       const secret = (await sql("select decrypted_secret as s from vault.decrypted_secrets where name='cron_secret'"))[0]?.s;
       const sim = async (o) => (await fn('whatsapp', { simulate: { from: QA_PHONE, ...o } }, null, { 'x-cron-secret': secret })).sent ?? [];
-      // the number is the QA seat's only for this check (run.mjs clears it after the WhatsApp block, R172), and a
-      // simulated message doesn't open the 24 h window: both set here, put back after
+      // the number is the QA seat's only for this check (run.mjs clears it after the WhatsApp block), the window set too
       const [{ phone: hadPhone, wa: hadWa }] = await sql(`select phone, wa_last_inbound_at wa from public.profiles where id = '${QA_BOSS}'`);
       await sql(`update public.profiles set phone = '${QA_PHONE}', wa_last_inbound_at = now() where id = '${QA_BOSS}'`);
       try {
-      const buttonsOf = (msgs) => msgs.flatMap((x) => x.interactive?.action?.buttons?.map((b) => b.reply) ?? []);
-      const rowsOf = (msgs) => msgs.flatMap((x) => x.interactive?.action?.sections?.flatMap((sec) => sec.rows ?? []) ?? []);
-      const before = new Date().toISOString();
-      const card = await sim({ text: 'حط اجتماع مع نورة بكرة 11' });
-      const btns = buttonsOf(card);
-      expect(btns.length === 3 && new Set(btns.map((b) => b.id)).size === 3, `buttons ${JSON.stringify(btns)}`);
-      const opts = btns.find((b) => /خيارات/.test(b.title));
-      expect(!!opts && btns.some((b) => /أرسل الدعوة/.test(b.title)) && btns.some((b) => /عدّل المدعوين/.test(b.title)), `buttons ${JSON.stringify(btns)}`);
-      const [m] = await sql(`select * from public.meetings where profile_id = '${QA_BOSS}' and created_at >= '${before}' order by created_at desc limit 1`);
-      expect(!!m && m.status === 'proposed', 'no card row');
-      const list = await sim({ tap: opts.id });
-      const rows = rowsOf(list);
-      const times = rows.filter((x) => x.title.startsWith('🕒'));
-      expect(times.length === m.free_slots.length && times.length > 0 && rows.some((x) => /مو الحين/.test(x.title)) && new Set(rows.map((x) => x.id)).size === rows.length, `rows ${JSON.stringify(rows)}`);
-      await sim({ tap: times[0].id });
-      const moved = (await sql(`select * from public.meetings where id = '${m.id}'`))[0];
-      expect(ms(moved.starts_at) === ms(m.free_slots[0]) && moved.status === 'proposed', `row moved to ${moved.starts_at}`);
-      // a new time typed while the card waits moves the same card
-      await sim({ text: 'خلها 2 الظهر' });
-      const typed = (await sql(`select * from public.meetings where id = '${m.id}'`))[0];
-      expect(riyadhHour(typed.starts_at) === 14, `«خلها 2 الظهر» left ${typed.starts_at}`);
-      const [{ c }] = await sql(`select count(*)::int c from public.meetings where profile_id = '${QA_BOSS}' and created_at >= '${before}'`);
-      expect(c === 1, `${c} cards`);
-      await sim({ tap: rows.find((x) => /مو الحين/.test(x.title)).id });
-      expect((await sql(`select status from public.meetings where id = '${m.id}'`))[0].status === 'dismissed', 'not dismissed');
-      // an old row tapped after «مو الحين»: says so, changes nothing (R133)
-      await sim({ tap: times[1]?.id ?? times[0].id });
-      const late = (await sql(`select * from public.meetings where id = '${m.id}'`))[0];
-      expect(late.status === 'dismissed' && ms(late.starts_at) === ms(typed.starts_at), 'an old row changed a dismissed card');
-      return `${rows.length} rows`;
+        const before = new Date().toISOString();
+        const out = await sim({ text: 'حط اجتماع مع نورة بكرة 11' });
+        const said = out.map((x) => x.text?.body ?? x.interactive?.body?.text ?? '').join(' | ');
+        expect(/من التطبيق/.test(said), `reply: ${said.slice(0, 200)}`);
+        expect(!out.some((x) => x.interactive), `buttons: ${JSON.stringify(out).slice(0, 200)}`);
+        const [{ c }] = await sql(`select count(*)::int c from public.meetings where profile_id = '${QA_BOSS}' and created_at >= '${before}'`);
+        expect(c === 0, `${c} meetings rows`);
+        return said.slice(0, 80);
       } finally {
         await sql(`update public.profiles set phone = ${hadPhone ? `'${hadPhone}'` : 'null'}, wa_last_inbound_at = ${hadWa ? `'${hadWa}'` : 'null'} where id = '${QA_BOSS}'`);
+      }
+    });
+
+    // no overlapping times (owner, 5 Dec 2026, option A): Faisal busy 10:00–11:00 on the next days, his own calendar free
+    const FAISAL_EMAIL = 'qa-faisal@qa.muntej.test';
+    const faisalBusy = Array.from({ length: 9 }, (_, i) => riyadhDate(now + i * 86_400_000)).map((d) => ({ start: at(d, 10), end: at(d, 11) }));
+    /** the nearest half hour on that day (09–17) clear of 10:00–11:00 with 10 minutes either side, the later on a tie */
+    const nearestTo = (iso) => {
+      const d = riyadhDate(Date.parse(iso));
+      const slots = [];
+      for (let h = 18; h < 34; h++) {
+        const s0 = Date.parse(at(d, Math.floor(h / 2), (h % 2) * 30));
+        if (s0 < Date.now() + 15 * 60_000) continue;
+        const clash = s0 < Date.parse(at(d, 11)) + 10 * 60_000 && Date.parse(at(d, 10)) - 10 * 60_000 < s0 + 30 * 60_000;
+        if (!clash) slots.push(s0);
+      }
+      const a = Date.parse(iso);
+      return slots.sort((x, y) => Math.abs(x - a) - Math.abs(y - a) || y - x)[0];
+    };
+    await check('chat', 'Meetings: a time that clashes for an invitee moves to the nearest free time with why and «خلها 10:00»; that one asks before it sends', async () => {
+      await setCursor({ qa_busy: { primary: [], [FAISAL_EMAIL]: faisalBusy }, qa_hidden: [], qa_scope: `openid email ${WRITE}` });
+      try {
+        const chatId = await newChat();
+        const r = await say('حط اجتماع مع فيصل الأحد 10', chatId);
+        const bot = r.messages?.at(-1);
+        const [m] = await meetingsIn(chatId);
+        expect(!!m, `no card: «${bot?.content}»`);
+        const plan = bot.payload?.meeting?.plan;
+        expect(plan?.moved === true && riyadhHour(plan.asked_at) === 10 && plan.busy_names.length === 1, `plan ${JSON.stringify(plan)}`);
+        const asked = plan.asked_at;
+        expect(ms(m.starts_at) === nearestTo(asked), `card at ${m.starts_at}, nearest free ${new Date(nearestTo(asked)).toISOString()}`);
+        expect(/فيصل مشغول 10:00/.test(bot.content) && /فاضي/.test(bot.content), `«${bot.content}»`);
+        const [{ n }] = await sql(`select count(*)::int n from public.activity_log where action = 'meeting_moved_free' and reason = 'meeting ${m.id}'`);
+        expect(n === 1, 'the move to a free time was not logged');
+        // «خلها 10:00»: the asked time exactly, the clash said
+        await tap(m.id, 'retime', chatId, { starts_at: asked, keep: true });
+        expect(ms((await row(m.id)).starts_at) === ms(asked), 'not kept at 10:00');
+        // send: a confirm first, nothing sent
+        const c = await tap(m.id, 'send', chatId);
+        const conf = c.messages?.at(-1);
+        expect(conf?.payload?.meeting_confirm?.meeting_id === m.id && /أرسلها كذا/.test(conf.content), `no confirm: «${conf?.content}»`);
+        expect((await row(m.id)).status === 'proposed' && !(await calls()).some((x) => x.op === 'insert' && x.title === m.title && ms(x.start) === ms(asked)), 'sent without the confirm');
+        // confirmed: one invite at 10:00
+        await tap(m.id, 'send', chatId, { confirmed: true });
+        const ins = (await calls()).filter((x) => x.op === 'insert' && x.title === m.title && ms(x.start) === ms(asked));
+        expect(ins.length === 1 && (await row(m.id)).status === 'sent', `inserts ${ins.length}`);
+        await tap(m.id, 'cancel', chatId, { confirmed: true });
+        return bot.content;
+      } finally {
+        await setCursor({ qa_busy: base.qa_busy, qa_hidden: [] });
+      }
+    });
+
+    await check('chat', 'Meetings: no time said → the first time free for everyone; «عدّل» adding someone busy proposes again naming them; an unseen calendar is «ما أقدر أضمن»', async () => {
+      await setCursor({ qa_busy: { primary: [], [FAISAL_EMAIL]: faisalBusy }, qa_hidden: ['sara@other.example'] });
+      try {
+        // no time: the first free half hour that day (09:00 is free for Noura and him)
+        const c1 = await newChat();
+        const r1 = await say('رتب لي اجتماع مع نورة الأحد', c1);
+        const [m1] = await meetingsIn(c1);
+        expect(!!m1 && r1.messages?.at(-1)?.payload?.meeting?.plan?.asked_at === null, `«${r1.messages?.at(-1)?.content}»`);
+        // (the first half hour from 09:00 that Sunday that is still 15+ minutes ahead: he and Noura are free all day)
+        const d1 = riyadhDate(Date.parse(m1.starts_at));
+        const first = Array.from({ length: 16 }, (_, k) => Date.parse(at(d1, 9 + Math.floor(k / 2), (k % 2) * 30))).find((x) => x >= Date.now() + 15 * 60_000);
+        expect(riyadhDow(m1.starts_at) === 0 && ms(m1.starts_at) === first, `first free ${m1.starts_at}, expected ${first && new Date(first).toISOString()}`);
+        // a card at 10:00 with Noura (free), then «عدّل» adds Faisal (busy 10:00): it moves and says it's him
+        const c2 = await newChat();
+        await say('حط اجتماع مع نورة الأحد 10', c2);
+        const [m2] = await meetingsIn(c2);
+        expect(riyadhHour(m2.starts_at) === 10, `card at ${m2.starts_at}`);
+        const e = await tap(m2.id, 'edit', c2, { edit: { remove: [], add: [FAISAL_EMAIL] } });
+        const moved = await row(m2.id);
+        const eb = e.messages?.at(-1);
+        expect(riyadhHour(moved.starts_at) !== 10 && ms(moved.starts_at) === nearestTo(m2.starts_at), `after «عدّل» at ${moved.starts_at}`);
+        expect(/فيصل/.test(eb?.content ?? '') && eb?.payload?.meeting?.plan?.moved === true, `«${eb?.content}»`);
+        // someone outside whose calendar can't be seen
+        const c3 = await newChat();
+        const r3 = await say('حط اجتماع مع نورة ومع sara@other.example الأحد 12', c3);
+        const b3 = r3.messages?.at(-1);
+        expect(/ما أقدر أضمن/.test(b3?.content ?? '') && (b3?.payload?.meeting?.plan?.unseen ?? []).length === 1, `«${b3?.content}»`);
+        for (const id of [m1.id, m2.id]) await tap(id, 'not_now', c1);
+        const [m3] = await meetingsIn(c3);
+        if (m3) await tap(m3.id, 'not_now', c3);
+        return eb.content;
+      } finally {
+        await setCursor({ qa_busy: base.qa_busy, qa_hidden: [] });
       }
     });
 

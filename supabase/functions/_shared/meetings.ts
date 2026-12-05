@@ -22,6 +22,7 @@ import {
   eventIdOf,
   fakeCal,
   freeSlots,
+  nearestFree,
   GcalError,
   getEvent,
   googleCal,
@@ -361,30 +362,115 @@ export function teamMatches(name: string, team: Person[], meId: string): Person[
 
 // ─── free / busy and the three free times ─────────────────────────────────────────
 
-/** who is free at that time (seen: free / busy / unknown), the person's own clash, and 3 free times */
-async function lookAround(cal: Cal, attendees: Attendee[], start: string, end: string) {
-  const durMin = Math.max(15, Math.round((Date.parse(end) - Date.parse(start)) / 60_000));
-  const from = new Date(Math.min(Date.parse(`${riyadhDate(start)}T00:00:00+03:00`), Date.now()));
-  const to = new Date(Date.parse(start) + 10 * 86_400_000);
+/** minutes kept free before and after someone's meeting when Muntej picks a time (owner, 5 Dec 2026) */
+export const BUFFER_MIN = 10;
+
+/** why the card moved, in data the app and the reply turn into words (R1/R5: only what free/busy shows) */
+export type Plan = {
+  /** the time he asked for (null: he said no time, so it is the first time free for everyone) */
+  asked_at: string | null;
+  /** the card is not at the asked time: it clashed */
+  moved: boolean;
+  /** at the asked time: his own meeting there, and who was busy */
+  own_at: string | null;
+  busy_names: string[];
+  /** at the card's time: the people seen free, the people whose calendar can't be seen */
+  free_names: string[];
+  unseen: string[];
+  /** the card's time still clashes (kept on purpose, or nothing free in the next two weeks) */
+  clash_names: string[];
+  own_clash: boolean;
+};
+
+/**
+ * The time and who is free (owner, 5 Dec 2026, option A: no overlapping times).
+ *   said  his time, unless it clashes for him or anyone whose calendar is seen: then the nearest time free for all
+ *         (the same day first, then the next working days), with why
+ *   none  he said no time: the first time free for everyone from `from` (the day he said, or now)
+ *   keep  his time as it is («خلها 10:00»): a clash stays and is said
+ * Busy times keep a 10-minute buffer before and after. Unseen calendars are said, never guessed.
+ */
+type Around = { start: string; end: string; attendees: Attendee[]; clash: Busy[]; free_slots: string[]; plan: Plan | null; error: string | null };
+async function lookAround(cal: Cal, attendees: Attendee[], asked: string, askedEnd: string, mode: 'said' | 'none' | 'keep' = 'keep', from?: string): Promise<Around> {
+  const durMin = Math.max(15, Math.round((Date.parse(askedEnd) - Date.parse(asked)) / 60_000));
+  const winFrom = new Date(Math.min(Date.parse(`${riyadhDate(from ?? asked)}T00:00:00+03:00`), Date.now()));
+  const winTo = new Date(Math.max(Date.parse(asked), Date.parse(from ?? asked)) + 14 * 86_400_000);
+  const at = (s: string) => new Date(Date.parse(s) + durMin * 60_000).toISOString();
   try {
     const fb = await cal.freeBusy(
       attendees.map((a) => a.email),
-      from,
-      to,
+      winFrom,
+      winTo,
     );
     const own = fb.busy.primary ?? [];
     const all: Busy[] = Object.values(fb.busy).flat();
-    const seenAs = (a: Attendee): Attendee['seen'] =>
-      fb.hidden.has(a.email) ? 'unknown' : clashesAt(fb.busy[a.email] ?? [], start, end).length ? 'busy' : 'free';
+    const busyAt = (a: Attendee, s: string) => clashesAt(fb.busy[a.email] ?? [], s, at(s), BUFFER_MIN).length > 0;
+    const seenAs = (a: Attendee, s: string): Attendee['seen'] => (fb.hidden.has(a.email) ? 'unknown' : busyAt(a, s) ? 'busy' : 'free');
+    const ownClash = (s: string) => clashesAt(own, s, at(s), BUFFER_MIN);
+    const clashes = (s: string) => ownClash(s).length > 0 || attendees.some((a) => !fb.hidden.has(a.email) && busyAt(a, s));
+    let start = asked;
+    if (mode === 'none') start = freeSlots(all, durMin, from ?? new Date().toISOString(), Date.now(), undefined, 1, BUFFER_MIN)[0] ?? asked;
+    else if (mode === 'said' && clashes(asked)) start = nearestFree(all, durMin, asked, Date.now(), BUFFER_MIN) ?? asked;
+    const plan: Plan = {
+      asked_at: mode === 'none' ? null : asked,
+      moved: mode !== 'none' && Math.abs(Date.parse(start) - Date.parse(asked)) >= 60_000,
+      own_at: mode !== 'none' && ownClash(asked).length ? ownClash(asked)[0].start : null,
+      busy_names: mode !== 'none' ? attendees.filter((a) => !fb.hidden.has(a.email) && busyAt(a, asked)).map((a) => a.name) : [],
+      free_names: attendees.filter((a) => seenAs(a, start) === 'free').map((a) => a.name),
+      unseen: attendees.filter((a) => fb.hidden.has(a.email)).map((a) => a.name),
+      clash_names: attendees.filter((a) => seenAs(a, start) === 'busy').map((a) => a.name),
+      own_clash: ownClash(start).length > 0,
+    };
     return {
-      attendees: attendees.map((a) => ({ ...a, seen: seenAs(a) })),
-      clash: clashesAt(own, start, end),
-      free_slots: freeSlots(all, durMin, start, Date.now(), start),
+      start,
+      end: at(start),
+      attendees: attendees.map((a) => ({ ...a, seen: seenAs(a, start) })),
+      clash: ownClash(start),
+      free_slots: freeSlots(all, durMin, start, Date.now(), start, 3, BUFFER_MIN),
+      plan,
       error: null as string | null,
     };
   } catch (e) {
     if ((e as Error).message === 'Sign in again') throw e;
-    return { attendees: attendees.map((a) => ({ ...a, seen: 'unknown' as const })), clash: [] as Busy[], free_slots: [] as string[], error: (e as Error).message.slice(0, 200) };
+    return {
+      start: asked,
+      end: askedEnd,
+      attendees: attendees.map((a) => ({ ...a, seen: 'unknown' as const })),
+      clash: [] as Busy[],
+      free_slots: [] as string[],
+      plan: null as Plan | null,
+      error: (e as Error).message.slice(0, 200),
+    };
+  }
+}
+
+/** the plan's lines, in the reader's language (only what free / busy showed) */
+export function planLines(p: Plan | null | undefined, start: string, ar: boolean): string[] {
+  if (!p) return [];
+  const t = hhmm(start);
+  const forList = (names: string[]) => (ar ? ['لك', ...names.map((n) => `ل${n}`)].join(' و') : namesText(['you', ...names], false));
+  const out: string[] = [];
+  if (!p.own_clash && !p.clash_names.length) out.push(ar ? `✓ ${t} فاضي ${forList(p.free_names)}` : `✓ ${t} is free for ${forList(p.free_names)}`);
+  if (p.moved) {
+    if (p.own_at) out.push(ar ? `${hhmm(p.asked_at!)} عندك اجتماع ثاني` : `You have another meeting at ${hhmm(p.asked_at!)}`);
+    if (p.busy_names.length) out.push(ar ? `${namesText(p.busy_names, true)} مشغول ${hhmm(p.asked_at!)}` : `${namesText(p.busy_names, false)} ${p.busy_names.length > 1 ? 'are' : 'is'} busy at ${hhmm(p.asked_at!)}`);
+  } else {
+    if (p.own_clash) out.push(ar ? `⚠️ ${t} عندك اجتماع ثاني` : `⚠️ You have another meeting at ${t}`);
+    if (p.clash_names.length) out.push(ar ? `⚠️ ${namesText(p.clash_names, true)} مشغول ${t}` : `⚠️ ${namesText(p.clash_names, false)} ${p.clash_names.length > 1 ? 'are' : 'is'} busy at ${t}`);
+  }
+  if (p.unseen.length) out.push(ar ? `ما أقدر أضمن ${namesText(p.unseen, true)}` : `I can't vouch for ${namesText(p.unseen, false)}`);
+  return out;
+}
+
+/** a move to a free time (or the first free time when none was said) is Muntej's own action: logged (R72) */
+async function logPlan(admin: SupabaseClient, m: MeetingRow, plan: Plan | null) {
+  if (!plan) return;
+  if (plan.asked_at === null)
+    await log(admin, m, 'meeting_first_free', `No time said: picked the first time free for everyone, ${whenLine(m.starts_at, false)}`, `ما قال وقت: اخترت أول وقت فاضي للكل، ${whenLine(m.starts_at, true)}`, 'muntej');
+  else if (plan.moved) {
+    const why = planLines(plan, m.starts_at, true).slice(1).join('، ');
+    const whyEn = planLines(plan, m.starts_at, false).slice(1).join(', ');
+    await log(admin, m, 'meeting_moved_free', `Moved the invite from ${hhmm(plan.asked_at)} to ${whenLine(m.starts_at, false)}: ${whyEn}`, `نقلت الدعوة من ${hhmm(plan.asked_at)} إلى ${whenLine(m.starts_at, true)}: ${why}`, 'muntej');
   }
 }
 
@@ -490,9 +576,13 @@ export async function meetingTurn(admin: SupabaseClient, input: TurnInput): Prom
   if (!attendees.length)
     return { reply: ar ? 'مع مين الاجتماع؟' : 'Who is the meeting with?', payload: { meeting_ask: 'who' } };
 
-  const start = startOf(ask);
+  // his time, read from his words first (timeFromText); with none, the first time free for everyone (the day he said,
+  // else from now) instead of a fixed 10:00 (owner, 5 Dec 2026)
+  const noTime = !said && ask.hour === null;
+  const asked = startOf(ask);
   const dur = Math.max(15, Math.min(240, ask.duration_min ?? 30));
-  const end = new Date(Date.parse(start) + dur * 60_000).toISOString();
+  const askedEnd = new Date(Date.parse(asked) + dur * 60_000).toISOString();
+  const fromDay = noTime ? (ask.date && /^\d{4}-\d{2}-\d{2}$/.test(ask.date) ? `${ask.date}T00:00:00+03:00` : new Date().toISOString()) : undefined;
   const title = (ask.title ?? '').trim().slice(0, 150) || (ar ? `اجتماع مع ${namesText(attendees.map((a) => a.name), true)}` : `Meeting with ${namesText(attendees.map((a) => a.name), false)}`);
 
   // the "make a meeting" task it closes once sent: the task the chat is on, else the person's own open task that says
@@ -501,13 +591,15 @@ export async function meetingTurn(admin: SupabaseClient, input: TurnInput): Prom
   // the description (the Google event's): what he said it is for, else the linked task's title and goal, else the title
   const description = await describe(admin, ask.description, taskId, title);
 
-  let around: Awaited<ReturnType<typeof lookAround>>;
+  let around: Around;
   try {
-    around = await lookAround((await calFor(admin, conn, accountId)).cal, attendees, start, end);
+    around = await lookAround((await calFor(admin, conn, accountId)).cal, attendees, asked, askedEnd, noTime ? 'none' : 'said', fromDay);
   } catch {
     // signed out of Google: the card still shows; the send asks to sign in again
-    around = { attendees: attendees.map((a) => ({ ...a, seen: 'unknown' as const })), clash: [], free_slots: [], error: 'Sign in again' };
+    around = { start: asked, end: askedEnd, attendees: attendees.map((a) => ({ ...a, seen: 'unknown' as const })), clash: [], free_slots: [], plan: null, error: 'Sign in again' };
   }
+  const start = around.start;
+  const end = around.end;
   const { data: row, error } = await admin
     .from('meetings')
     .insert({
@@ -530,12 +622,22 @@ export async function meetingTurn(admin: SupabaseClient, input: TurnInput): Prom
   if (error) throw new Error(error.message);
   const m = row as MeetingRow;
   await log(admin, m, 'meeting_proposed', `Got an invite ready: "${title}" ${whenLine(start, false)} (not sent)`, `جهزت دعوة «${title}» ${whenLine(start, true)} (ما انرسلت)`, 'muntej');
-  return { reply: cardReply(m, ar, around.error), payload: { meeting: snapshot(m, conn.account_label) } };
+  await logPlan(admin, m, around.plan);
+  return { reply: cardReply(m, ar, around.error, around.plan), payload: { meeting: { ...snapshot(m, conn.account_label), plan: around.plan } } };
 }
 
 /** the card's sentence: what it is, the clash and who can't be seen, and that it waits for the tap */
-function cardReply(m: MeetingRow, ar: boolean, lookError: string | null) {
+function cardReply(m: MeetingRow, ar: boolean, lookError: string | null, plan?: Plan | null) {
   const names = namesText(m.attendees.map((a) => a.name), ar);
+  // the time and why (moved to the nearest free time, or the first free one): only what free / busy showed (R1/R5)
+  if (plan && !lookError)
+    return [
+      ar ? `جهزت لك دعوة «${m.title}»: ${whenLine(m.starts_at, true, m.ends_at)}، مع ${names}.` : `Your invite "${m.title}" is ready: ${whenLine(m.starts_at, false, m.ends_at)}, with ${names}.`,
+      ...(plan.asked_at === null ? [ar ? 'ما قلت وقت، فاخترت أول وقت فاضي للكل.' : 'You said no time, so I picked the first time free for everyone.'] : []),
+      ...(plan.moved ? [ar ? `طلبت ${hhmm(plan.asked_at!)} وفيه تعارض، فاقترحت أقرب وقت فاضي.` : `You asked for ${hhmm(plan.asked_at!)}, which clashes, so I picked the nearest free time.`] : []),
+      ...planLines(plan, m.starts_at, ar).map((l) => `${l}.`),
+      ar ? 'ما أرسلها إلا لما تضغط «أرسل الدعوة».' : 'Nothing goes out until you tap "Send invite".',
+    ].join(' ');
   const hidden = m.attendees.filter((a) => a.seen === 'unknown').map((a) => a.name);
   const busy = m.attendees.filter((a) => a.seen === 'busy').map((a) => a.name);
   const parts = ar
@@ -657,7 +759,9 @@ function changeCard(m: MeetingRow, op: 'cancel' | 'reschedule', at: string | nul
 export type ApplyInput = {
   profileId: string;
   meetingId: string;
-  op: 'send' | 'times' | 'retime' | 'not_now' | 'reschedule' | 'cancel' | 'edit' | 'edit_ask' | 'options';
+  op: 'send' | 'times' | 'retime' | 'not_now' | 'reschedule' | 'cancel' | 'edit' | 'edit_ask' | 'options' | 'free';
+  /** «خلها 10:00»: the asked time exactly, even when it clashes (the send then asks first) */
+  keep?: boolean;
   startsAt?: string | null;
   confirmed?: boolean;
   /** «عدّل» (owner, 5 Dec 2026): who goes, who comes (a teammate's name or any typed email), the description */
@@ -781,12 +885,13 @@ async function editMeeting(
   if (!attendees.length) return no(ar ? 'لازم يبقى مدعو واحد على الأقل. ضيف أحد قبل ما تشيل الأخير.' : 'Keep at least one person invited: add someone before removing the last.');
 
   // fresh free / busy for the new list
-  let around = { attendees, clash: m.clash, free_slots: m.free_slots, error: null as string | null };
+  // (the same check as a new card: someone added who is busy then moves it to the nearest time free for all, and says who)
+  let around: Around = { start: m.starts_at, end: m.ends_at, attendees, clash: m.clash, free_slots: m.free_slots, plan: null, error: null };
   if (conn)
     try {
-      around = await lookAround((await calFor(admin, conn, m.account_id)).cal, attendees, m.starts_at, m.ends_at);
+      around = await lookAround((await calFor(admin, conn, m.account_id)).cal, attendees, m.starts_at, m.ends_at, came.length ? 'said' : 'keep');
     } catch {
-      around = { attendees: attendees.map((a) => ({ ...a, seen: 'unknown' as const })), clash: m.clash, free_slots: m.free_slots, error: 'Sign in again' };
+      around = { start: m.starts_at, end: m.ends_at, attendees: attendees.map((a) => ({ ...a, seen: 'unknown' as const })), clash: m.clash, free_slots: m.free_slots, plan: null, error: 'Sign in again' };
     }
   // race-safe (R76): only the card as it was read, still waiting
   const { data: upd } = await admin
@@ -794,6 +899,8 @@ async function editMeeting(
     .update({
       attendees: emailChecks(around.attendees, companyDomainsOf(team, conn?.account_label ?? null)),
       description,
+      starts_at: around.start,
+      ends_at: around.end,
       clash: around.clash,
       free_slots: around.free_slots,
       updated_at: new Date().toISOString(),
@@ -815,9 +922,15 @@ async function editMeeting(
       ...(descChanged ? [lang ? 'غيّرت الوصف' : 'changed the description'] : []),
     ].join(lang ? '، و' : ', ');
   await log(admin, n, 'meeting_edited', `Edited the invite "${n.title}": ${what(false)} (not sent)`, `عدّلت دعوة «${n.title}»: ${what(true)} (ما انرسلت)`);
+  const moved = !!around.plan?.moved;
+  if (moved) await logPlan(admin, n, around.plan);
+  // moved to a new time: the card is proposed again with why (the old one shows it changed); otherwise the same card
+  const why = moved ? planLines(around.plan, n.starts_at, ar).slice(1) : [];
   return {
-    reply: ar ? `تمام، ${what(true)} في «${n.title}». للحين ما انرسلت.` : `Done: ${what(false)} on "${n.title}". Not sent yet.`,
-    payload: resend ? { meeting: snapshot(n, conn?.account_label ?? null) } : { meeting_edited: n.id },
+    reply: ar
+      ? `تمام، ${what(true)} في «${n.title}».${moved ? ` ${why.join('، ')}، فنقلتها لـ ${whenLine(n.starts_at, true)}.` : ''} للحين ما انرسلت.`
+      : `Done: ${what(false)} on "${n.title}".${moved ? ` ${why.join(', ')}, so I moved it to ${whenLine(n.starts_at, false)}.` : ''} Not sent yet.`,
+    payload: resend || moved ? { meeting: { ...snapshot(n, conn?.account_label ?? null), plan: around.plan } } : { meeting_edited: n.id },
   };
 }
 
@@ -915,29 +1028,35 @@ export async function applyMeeting(admin: SupabaseClient, input: ApplyInput): Pr
     return { reply: ar ? 'هذي أوقات فاضية للكل:' : 'These times are free for everyone:', payload: { meeting_times: { meeting_id: m.id, slots: m.free_slots } } };
   }
 
+  // «اختر وقت فاضي» (after the clash confirm): the nearest time free for everyone from the card's own time
+  if (input.op === 'free') return await applyMeeting(admin, { ...input, op: 'retime', startsAt: m.starts_at, keep: false });
+
   if (input.op === 'retime') {
     const at = input.startsAt && !Number.isNaN(Date.parse(input.startsAt)) ? new Date(input.startsAt).toISOString() : null;
     if (!at || Date.parse(at) < Date.now()) return { reply: ar ? 'هالوقت فات، اختر وقت ثاني.' : 'That time has passed, pick another.', payload: null };
     if (!waiting.includes(m.status)) return { reply: stateLine(m, ar), payload: { meeting: snapshot(m, from) } };
     const end = new Date(Date.parse(at) + (Date.parse(m.ends_at) - Date.parse(m.starts_at))).toISOString();
-    let around = { attendees: m.attendees, clash: [] as Busy[], free_slots: m.free_slots, error: null as string | null };
+    // a new time is checked like a new card (owner, 5 Dec 2026): a clash moves it to the nearest free time and says why;
+    // «خلها 10:00» (keep) puts it exactly there, the clash said, and the send asks first
+    let around: Around = { start: at, end, attendees: m.attendees, clash: [] as Busy[], free_slots: m.free_slots, plan: null, error: null };
     if (conn)
       try {
-        around = await lookAround((await calFor(admin, conn, m.account_id)).cal, m.attendees, at, end);
+        around = await lookAround((await calFor(admin, conn, m.account_id)).cal, m.attendees, at, end, input.keep ? 'keep' : 'said');
       } catch {
         // keep what the card had
       }
     const { data: upd } = await admin
       .from('meetings')
-      .update({ starts_at: at, ends_at: end, attendees: around.attendees, clash: around.clash, free_slots: around.free_slots, updated_at: new Date().toISOString() })
+      .update({ starts_at: around.start, ends_at: around.end, attendees: around.attendees, clash: around.clash, free_slots: around.free_slots, updated_at: new Date().toISOString() })
       .eq('id', m.id)
       .in('status', waiting)
       .select('*')
       .maybeSingle();
     if (!upd) return { reply: stateLine((await rowOf(admin, m.id)) ?? m, ar), payload: null };
     const n = upd as MeetingRow;
-    await log(admin, n, 'meeting_retimed', `Moved the invite "${n.title}" to ${whenLine(at, false)} (not sent)`, `غيّرت وقت دعوة «${n.title}» إلى ${whenLine(at, true)} (ما انرسلت)`);
-    return { reply: cardReply(n, ar, around.error), payload: { meeting: snapshot(n, from) } };
+    await log(admin, n, 'meeting_retimed', `Moved the invite "${n.title}" to ${whenLine(n.starts_at, false)} (not sent)`, `غيّرت وقت دعوة «${n.title}» إلى ${whenLine(n.starts_at, true)} (ما انرسلت)`);
+    await logPlan(admin, n, around.plan);
+    return { reply: cardReply(n, ar, around.error, around.plan), payload: { meeting: { ...snapshot(n, from), plan: around.plan } } };
   }
 
   if (input.op === 'not_now') {
@@ -965,6 +1084,28 @@ export async function applyMeeting(admin: SupabaseClient, input: ApplyInput): Pr
   if (input.op === 'edit') return await editMeeting(admin, m, conn, input.edit ?? {}, ar, input.resend === true);
 
   if (input.op === 'send') {
+    // a clashing time is never sent in one tap (owner, 5 Dec 2026): free / busy checked again now (it may have changed
+    // since the card), and a clash asks first «10:00 عندك اجتماع ثاني. أرسلها كذا؟»; only the confirmed tap sends
+    if (!input.confirmed && waiting.includes(m.status) && conn) {
+      let p: Plan | null = null;
+      try {
+        p = (await lookAround((await calFor(admin, conn, m.account_id)).cal, m.attendees, m.starts_at, m.ends_at, 'keep')).plan;
+      } catch {
+        p = null; // signed out: the send below says so
+      }
+      if (p && (p.own_clash || p.clash_names.length)) {
+        const t = hhmm(m.starts_at);
+        const why = [
+          ...(p.own_clash ? [ar ? `${t} عندك اجتماع ثاني` : `You have another meeting at ${t}`] : []),
+          ...(p.clash_names.length ? [ar ? `${namesText(p.clash_names, true)} مشغول ${t}` : `${namesText(p.clash_names, false)} ${p.clash_names.length > 1 ? 'are' : 'is'} busy at ${t}`] : []),
+        ];
+        await log(admin, m, 'meeting_clash_asked', `Asked before sending "${m.title}" at ${t}: ${why.join(', ')}`, `سألت قبل إرسال «${m.title}» ${t}: ${why.join('، ')}`, 'muntej');
+        return {
+          reply: ar ? `${why.join('، و')}. أرسلها كذا؟` : `${why.join(', and ')}. Send it anyway?`,
+          payload: { meeting_confirm: { meeting_id: m.id, at: m.starts_at, own_clash: p.own_clash, busy_names: p.clash_names } },
+        };
+      }
+    }
     const r = await sendMeeting(admin, m.id, input.profileId, { ar, redirect: input.redirect ?? null });
     return r;
   }

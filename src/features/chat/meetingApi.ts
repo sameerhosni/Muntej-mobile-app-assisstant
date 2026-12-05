@@ -28,7 +28,22 @@ export type MeetingSnap = {
   free_slots: string[];
   status: MeetingStatus;
   html_link: string | null;
+  /** why it is at this time (owner, 5 Dec 2026: no overlapping times) */
+  plan?: MeetingPlan | null;
 };
+/** asked_at null = he said no time (the first time free for all); moved = the asked time clashed */
+export type MeetingPlan = {
+  asked_at: string | null;
+  moved: boolean;
+  own_at: string | null;
+  busy_names: string[];
+  free_names: string[];
+  unseen: string[];
+  clash_names: string[];
+  own_clash: boolean;
+};
+/** «10:00 عندك اجتماع ثاني. أرسلها كذا؟» */
+export type MeetingConfirm = { meeting_id: string; at: string; own_clash: boolean; busy_names: string[] };
 export type MeetingChange = {
   meeting_id: string;
   op: 'reschedule' | 'cancel';
@@ -45,6 +60,7 @@ export type MeetingParts = {
   grantUrl: string | null;
   taskClosed: { log_id: string; title: string; status: string } | null;
   connectCalendar: boolean;
+  confirm: MeetingConfirm | null;
 };
 
 /** the meeting parts of a chat message's payload, or null when it has none */
@@ -57,8 +73,9 @@ export function meetingParts(payload: unknown): MeetingParts | null {
     grantUrl: ((p.meeting_grant as { url?: string } | undefined)?.url as string | undefined) ?? null,
     taskClosed: (p.task_closed as MeetingParts['taskClosed'] | undefined) ?? null,
     connectCalendar: p.connect_calendar === true,
+    confirm: (p.meeting_confirm as MeetingConfirm | undefined) ?? null,
   };
-  return parts.meeting || parts.change || parts.times || parts.connectCalendar ? parts : null;
+  return parts.meeting || parts.change || parts.times || parts.connectCalendar || parts.confirm ? parts : null;
 }
 
 // meetings isn't in the generated types yet
@@ -83,7 +100,7 @@ export function useMeetingRow(id: string | null | undefined) {
   });
 }
 
-export type MeetingOp = 'send' | 'times' | 'retime' | 'not_now' | 'reschedule' | 'cancel' | 'edit';
+export type MeetingOp = 'send' | 'times' | 'retime' | 'not_now' | 'reschedule' | 'cancel' | 'edit' | 'free';
 
 /** one tap on the card; the stored result message comes back (its chat gets it) */
 export async function applyMeetingOp(
@@ -91,7 +108,7 @@ export async function applyMeetingOp(
   op: MeetingOp,
   lang: Language,
   cardId: string,
-  extra: { starts_at?: string | null; confirmed?: boolean; edit?: MeetingEdit } = {},
+  extra: { starts_at?: string | null; confirmed?: boolean; keep?: boolean; edit?: MeetingEdit } = {},
 ): Promise<ChatMessage[]> {
   // after «اسمح بالإرسال» Google sends the person back into the chat
   const redirect = ExpoLinking.createURL('/02-capture');

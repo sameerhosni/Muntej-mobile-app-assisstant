@@ -17,10 +17,12 @@ import { errorText } from '@/lib/errors';
 import { TourTarget } from '@/features/walkthrough/TourTarget';
 import { appendToChat, invalidateTaskData, undoTaskChange, type ChatMessage } from './api';
 import { MEETING_NS } from './meetingStrings';
-import { applyMeetingOp, useMeetingRow, type MeetingAttendee, type MeetingEdit, type MeetingOp, type MeetingParts, type MeetingSnap } from './meetingApi';
+import { applyMeetingOp, useMeetingRow, type MeetingAttendee, type MeetingConfirm, type MeetingEdit, type MeetingOp, type MeetingParts, type MeetingPlan, type MeetingSnap } from './meetingApi';
 
 /** «الخميس 3 ديسمبر · 10:00 - 10:30» (Gregorian, 0–9 digits) */
 const tagOf = (lang: string) => intlTag(lang, 'ar-SA-u-ca-gregory-nu-latn', 'en-GB');
+/** «10:30» */
+const clock = (lang: string, iso: string) => new Intl.DateTimeFormat(tagOf(lang), { timeZone: 'Asia/Riyadh', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
 function whenText(lang: string, start: string, end?: string) {
   const tag = tagOf(lang);
   const day = new Intl.DateTimeFormat(tag, { timeZone: 'Asia/Riyadh', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(start));
@@ -48,6 +50,7 @@ export function MeetingCards({ parts, cardId, below }: { parts: MeetingParts; ca
       {parts.change && <MeetingChangeCard parts={parts} cardId={cardId} />}
       {parts.times && <TimesCard meetingId={parts.times.meeting_id} slots={parts.times.slots} cardId={cardId} />}
       {parts.connectCalendar && <ConnectCalendar />}
+      {parts.confirm && <ConfirmCard c={parts.confirm} cardId={cardId} />}
     </View>
   );
 }
@@ -78,7 +81,7 @@ function useMeetingTap(cardId: string) {
       setBusy(null);
     }
   };
-  const op = (meetingId: string, o: MeetingOp, extra: { starts_at?: string | null; confirmed?: boolean; edit?: MeetingEdit } = {}) =>
+  const op = (meetingId: string, o: MeetingOp, extra: { starts_at?: string | null; confirmed?: boolean; keep?: boolean; edit?: MeetingEdit } = {}) =>
     run(o, () => applyMeetingOp(meetingId, o, lang, cardId, extra), meetingId);
   return { busy, error, run, op, t, lang };
 }
@@ -159,6 +162,8 @@ function MeetingCard({ snap, grantUrl, taskClosed, cardId }: { snap: MeetingSnap
       <AppText variant="cardTitle" weight="extrabold">
         {snap.title}
       </AppText>
+      {/* why this time (owner, 5 Dec 2026, picture docs/meeting-no-clash.png): free for whom, what clashed at the asked time */}
+      {waiting && current && !!snap.plan && <PlanBox plan={snap.plan} start={startsAt} />}
       <AppText color="textSoft">{`${whenText(lang, startsAt, endsAt)} (${lengthText(t, startsAt, endsAt)})`}</AppText>
       {/* one line per person: full name, team / outside, email, and what their calendar shows (owner, 5 Dec 2026) */}
       <AppText variant="caption" weight="bold" color="textSoft">
@@ -221,7 +226,7 @@ function MeetingCard({ snap, grantUrl, taskClosed, cardId }: { snap: MeetingSnap
           </AppText>
         )
       )}
-      {waiting && clash.length > 0 && (
+      {waiting && clash.length > 0 && !snap.plan && (
         <View style={{ padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.amberTint }}>
           <AppText weight="bold" color="amberStrong">
             {t('clash', { time: new Intl.DateTimeFormat(tagOf(lang), { timeZone: 'Asia/Riyadh', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(clash[0].start)) })}
@@ -244,7 +249,17 @@ function MeetingCard({ snap, grantUrl, taskClosed, cardId }: { snap: MeetingSnap
         waiting &&
         current && (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-            <Button label={t('send')} size="md" loading={busy === 'send'} disabled={!!busy || editing} onPress={() => op(snap.id, 'send')} />
+            <Button label={t('sendAt', { time: clock(lang, startsAt) })} size="md" loading={busy === 'send'} disabled={!!busy || editing} onPress={() => op(snap.id, 'send')} />
+            {!!snap.plan?.moved && !!snap.plan.asked_at && (
+              <Button
+                label={t('keepAsked', { time: clock(lang, snap.plan.asked_at) })}
+                variant="outline"
+                size="md"
+                loading={busy === 'retime'}
+                disabled={!!busy}
+                onPress={() => op(snap.id, 'retime', { starts_at: snap.plan!.asked_at, keep: true })}
+              />
+            )}
             <Button label={t('edit')} variant="outline" size="md" disabled={!!busy} onPress={() => setEditing((x) => !x)} />
             <Button label={t('changeTime')} variant="outline" size="md" disabled={!!busy} onPress={() => setPicking((x) => !x)} />
             <Button label={t('notNow')} variant="outline" size="md" loading={busy === 'not_now'} disabled={!!busy} onPress={() => op(snap.id, 'not_now')} />
@@ -418,6 +433,69 @@ function EditPanel({ attendees, description, busy, onSave }: { attendees: Meetin
           })
         }
       />
+    </View>
+  );
+}
+
+/** «✓ 10:30 فاضي لك ولفيصل» + why it moved («10:00 عندك اجتماع ثاني» / «فيصل مشغول 10:00») + «ما أقدر أضمن سارة» */
+function PlanBox({ plan, start }: { plan: MeetingPlan; start: string }) {
+  const { t } = useScreenT(MEETING_NS);
+  const { lang } = useDirection();
+  const ar = lang === 'ar';
+  const time = clock(lang, start);
+  const clashes = plan.own_clash || plan.clash_names.length > 0;
+  const forNames = (xs: string[]) => (ar ? xs.map((n) => `ل${n}`).join(' و') : names(xs, false));
+  const head = clashes ? null : plan.free_names.length ? t('planFreeAnd', { time, names: forNames(plan.free_names) }) : t('planFree', { time });
+  const asked = plan.asked_at ? clock(lang, plan.asked_at) : '';
+  const lines = [
+    ...(plan.asked_at === null ? [t('planFirst')] : []),
+    ...(plan.moved && plan.own_at ? [t('planOwn', { time: asked })] : []),
+    ...(plan.moved && plan.busy_names.length ? [t('planBusy', { names: names(plan.busy_names, ar), time: asked })] : []),
+    ...(!plan.moved && plan.own_clash ? [t('planClashOwn', { time })] : []),
+    ...(!plan.moved && plan.clash_names.length ? [t('planClashBusy', { names: names(plan.clash_names, ar), time })] : []),
+    ...(plan.unseen.length ? [t('planUnseen', { names: names(plan.unseen, ar) })] : []),
+  ];
+  if (!head && !lines.length) return null;
+  return (
+    <View style={{ gap: 2, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: clashes ? colors.gold : colors.greenLight, backgroundColor: clashes ? colors.amberTint : colors.greenTint }}>
+      {!!head && (
+        <AppText weight="bold" color="greenText">
+          {head}
+        </AppText>
+      )}
+      {lines.map((l) => (
+        <AppText key={l} variant="caption" color={clashes ? 'amberStrong' : 'textSoft'}>
+          {l}
+        </AppText>
+      ))}
+    </View>
+  );
+}
+
+/** «10:00 عندك اجتماع ثاني. أرسلها كذا؟»: «أرسلها 10:00» sends as is, «اختر وقت فاضي» moves it to the nearest free time */
+function ConfirmCard({ c, cardId }: { c: MeetingConfirm; cardId: string }) {
+  const { busy, error, op, t, lang } = useMeetingTap(cardId);
+  const live = useMeetingRow(c.meeting_id).data;
+  const settled = !!live && (!['proposed', 'failed', 'awaiting_permission'].includes(live.status) || Date.parse(live.starts_at) !== Date.parse(c.at));
+  if (settled) return null;
+  return (
+    <View style={{ gap: spacing.sm, padding: spacing.md, borderRadius: radius.card, borderWidth: 1.5, borderColor: colors.gold, backgroundColor: colors.surface }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+        <Button label={t('pickFree')} size="md" loading={busy === 'free'} disabled={!!busy} onPress={() => op(c.meeting_id, 'free')} />
+        <Button
+          label={t('confirmSend', { time: clock(lang, c.at) })}
+          variant="outline"
+          size="md"
+          loading={busy === 'send'}
+          disabled={!!busy}
+          onPress={() => op(c.meeting_id, 'send', { confirmed: true })}
+        />
+      </View>
+      {!!error && (
+        <AppText variant="caption" color="red">
+          {error}
+        </AppText>
+      )}
     </View>
   );
 }

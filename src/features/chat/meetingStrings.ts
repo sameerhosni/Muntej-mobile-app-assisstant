@@ -54,6 +54,18 @@ const en = {
   addPlaceholder: 'Add: a teammate’s name or an email',
   descPlaceholder: 'Description (what the meeting is for)',
   save: 'Save',
+  planFree: '✓ {{time}} is free for you',
+  planFreeAnd: '✓ {{time}} is free for you and {{names}}',
+  planOwn: 'You have another meeting at {{time}}',
+  planBusy: '{{names}}: busy at {{time}}',
+  planUnseen: 'I can’t vouch for {{names}}',
+  planFirst: 'The first time free for everyone',
+  planClashOwn: '⚠️ You have another meeting at {{time}}',
+  planClashBusy: '⚠️ {{names}}: busy at {{time}}',
+  keepAsked: 'Keep {{time}}',
+  sendAt: 'Send invite {{time}}',
+  confirmSend: 'Send it at {{time}}',
+  pickFree: 'Pick a free time',
 };
 
 const ar: typeof en = {
@@ -109,6 +121,18 @@ const ar: typeof en = {
   addPlaceholder: 'أضف: اكتب اسم من الفريق أو إيميل',
   descPlaceholder: 'الوصف (وش الاجتماع)',
   save: 'احفظ',
+  planFree: '✓ {{time}} فاضي لك',
+  planFreeAnd: '✓ {{time}} فاضي لك و{{names}}',
+  planOwn: '{{time}} عندك اجتماع ثاني',
+  planBusy: '{{names}} مشغول {{time}}',
+  planUnseen: 'ما أقدر أضمن {{names}}',
+  planFirst: 'أول وقت فاضي للكل',
+  planClashOwn: '⚠️ {{time}} عندك اجتماع ثاني',
+  planClashBusy: '⚠️ {{names}} مشغول {{time}}',
+  keepAsked: 'خلها {{time}}',
+  sendAt: 'أرسل الدعوة {{time}}',
+  confirmSend: 'أرسلها {{time}}',
+  pickFree: 'اختر وقت فاضي',
 };
 
 export const MEETING_NS = registerStrings('chatMeeting', { en, ar });
