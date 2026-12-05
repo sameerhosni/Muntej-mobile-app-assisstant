@@ -295,8 +295,13 @@ begin
    where id = acct;
   insert into public.activity_log (actor_type, actor_id, subject_id, action, summary, summary_ar, reason, undoable)
   values ('user', me, me, 'escalation_settings',
-          format('Late tasks: tell their manager after %s working days, one level higher after %s, and stop suggesting more time after %s new due dates', p_l2, p_l3, p_max),
-          format('المهام المتأخرة: أبلّغ المدير بعد %s أيام عمل، والمسؤول الأعلى بعد %s، وأوقف أنصح بوقت زيادة بعد %s مواعيد جديدة', p_l2, p_l3, p_max),
+          -- counts with their units (R55): يوم عمل / يومين عمل / 3–10 أيام عمل / 11+ يوم عمل · مرة / مرتين / N مرات
+          format('Late tasks: tell the person above after %s, one level higher after %s, and %s', p_l2::text || ' working day' || case when p_l2 = 1 then '' else 's' end, p_l3::text || ' working day' || case when p_l3 = 1 then '' else 's' end,
+                 case p_max when 0 then 'never suggest more time'
+                   else 'stop suggesting more time once the due date moved ' || case p_max when 1 then 'once' when 2 then 'twice' else p_max::text || ' times' end end),
+          format('المهام المتأخرة: أبلّغ اللي فوقه بعد %s، والمسؤول الأعلى بعد %s، و%s', case when p_l2 = 1 then 'يوم عمل' when p_l2 = 2 then 'يومين عمل' when p_l2 <= 10 then p_l2::text || ' أيام عمل' else p_l2::text || ' يوم عمل' end, case when p_l3 = 1 then 'يوم عمل' when p_l3 = 2 then 'يومين عمل' when p_l3 <= 10 then p_l3::text || ' أيام عمل' else p_l3::text || ' يوم عمل' end,
+                 case p_max when 0 then 'ما أنصح بوقت زيادة أبداً'
+                   else 'أوقف أنصح بوقت زيادة بعد ما يتغيّر الموعد ' || case p_max when 1 then 'مرة' when 2 then 'مرتين' else p_max::text || ' مرات' end end),
           'Company admin settings', false);
   return public.escalation_settings();
 end;

@@ -371,6 +371,8 @@ type ToolItem = {
 export const TOOL_ITEM_COLS = 'id, owner_id, source, sender, subject, received_at, suggestions';
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** the first wording that fits a WhatsApp button (20) whole: a name is never cut; the shortest one is the last resort */
+const fit = (...options: string[]) => options.find((o) => o.length <= 20) ?? clip(options[options.length - 1], 20);
 /** a found task's name for a list row (owner, 11 Nov, option B): Muntej's own short title (≤20, so a numbered row shows it whole), else the full title cut
  *  at a word, never mid-word */
 export function shortTitle(s: { title: string; short_title?: string | null }, max = 22) {
@@ -672,13 +674,21 @@ export function escalationCard(d: EscDecision, sug: { full_name: string; full_na
   const level = Number(esc.level ?? 1);
   const rec = ((ar && d.recommendation_ar) || d.recommendation) as string | null;
   const sugName = sug ? ((ar && sug.full_name_ar) || sug.full_name).split(' ')[0] : null;
-  const move = sugName && d.task_id ? [{ id: `es:mv:${d.id}`, title: clip(`🔁 ${ar ? 'انقلها لـ' : 'Move to '}${sugName}`, 20) }] : [];
+  const move = sugName && d.task_id ? [{ id: `es:mv:${d.id}`, title: ar ? fit(`🔁 انقلها لـ${sugName}`, `🔁 لـ${sugName}`) : fit(`🔁 Move to ${sugName}`, `🔁 To ${sugName}`) }] : [];
   const buttons: WaButton[] =
     level === 1
       ? [
           { id: `es:mt:${d.id}`, title: ar ? '⏳ أعطه يومين زيادة' : '⏳ Give 2 more days' },
           ...move,
-          { id: `es:up:${d.id}`, title: clip(esc.next_ar && ar ? `⬆️ بلّغ ${esc.next_role === 'manager' ? 'مديره ' : ''}${esc.next_ar}` : esc.next_en && !ar ? `⬆️ Tell ${esc.next_en} now` : ar ? '⬆️ بلّغ اللي فوقه' : '⬆️ Tell the one above', 20) },
+          { id: `es:up:${d.id}`, title:
+              esc.next_ar && ar
+                ? fit(...(esc.next_role === 'manager' ? [`⬆️ بلّغ مديره ${esc.next_ar}`] : []), `⬆️ بلّغ ${esc.next_ar}`)
+                : esc.next_en && !ar
+                  ? fit(`⬆️ Tell ${esc.next_en} now`, `⬆️ Tell ${esc.next_en}`)
+                  : ar
+                    ? '⬆️ بلّغ اللي فوقه'
+                    : '⬆️ Tell the one above',
+          },
         ]
       : [{ id: `es:me:${d.id}`, title: ar ? '✋ أتابعها بنفسي' : "✋ I'll follow it up" }, { id: `es:ak:${d.id}`, title: ar ? '💬 اسأله وين وصلت' : '💬 Ask where it is' }, ...move];
   // (R123: never two buttons with one id)
