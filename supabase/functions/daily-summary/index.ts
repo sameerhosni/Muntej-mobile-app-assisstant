@@ -17,6 +17,7 @@ import { adminClient, companyTags, sendPush } from '../_shared/push.ts';
 import { loadPrefs, type Prefs } from '../_shared/notify.ts';
 import { inWindow, REPORT_TEMPLATE, rtl, waButtons, waConfigured, waTemplate } from '../_shared/wa.ts';
 import { needsYouCards, needsYouList, waProfileFor } from '../_shared/wa-actions.ts';
+import { escalationDecisionIds } from '../_shared/escalation.ts';
 import { phCapture } from '../_shared/posthog.ts';
 
 type Lang = 'en' | 'ar';
@@ -674,27 +675,33 @@ async function sendOne(
               : `${looks.size} look${looks.size === 1 ? 's' : ''} done`,
         items: [...looks.values()].slice(0, 3),
       });
-    // late work that climbed to them (escalation matrix, backlog 3.00b): outside the 24 h window WhatsApp gets no
-    // template for it, so the morning report names it (owner, 2 Dec 2026: "outside it the morning report line")
+    // late-task cards that climbed to them and still wait on them (escalation matrix, backlog 3.00b): outside the 24 h
+    // window WhatsApp gets no template for them, so the morning report names them (owner, 2 Dec 2026). Only cards still
+    // pending count, one per card (R1, R106); «بلّغت…» and «خلّص ✓» lines are not decisions and stay in Alerts
     const { data: climbed } = await admin
       .from('alerts')
-      .select('title, title_ar')
+      .select('dedupe_key')
       .eq('profile_id', me.id)
       .eq('kind', 'escalation')
       .eq('whatsapp_status', 'outside_window')
+      .like('dedupe_key', 'escd:%')
       .gte('created_at', new Date(now.getTime() - DAY).toISOString())
-      .order('created_at', { ascending: false })
-      .limit(10);
-    if (climbed?.length)
+      .limit(20);
+    const cardIds = [...new Set((climbed ?? []).flatMap((a) => escalationDecisionIds(a.dedupe_key as string)))];
+    const { data: waiting } = cardIds.length
+      ? await admin.from('decisions').select('id, task:tasks(title, translations)').in('id', cardIds).eq('manager_id', me.id).eq('status', 'pending')
+      : { data: [] };
+    const n = (waiting ?? []).length;
+    if (n)
       s.sections.push({
         key: 'escalation',
         title:
           lang === 'ar'
-            ? climbed.length === 1 ? '⬆️ تصعيد وصلك' : climbed.length === 2 ? '⬆️ تصعيدين وصلوك' : `⬆️ ${num(climbed.length, lang)} تصعيدات وصلتك`
+            ? n === 1 ? '⬆️ مهمة متأخرة تنتظر قرارك' : n === 2 ? '⬆️ مهمتين متأخرة تنتظر قرارك' : `⬆️ ${num(n, lang)} مهام متأخرة تنتظر قرارك`
             : (lang as string) === 'hi'
-              ? `⬆️ ${climbed.length} एस्केलेशन`
-              : `⬆️ ${climbed.length} escalation${climbed.length === 1 ? '' : 's'}`,
-        items: climbed.slice(0, 3).map((a) => ((lang === 'ar' && a.title_ar) || a.title) as string),
+              ? `⬆️ ${n} देर वाले काम आपके फ़ैसले के इंतज़ार में`
+              : `⬆️ ${n} late task${n === 1 ? '' : 's'} wait for your call`,
+        items: ((waiting ?? []) as unknown as { task: { title: string } | null }[]).filter((w) => !!w.task).slice(0, 3).map((w) => titleIn(w.task as never, lang)),
       });
     // "New for you": up to two features from the last 2 weeks this person hasn't tried (or turned down) yet
     const { data: feats } = await admin.from('features').select('key, audience, released_at, title, title_ar, benefit, benefit_ar').eq('testing', false).order('sort');

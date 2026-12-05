@@ -160,6 +160,55 @@ type Line = { escId: string; taskId: string; title: string; titleAr: string; bod
 
 const sameMs = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && Math.abs(Date.parse(a) - Date.parse(b)) < 1000;
 
+/** what a run that died part-way left behind (R76): a step claimed without its card is given back (the next run does it
+ *  again), and a card still waiting whose holder got no message gets its own one now */
+async function sweep(admin: SupabaseClient, now: number) {
+  const since = new Date(now - 2 * DAY).toISOString();
+  const stale = new Date(Date.now() - 5 * 60_000).toISOString();
+  await admin.from('task_escalations').delete().is('decision_id', null).lt('created_at', stale).gte('created_at', since);
+  const { data: rows } = await admin
+    .from('task_escalations')
+    .select('to_id, decision_id, owner_id, task_id, decision:decisions!inner(id, status, title, title_ar, recommendation, recommendation_ar, recommendation_reason, details)')
+    .not('decision_id', 'is', null)
+    .gte('created_at', since)
+    .lt('created_at', stale)
+    .eq('decision.status', 'pending')
+    .limit(200);
+  const list = (rows ?? []) as unknown as {
+    to_id: string;
+    decision_id: string;
+    owner_id: string;
+    task_id: string;
+    decision: { title: string; title_ar: string | null; recommendation: string | null; recommendation_ar: string | null; recommendation_reason: string | null; details: { reason_ar?: string } | null };
+  }[];
+  if (!list.length) return;
+  const { data: sentRows } = await admin
+    .from('alerts')
+    .select('dedupe_key')
+    .eq('kind', 'escalation')
+    .in('profile_id', [...new Set(list.map((r) => r.to_id))])
+    .like('dedupe_key', 'escd:%')
+    .gte('created_at', since);
+  const keys = (sentRows ?? []).map((a) => a.dedupe_key as string);
+  const missing = list.filter((r) => !keys.some((k) => k.startsWith(`escd:${r.to_id}:`) && k.includes(r.decision_id)));
+  if (!missing.length) return;
+  const { error } = await admin.from('alerts').upsert(
+    missing.map((r) => ({
+      profile_id: r.to_id,
+      kind: 'escalation',
+      subject_id: r.owner_id,
+      task_id: r.task_id,
+      title: r.decision.title,
+      title_ar: r.decision.title_ar,
+      body: [r.decision.recommendation_reason, r.decision.recommendation].filter(Boolean).join(' '),
+      body_ar: [r.decision.details?.reason_ar, r.decision.recommendation_ar].filter(Boolean).join(' '),
+      dedupe_key: `escd:${r.to_id}:${r.decision_id}`,
+    })),
+    { onConflict: 'dedupe_key', ignoreDuplicates: true },
+  );
+  if (error) console.error('escalation sweep', error.message);
+}
+
 export async function runEscalation(admin: SupabaseClient, opts: { now?: number; taskIds?: string[] } = {}): Promise<{ steps: Step[]; held: boolean; cards: number; lines: number }> {
   const now = opts.now ?? Date.now();
   const hours = inWorkingHours(now);
@@ -167,7 +216,7 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
   // «⬆️ صعّدها الحين» taps waiting for their Level 2 (any day, any hour)
   let escNowQ = admin
     .from('decisions')
-    .select('id, task_id, details, resolved_at')
+    .select('id, task_id, details, resolved_at, resolved_by')
     .eq('status', 'approved')
     .filter('details->>answer', 'eq', 'escalate')
     .gte('resolved_at', new Date(now - 7 * DAY).toISOString())
@@ -175,7 +224,14 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
   if (opts.taskIds?.length) escNowQ = escNowQ.in('task_id', opts.taskIds);
   const { data: escNowRows } = await escNowQ;
   const escNow = new Map<string, string>();
-  for (const d of (escNowRows ?? []) as { task_id: string; details: { escalation?: { due_at?: string } } }[]) if (d.task_id && d.details?.escalation?.due_at) escNow.set(d.task_id, d.details.escalation.due_at);
+  // who tapped it: he gets no «بلّغت…» line for his own tap (R34)
+  const tapper = new Map<string, string>();
+  for (const d of (escNowRows ?? []) as { task_id: string; resolved_by: string | null; details: { escalation?: { due_at?: string } } }[])
+    if (d.task_id && d.details?.escalation?.due_at) {
+      escNow.set(d.task_id, d.details.escalation.due_at);
+      if (d.resolved_by) tapper.set(d.task_id, d.resolved_by);
+    }
+  await sweep(admin, now);
   if (!hours && !escNow.size) return { steps: [], held: true, cards: 0, lines: 0 };
 
   // late tasks someone else gave (a task you gave yourself: reminders only)
@@ -231,8 +287,14 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
   const cards = new Map<string, Card[]>();
   const lines = new Map<string, Line[]>();
   const addLine = (to: string, l: Line) => lines.set(to, [...(lines.get(to) ?? []), l]);
+  /** the same person: one seat, or two seats of one login (R34) */
+  const sameLogin = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && (a === b || (!!people.get(a)?.user_id && people.get(a)?.user_id === people.get(b)?.user_id));
 
+  // every message of this run goes out at the end, grouped per person, even when a task part-way threw (R76: a claimed
+  // step never stays without its message; a crash between claim and card is undone by sweep() on the next run)
+  try {
   for (const t of tasks) {
+   try {
     const doer = people.get(t.owner_id);
     const giver = people.get(t.assigner_id);
     if (!doer || doer.status === 'deleted' || !giver) continue;
@@ -268,7 +330,8 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
     }
     if (!level) continue;
 
-    const to = level === 1 ? [giver.id] : await targets(admin, t.id, level);
+    // never someone who is the doer under another seat (R34)
+    const to = (level === 1 ? [giver.id] : await targets(admin, t.id, level)).filter((x) => !sameLogin(x, t.owner_id));
     if (!to.length) {
       // nobody above, no contact, no other admin: said once in the log (R72), never a guess
       const { error: once } = await admin.from('autopilot_marks').insert({ key: `esc_none:${t.id}:${t.due_at}:${level}`, task_id: t.id, profile_id: t.owner_id });
@@ -396,11 +459,14 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
       }
       // who else hears about it: Level 2 → the doer and the giver «بلّغت سعد»; Level 3 → them and Level 2's people
       const others = level === 1 ? [] : [t.owner_id, t.assigner_id, ...(level === 3 ? mine.filter((e) => e.level === 2).map((e) => e.to_id) : [])];
-      const told = [...new Set(others)].filter((x) => x && !to.includes(x));
+      const told = [...new Set(others)].filter((x) => x && !to.some((y) => sameLogin(x, y)));
+      // whoever tapped «⬆️ صعّدها الحين» knows already: no line for his own tap, but he hears «خلّص ✓» later (R34)
+      const quiet = reason === 'escalate_now' ? tapper.get(t.id) : undefined;
       await admin.from('task_escalations').update({ decision_id: dec.id, told_ids: told }).eq('id', escId);
       const nameEn = first(target, false);
       const nameAr = first(target, true);
       for (const pid of told) {
+        if (quiet && sameLogin(pid, quiet)) continue;
         const isDoer = pid === t.owner_id;
         addLine(pid, {
           escId,
@@ -427,8 +493,11 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
       });
       steps.push({ task: t.id, level, to: toId, reason });
     }
+   } catch (e) {
+    console.error('escalation task', t.id, String(e));
+   }
   }
-
+  } finally {
   // one message per person: the cards (each opens with its buttons) and the «بلّغت…» lines
   const alerts: Record<string, unknown>[] = [];
   for (const [to, list] of cards) {
@@ -470,6 +539,7 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
   if (alerts.length) {
     const { error: aErr } = await admin.from('alerts').upsert(alerts, { onConflict: 'dedupe_key', ignoreDuplicates: true });
     if (aErr) console.error('escalation alerts', aErr.message);
+  }
   }
   return { steps, held: false, cards: [...cards.values()].reduce((n, l) => n + l.length, 0), lines: [...lines.values()].reduce((n, l) => n + l.length, 0) };
 }

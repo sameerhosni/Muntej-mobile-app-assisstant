@@ -240,6 +240,69 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
       return `already told ${r.to}`;
     });
 
+    // reviewer, 5 Dec 2026 (R25, R92, R117, R186, R1): each answer of a card, as the app calls it, and who may not
+    await check('escalation', 'Escalation cards in the app: ⏳ / 🔁 / 💬 / ⬆️ do what they say; another seat, a non-doer and a generic yes are refused', async () => {
+      const at = judgeAt();
+      const boss = await jwtFor(QA_BOSS, QA_ACCOUNT);
+      const khalid = await jwtFor(KHALID, QA_ACCOUNT);
+      const card = async (taskRow, manager, level, extra = {}) =>
+        (await sql(`insert into public.decisions (task_id, manager_id, type, title, details) values ('${taskRow.id}', '${manager}', 'delay_risk', 'QA card',
+          jsonb_build_object('escalation', jsonb_build_object('level', ${level}, 'due_at', '${taskRow.due_at}', 'owner_id', '${taskRow.owner_id ?? KHALID}')) || '${JSON.stringify(extra)}'::jsonb) returning id`))[0].id;
+      const refused = async (work) => {
+        try {
+          await work();
+          return false;
+        } catch {
+          return true;
+        }
+      };
+      // ⏳ in the app: the date moves to 2 working days 17:00, the task's other card is settled (R94)
+      const a = { ...(await task('QA بطاقة وقت', KHALID, QA_BOSS, dueBefore(at, 2))), owner_id: KHALID };
+      const c1 = await card(a, QA_BOSS, 1);
+      const other = await card(a, NOURA, 2);
+      // a seat the card didn't go to, and a generic «وافق» on it (R92 guard in the database)
+      expect(await refused(() => rpc('answer_escalation', { p_decision: c1, p_choice: 'more_time' }, khalid)), 'Khalid answered Ahmed’s card (R25)');
+      expect(await refused(() => sql(`update public.decisions set status = 'approved' where id = '${c1}'`)), 'a generic approve changed a late-task card (R92)');
+      const r1 = await rpc('answer_escalation', { p_decision: c1, p_choice: 'more_time' }, boss);
+      const [ta] = await sql(`select due_at from public.tasks where id = '${a.id}'`);
+      expect(r1?.result === 'more_time' && Math.abs(Date.parse(ta.due_at) - twoWorkingDays()) < 60_000, `⏳: ${JSON.stringify(r1)} · due ${ta.due_at}`);
+      const [o] = await sql(`select status from public.decisions where id = '${other}'`);
+      expect(o.status === 'expired', `the other card still waits: ${o.status}`);
+      // 🔁 move: through the chat's hand-over, the new doer gets the waiting reminders and a due-date step
+      const b = { ...(await task('QA بطاقة نقل', KHALID, QA_BOSS, dueBefore(at, 2))), owner_id: KHALID };
+      await sql(`insert into public.followups (task_id, recipient_id, scheduled_at, channel, status, message) values ('${b.id}', '${KHALID}', now() + interval '1 hour', 'push', 'scheduled', 'QA step')`);
+      const c2 = await card(b, QA_BOSS, 1, { suggested_owner_id: SAAD });
+      const r2 = await rpc('answer_escalation', { p_decision: c2, p_choice: 'move' }, boss);
+      const [tb] = await sql(`select owner_id, status from public.tasks where id = '${b.id}'`);
+      const plan = await sql(`select recipient_id from public.followups where task_id = '${b.id}' and status = 'scheduled'`);
+      expect(r2?.result === 'moved' && tb.owner_id === SAAD && tb.status === 'assigned', `🔁: ${JSON.stringify(r2)} · ${JSON.stringify(tb)}`);
+      expect(plan.length >= 1 && plan.every((p) => p.recipient_id === SAAD), `the plan: ${JSON.stringify(plan)}`);
+      const lines = await sql(`select kind from public.alerts where task_id = '${b.id}' and profile_id = '${SAAD}' and created_at >= '${started}'`);
+      expect(lines.length === 1 && lines[0].kind === 'task_assigned', `the new doer got: ${JSON.stringify(lines)} (R34)`);
+      // 💬 ask: its own alert to the doer, and the minute job really delivers it (R1, R176)
+      const c3 = await card({ ...b, owner_id: SAAD, due_at: (await sql(`select due_at from public.tasks where id = '${b.id}'`))[0].due_at }, QA_BOSS, 2);
+      const r3 = await rpc('answer_escalation', { p_decision: c3, p_choice: 'ask' }, boss);
+      expect(r3?.result === 'asked' && !!r3.alert_id, `💬: ${JSON.stringify(r3)}`);
+      let delivered = null;
+      for (let i = 0; i < 15 && !delivered; i++) {
+        await fn('send-followups', {}, null, { 'x-cron-secret': secret });
+        [delivered] = await sql(`select delivered_at, whatsapp_status from public.alerts where id = '${r3.alert_id}' and delivered_at is not null`);
+        if (!delivered) await new Promise((ok) => setTimeout(ok, 2000));
+      }
+      expect(!!delivered, 'the question never went out');
+      // ⬆️ with nobody above (Ahmed gave Saad, no contact): says so, the card stays
+      await sql(`update public.accounts set escalation_contact_id = null where id = '${QA_ACCOUNT}'`);
+      const n = { ...(await task('QA بطاقة ما فوقه', SAAD, QA_BOSS, dueBefore(at, 2))), owner_id: SAAD };
+      const c4 = await card(n, QA_BOSS, 1);
+      const r4 = await rpc('answer_escalation', { p_decision: c4, p_choice: 'escalate' }, boss);
+      const [d4] = await sql(`select status from public.decisions where id = '${c4}'`);
+      expect(r4?.result === 'nobody_above' && d4.status === 'pending', `⬆️: ${JSON.stringify(r4)} · ${d4.status}`);
+      // the snooze is the doer's only (R25)
+      await sql(`insert into public.autopilot_marks (key, task_id, profile_id) values ('chase:${n.id}:${n.due_at}:1', '${n.id}', '${SAAD}')`);
+      expect(await refused(() => rpc('snooze_task', { p_task: n.id, p_choice: '2h' }, boss)), 'someone not doing it snoozed its reminders');
+      return 'more time · move · ask · nobody above · refused';
+    });
+
     await check('escalation', 'Escalation: done after escalating → one line to everyone told, never the doer', async () => {
       const at = judgeAt();
       const t = await task('QA تصعيد خلصت', KHALID, QA_BOSS, dueBefore(at, 3));

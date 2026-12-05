@@ -38,7 +38,7 @@ import {
 } from '../_shared/wa.ts';
 import { hhmm, waCardLines } from '../_shared/meetings.ts';
 import { planForNewOwner } from '../_shared/owner-answer.ts';
-import { choicesOnFor, needsYouList, waitingLine, foundItemIds, lateTeamLines, MAX_LIST, needsYouCards, parsePick, sendCards, toolButtons, toolCardsFor, toolListButtons, toolListIntro, toolListRows, waProfileFor, whenText, shortTitle, escalationCardsFor, type Pick, type WaCard } from '../_shared/wa-actions.ts';
+import { choicesOnFor, needsYouList, waitingLine, foundItemIds, lateTeamLines, MAX_LIST, needsYouCards, parsePick, sendCards, toolButtons, toolCardsFor, toolListButtons, toolListIntro, toolListRows, waProfileFor, whenText, shortTitle, escalationCardsFor, escalationListRows, type Pick, type WaCard } from '../_shared/wa-actions.ts';
 import { deliverPending } from '../_shared/notify.ts';
 import { dueText, lateCardWa, lateNowText } from '../_shared/late-now.ts';
 import { quickDates, readWhen } from '../_shared/when.ts';
@@ -429,6 +429,10 @@ async function whoseTap(m: WaMessage, people: { id: string; account_id: string }
     // a late-task card (escalation matrix): the seat it went to
     const { data } = await admin.from('decisions').select('manager_id').eq('id', verb === 'es' ? b : a).maybeSingle();
     related = [data?.manager_id ?? null];
+  } else if (verb === 'ecm' && a) {
+    // «📋 شوف الباقي» under a grouped late-task list: the seat whose list it is
+    const { data } = await admin.from('wa_pending').select('profile_id').eq('key', a).maybeSingle();
+    related = [(data?.profile_id as string | undefined) ?? null];
   } else if (verb === 'sz' && b) {
     // «🔕 ذكّرني بعدين» under a late reminder: the seat doing the task
     const { data } = await admin.from('tasks').select('owner_id').eq('id', b).maybeSingle();
@@ -1432,6 +1436,7 @@ async function handle(m: WaMessage, dry = false) {
     // a late-task card (escalation matrix, backlog 3.00b): its answers, a list row opening one, and the doer's snooze
     if (verb === 'es' && rest[0] && rest[1]) return void (await answerEscalation(rest[0], rest[1]));
     if (verb === 'ec' && rest[0]) return void (await openEscalation(rest[0]));
+    if (verb === 'ecm' && rest[0]) return void (await moreEscalations(rest[0]));
     if (verb === 'sz' && rest[0] && rest[1]) return void (await snoozeTap(rest[0], rest[1]));
     if (verb === 'r') return void (await review(rest[0] as 'ok' | 'back', rest[1]));
     // «💬 رد عليه» under a question / comment / call for help: the next message is the answer (N17)
@@ -1849,7 +1854,20 @@ async function handle(m: WaMessage, dry = false) {
       console.error('whatsapp escalation', error.message);
       return void (await say(ar ? 'ما قدرت أحفظها الحين 😕 جرّب من منتج ← يحتاجك' : 'I couldn’t save it right now 😕 Try in Muntej → Needs you'));
     }
-    const r = (data ?? {}) as { result?: string; due_at?: string; to?: string | null; at?: string };
+    const r = (data ?? {}) as { result?: string; due_at?: string; to?: string | null; at?: string; alert_id?: string | null };
+    // «💬 اسأله عني»: the question goes out now, and the reply says what really reached them (R1, R171)
+    if (r.result === 'asked') {
+      if (r.alert_id) await deliverPending(admin, { only: [r.alert_id] }).catch((e) => console.error('ask delivery', String(e)));
+      const { data: a } = r.alert_id ? await admin.from('alerts').select('sent_push, sent_whatsapp, delivered_at, deliver_after').eq('id', r.alert_id).maybeSingle() : { data: null };
+      const how = [a?.sent_push ? (ar ? 'إشعار' : 'a notification') : null, a?.sent_whatsapp ? (ar ? 'واتساب' : 'WhatsApp') : null].filter(Boolean).join(ar ? ' و' : ' and ');
+      return void (await say(
+        how
+          ? ar ? `تم 💬 وصل سؤالك لـ${r.to} (${how})` : `Done 💬 ${r.to} got your question (${how})`
+          : a && !a.delivered_at && a.deliver_after
+            ? ar ? `سؤالك يوصل ${r.to} ${whenText(a.deliver_after as string, ar)} (وقت هدوئه) 💬` : `Your question reaches ${r.to} ${whenText(a.deliver_after as string, ar)} (quiet hours) 💬`
+            : ar ? `سؤالك صار في تنبيهات ${r.to} بالتطبيق، بس ما وصله إشعار ولا واتساب الحين. كلّمه.` : `Your question is in ${r.to}'s alerts in the app, but no notification or WhatsApp reached them now. Call them.`
+      ));
+    }
     // Level 2 already went: to whom and when, from task_escalations; nothing changed (R1)
     if (r.result === 'already_up')
       return void (await say(ar ? `سبق وبلّغت ${r.to} ${r.at ? whenText(r.at, ar) : ''}، ما تغيّر شي`.replace(/\s+،/, '،') : `I already told ${r.to}${r.at ? ` (${whenText(r.at, ar)})` : ''}; nothing changed`));
@@ -1864,7 +1882,7 @@ async function handle(m: WaMessage, dry = false) {
       moved: [`تم 🔁 صارت عند ${name}، وموعدها ${when}. بلّغتهم`, `Done 🔁 It’s with ${name} now, due ${when}. They’re told`],
       escalate: [r.to ? `تمام ⬆️ أبلّغ ${r.to} الحين` : 'ما فيه أحد فوقه أبلّغه 🤔 تقدر تعطيه وقت أو تنقلها', r.to ? `OK ⬆️ Telling ${r.to} now` : 'There’s nobody above to tell 🤔 You can give more time or move it'],
       mine: ['تمام ✋ صارت عندك، وما أصعّدها للمستوى اللي بعده', 'OK ✋ It’s yours to follow; it won’t go a level up'],
-      asked: ['تم 💬 أرسلت له سؤالك باسمك', 'Done 💬 I asked them in your name'],
+      nobody_above: ['ما فيه أحد فوقه أبلّغه 🤔 البطاقة باقية: تقدر تعطيه وقت أو تنقلها', 'There’s nobody above to tell 🤔 The card stays: give more time or move it'],
       closed: ['هذي خلصت أو انقفلت 👌 ما يحتاج شي', 'That one is done or closed 👌 nothing to do'],
       stale: ['تغيّرت من بعدها (موعد جديد أو شخص ثاني)، فما سويت شي', 'It changed since (a new date or another person), so I did nothing'],
       already: ['سبق وانحسمت ✓', 'Already decided ✓'],
@@ -1873,6 +1891,18 @@ async function handle(m: WaMessage, dry = false) {
     };
     const line = lines[r.result ?? ''];
     await say(line ? (ar ? line[0] : line[1]) : ar ? 'ما قدرت أحفظها الحين 😕' : 'I couldn’t save it right now 😕');
+  }
+
+  /** «📋 شوف الباقي» under a grouped late-task list: the rest of THAT list, from its saved ids (R122) */
+  async function moreEscalations(key: string) {
+    const seats = (people ?? [me]).map((p) => p.id);
+    const { data: pe } = await admin.from('wa_pending').select('body, profile_id').eq('key', key).in('profile_id', seats).maybeSingle();
+    const ids = ((pe?.body as { esc_ids?: string[] } | null)?.esc_ids ?? []).filter(Boolean);
+    const cards = await escalationCardsFor(admin, ids, seats, ar);
+    if (!cards.length) return void (await say(ar ? 'كلها انحسمت أو خلصت ✓' : 'All of them are decided or done ✓'));
+    if (cards.length === 1) return void (await waButtons(from, cards[0].body, cards[0].buttons));
+    const rows = await escalationListRows(admin, (pe?.profile_id as string | undefined) ?? me.id, cards, ar);
+    await waList(from, rtl(ar ? `⬆️ باقي ${cards.length} مهام متأخرة، اختر وحدة` : `⬆️ ${cards.length} more late tasks, pick one`), ar ? '📋 المهام' : '📋 Tasks', rows);
   }
 
   /** a row of the grouped late-task list: that card with its buttons (R121) */
@@ -1917,6 +1947,8 @@ async function handle(m: WaMessage, dry = false) {
     const { data: d } = mine ? { data: asReq } : await db.from('decisions').select('*, task:tasks(title, owner_id)').eq('id', decisionId).maybeSingle();
     if (!d) return void (await say(ar ? 'ما لقيت هالقرار 🤔' : 'I couldn’t find that decision 🤔'));
     if (d.status !== 'pending') return void (await say(ar ? 'سبق وانحسم هالقرار ✓' : 'That decision is already made ✓'));
+    // a late-task card (escalation matrix) is never answered by a generic yes / no (R92): its own card instead
+    if ((d.details as { escalation?: unknown } | null)?.escalation) return void (await openEscalation(decisionId));
     // an ask someone couldn't give directly (owner, 11 Nov): «أضفها» makes it yours, «تجاهل» tells them no
     if (d.type === 'task_request') {
       // as the seat it went to (two company seats, R136); «👤 لـ X» gives it to the person who was asked

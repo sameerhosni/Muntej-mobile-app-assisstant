@@ -292,7 +292,8 @@ async function run(admin: SupabaseClient, dry: boolean) {
     // the escalation matrix (backlog 3.00b, testers first): the reminders name who hears it next, the snooze holds the
     // next reminder, and the giver's card / the doer's manager come from the ladder (_shared/escalation.ts), not here
     const ladder = await escalationOn(admin, t.assigner_id, ladderOn);
-    if (ladder && (snoozedUntil.get(t.id) ?? 0) >= now - 12 * HOUR) continue;
+    // any snooze is honoured: its own reminder stands in for this one (R1: «ذكّرني بعدين» says when)
+    if ((snoozedUntil.get(t.id) ?? 0) >= now - 12 * HOUR) continue;
     // at most 2 reminders, then the manager decides (quiet Saree3); the first one only right away for high / urgent work
     const limit = Math.min(2, prefs(manager?.id).chase_reminders);
     // (the due-time reminder already went: the next one waits for the morning, high priority too)

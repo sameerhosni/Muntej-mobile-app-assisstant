@@ -52,6 +52,7 @@ export function EscalationCard({ card, team, bare = false }: { card: EscalationC
   const [busy, setBusy] = useState<EscalationChoice | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const esc = escalationOf(card);
   if (!esc) return null;
   const det = (card.details ?? {}) as Record<string, unknown>;
@@ -75,7 +76,10 @@ export function EscalationCard({ card, team, bare = false }: { card: EscalationC
       case 'mine':
         return t('r_mine');
       case 'asked':
-        return t('r_asked');
+        // the question is in their alerts (sent by the minute job, R1: never «وصله» before it did)
+        return t('r_asked', { name: r.to ?? '' });
+      case 'nobody_above':
+        return t('r_escalate_none');
       case 'closed':
       case 'stale':
       case 'already':
@@ -90,7 +94,10 @@ export function EscalationCard({ card, team, bare = false }: { card: EscalationC
     setBusy(choice);
     setFailed(false);
     try {
-      setSaid(resultLine(await actions.answer(card.id, choice, choice === 'move' ? sug?.id ?? null : null)));
+      const r = await actions.answer(card.id, choice, choice === 'move' ? sug?.id ?? null : null);
+      // nothing changed (nobody above, not allowed, already theirs): the line, and the card keeps its buttons
+      if (['nobody_above', 'not_allowed', 'same'].includes(r.result)) setNote(resultLine(r));
+      else setSaid(resultLine(r));
     } catch {
       setFailed(true);
     } finally {
@@ -135,6 +142,11 @@ export function EscalationCard({ card, team, bare = false }: { card: EscalationC
             <Btn key={b.key} label={b.label} primary={i === 0} busy={busy === b.key} disabled={!!busy && busy !== b.key} onPress={() => void tap(b.key)} />
           ))}
         </View>
+      )}
+      {!!note && !said && (
+        <AppText variant="small" weight="bold" color="amberStrong">
+          {note}
+        </AppText>
       )}
       {failed && (
         <AppText variant="caption" color="red">

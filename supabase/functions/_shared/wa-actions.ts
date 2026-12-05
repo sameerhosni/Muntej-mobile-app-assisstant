@@ -6,7 +6,7 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { titleIn } from './task-text.ts';
 import { namedIn } from './owner-answer.ts';
-import { rtl, waButtons, waText, type WaButton, type WaRow } from './wa.ts';
+import { pend, rtl, waButtons, waText, type WaButton, type WaRow } from './wa.ts';
 import { arWorkDays, enWorkDays } from './escalation.ts';
 
 export type WaCard = {
@@ -720,4 +720,14 @@ export async function escalationCardsFor(admin: SupabaseClient, ids: string[], s
     .map((id) => rows.find((d) => d.id === id))
     .filter((d): d is EscDecision => !!d)
     .map((d) => escalationCard(d, person.get(String((d.details as Record<string, unknown> | null)?.suggested_owner_id ?? '')), ar));
+}
+/** a grouped late-task message as WhatsApp's list: 9 rows (one per card, its own id — R123, its task's name whole — R134),
+ *  then «📋 شوف الباقي (N)» that opens the rest of THIS list from its saved ids (R121, R122); at most 10 rows */
+export async function escalationListRows(admin: SupabaseClient, profileId: string, cards: WaCard[], ar: boolean): Promise<WaRow[]> {
+  const all = cards.filter((c, i) => !!c.decisionId && cards.findIndex((x) => x.decisionId === c.decisionId) === i);
+  const row = (c: WaCard): WaRow => ({ id: `ec:${c.decisionId}`, title: shortTitle({ title: c.taskTitle ?? c.title ?? '…' }, 24), description: (c.line ?? '').slice(0, 72) });
+  if (all.length <= 10) return all.map(row);
+  const rest = all.slice(9);
+  const key = await pend(admin, profileId, { esc_ids: rest.map((c) => c.decisionId) });
+  return [...all.slice(0, 9).map(row), { id: `ecm:${key}`, title: ar ? `📋 شوف الباقي (${rest.length})` : `📋 See the rest (${rest.length})` }];
 }

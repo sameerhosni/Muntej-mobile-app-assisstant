@@ -18,7 +18,7 @@ export function escalationOf(d: { details?: unknown } | null | undefined): Escal
 }
 
 export type EscalationChoice = 'more_time' | 'move' | 'escalate' | 'mine' | 'ask';
-export type EscalationResult = { result: string; due_at?: string; to?: string | null; at?: string };
+export type EscalationResult = { result: string; due_at?: string; to?: string | null; at?: string; alert_id?: string | null };
 
 export function useEscalationActions() {
   const qc = useQueryClient();

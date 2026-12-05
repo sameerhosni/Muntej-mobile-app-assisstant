@@ -29,6 +29,7 @@ import { AutoApproveTag } from '@/features/review/ReviewBar';
 import { useProofGaps, useReviewDeadlines } from '@/features/review/countdown';
 import { useResolveDecision } from '@/features/decisions/useResolveDecision';
 import { LoadFailed } from '@/components/LoadFailed';
+import { escalationOf } from '@/features/escalation/api';
 
 /** Saree3's one-sentence status, in his colour, for the Home header. Tap → the tasks it names. */
 export function SareeLine({ onDark = true }: { onDark?: boolean }) {
@@ -151,8 +152,10 @@ export function NeedsYou({ children, hasMore = false }: { children?: ReactNode; 
       title: (ar && d.title_ar) || d.title,
       // Saree3's suggestion is the answer most of the time: say it, and let "Approve" apply it from Home
       sub: ((ar && d.recommendation_ar) || d.recommendation) ? `💡 ${(ar && d.recommendation_ar) || d.recommendation}` : t('ny_decision'),
-      href: '/04-decisions' as Href,
-      action: meId
+      // a late-task card (escalation matrix, 3.00b): never a generic «وافق» (R92); it opens the task, where the card's
+      // own answers are
+      href: (escalationOf(d) && d.task_id ? { pathname: '/14-task-detail', params: { id: d.task_id } } : '/04-decisions') as Href,
+      action: meId && !escalationOf(d)
         ? {
             label: t('approve'),
             done: t('approved'),

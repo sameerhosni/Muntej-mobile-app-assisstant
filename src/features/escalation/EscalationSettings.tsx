@@ -99,7 +99,7 @@ export function EscalationSettings() {
             {t('settingsHint')}
           </AppText>
         </View>
-        <Stepper label={t('l2Days')} value={l2} min={1} max={30} text={t('days', { count: l2 })} onChange={edit((n: number) => { setL2(n); if (l3 <= n) setL3(n + 1); })} />
+        <Stepper label={t('l2Days')} value={l2} min={3} max={30} text={t('days', { count: l2 })} onChange={edit((n: number) => { setL2(n); if (l3 <= n) setL3(n + 1); })} />
         <Stepper label={t('l3Days')} value={l3} min={l2 + 1} max={60} text={t('days', { count: l3 })} onChange={edit(setL3)} />
         <Stepper label={t('maxDates')} value={max} min={0} max={10} text={String(max)} onChange={edit(setMax)} />
         <View style={{ gap: 6 }}>

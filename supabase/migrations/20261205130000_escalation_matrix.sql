@@ -24,7 +24,8 @@ do $do$
 begin
   if not exists (select 1 from pg_constraint where conname = 'accounts_escalation_days_check' and conrelid = 'public.accounts'::regclass) then
     alter table public.accounts add constraint accounts_escalation_days_check
-      check (escalation_l2_days between 1 and 30 and escalation_l3_days between 2 and 60
+      -- Level 2 after Level 1 (the giver's card at 2 working days): 3 at least
+      check (escalation_l2_days between 3 and 30 and escalation_l3_days between 2 and 60
              and escalation_l3_days > escalation_l2_days and max_new_dates between 0 and 10);
   end if;
 end;
@@ -280,7 +281,8 @@ begin
   if r not in ('admin', 'super_admin') then
     raise exception 'Only the company admin can change this · الإعداد هذا لمدير الشركة';
   end if;
-  if p_l2 is null or p_l2 < 1 or p_l2 > 30 then raise exception 'Level 2: 1 to 30 working days'; end if;
+  -- the giver's card comes at 2 working days, so the doer's manager comes after it (3 at least)
+  if p_l2 is null or p_l2 < 3 or p_l2 > 30 then raise exception 'Level 2: 3 to 30 working days (the giver''s card comes at 2)'; end if;
   if p_l3 is null or p_l3 <= p_l2 or p_l3 > 60 then raise exception 'Level 3 comes after Level 2 (up to 60 working days)'; end if;
   if p_max is null or p_max < 0 or p_max > 10 then raise exception 'New dates: 0 to 10'; end if;
   if p_contact is not null and not exists (
@@ -320,10 +322,12 @@ declare
 begin
   select * into t from public.tasks where id = p_task;
   if t.id is null then return jsonb_build_object('offered', false, 'allowed', false); end if;
+  -- a given task whose ladder is on (the giver's switch, as the runner and the autopilot: R1, R69)
   offered := t.owner_id = p_profile
+    and t.assigner_id is not null and t.assigner_id <> t.owner_id
     and t.status in ('assigned', 'in_progress', 'blocked', 'returned')
     and t.due_at is not null and t.due_at < now()
-    and public.feature_on_for('escalation', p_profile)
+    and public.feature_on_for('escalation', t.assigner_id)
     and exists (select 1 from public.autopilot_marks m
                  where m.task_id = t.id and m.key like 'chase:' || t.id || ':%' and m.created_at >= t.due_at);
   select count(*)::int into used from public.task_snoozes s
@@ -438,9 +442,11 @@ revoke all on function public.snooze_task_as(uuid, uuid, text) from public, anon
 -- ─── answering a late-task card ───────────────────────────────────────────────
 -- Level 1 (the giver): more_time (2 working days, 17:00) · move (to the teammate with the most free time, with a new
 -- date of 2 working days) · escalate (Level 2 now). Level 2 / 3: mine («✋ أتابعها أنا»: no next level) · ask
--- («💬 اسأله عني»: a reminder to the doer in the manager's name) · move. Its own outcomes in details.answer, status
--- approved with no requested_by, so no other decision trigger reads it as someone's request (R92); a card about a task
--- that closed or moved on since says so and changes nothing (R133).
+-- («💬 اسأله عني»: its own alert to the doer, with Done / Need time / Need help) · move. Its own outcomes in
+-- details.answer, status approved with no requested_by, so no other decision trigger reads it as someone's request
+-- (R92); a card about a task that closed or moved on since says so and changes nothing (R133). The task is locked
+-- before the card, the same order as the triggers on tasks (R179). Only this function and the two triggers below may
+-- change a card's status (muntej.escalation_ok; decision_escalation_guard refuses everything else).
 create or replace function public.answer_escalation(p_decision uuid, p_choice text, p_owner uuid default null)
 returns jsonb
 language plpgsql
@@ -464,9 +470,15 @@ declare
   when_en text;
   when_ar text;
   names text;
-  p uuid;
+  up_at timestamptz;
+  log_id uuid;
+  alert_id uuid;
+  task_id_ uuid;
 begin
   if me is null then raise exception 'Not signed in'; end if;
+  select task_id into task_id_ from public.decisions where id = p_decision;
+  -- the task first, then the card (R179)
+  select * into t from public.tasks where id = task_id_ for update;
   select * into d from public.decisions where id = p_decision for update;
   if d.id is null or not (coalesce(d.details, '{}'::jsonb) ? 'escalation') then
     raise exception 'Card not found';
@@ -477,9 +489,9 @@ begin
   if d.status <> 'pending' then
     return jsonb_build_object('result', 'already', 'answer', d.details ->> 'answer');
   end if;
+  perform set_config('muntej.escalation_ok', 'on', true);
   esc := d.details -> 'escalation';
   lvl := (esc ->> 'level')::int;
-  select * into t from public.tasks where id = d.task_id for update;
   if t.id is null or t.status in ('done', 'cancelled', 'submitted') then
     update public.decisions set status = 'expired', resolved_by = me, resolved_at = now(),
            details = details || jsonb_build_object('answer', 'closed') where id = d.id;
@@ -501,12 +513,13 @@ begin
     when_en := to_char(new_due at time zone 'Asia/Riyadh', 'Dy DD Mon, HH12:MI AM');
     when_ar := to_char(new_due at time zone 'Asia/Riyadh', 'DD/MM HH12:MI') ||
                case when extract(hour from new_due at time zone 'Asia/Riyadh') < 12 then ' ص' else ' م' end;
+    -- this card first: the date change then settles the task's other cards (escalation_cards_follow_task, R94)
+    update public.decisions set status = 'approved', resolved_by = me, resolved_at = now(),
+           details = details || jsonb_build_object('answer', 'more_time', 'new_due_at', new_due) where id = d.id;
     update public.tasks set due_at = new_due, expected_close_at = new_due where id = t.id;
     -- the waiting reminders move with the date (as an approved «more time»)
     update public.followups set scheduled_at = scheduled_at + (new_due - t.due_at)
      where task_id = t.id and status = 'scheduled' and new_due > t.due_at;
-    update public.decisions set status = 'approved', resolved_by = me, resolved_at = now(),
-           details = details || jsonb_build_object('answer', 'more_time', 'new_due_at', new_due) where id = d.id;
     insert into public.alerts (profile_id, kind, subject_id, task_id, title, body, title_ar, body_ar, dedupe_key)
     select t.owner_id, 'escalation', me, t.id,
            left(format('⏳ %s gave you until %s: "%s"', me_en, when_en, t.title), 200),
@@ -528,6 +541,10 @@ begin
     target := coalesce(p_owner, nullif(d.details ->> 'suggested_owner_id', '')::uuid);
     if target is null then raise exception 'Pick who takes it'; end if;
     if target = t.owner_id then return jsonb_build_object('result', 'same'); end if;
+    -- the same rule as every other hand-over tap (set_task_owner_as, R186): someone this seat may give work to
+    if target <> me and not exists (select 1 from public.assignable_for(me) a where a = target) then
+      return jsonb_build_object('result', 'not_allowed');
+    end if;
     -- the date shown on the card, unless it is too close by now (then 2 working days from now)
     new_due := nullif(d.details ->> 'new_due_at', '')::timestamptz;
     if new_due is null or new_due < now() + interval '4 hours' then
@@ -539,32 +556,40 @@ begin
     when_ar := to_char(new_due at time zone 'Asia/Riyadh', 'DD/MM HH12:MI') ||
                case when extract(hour from new_due at time zone 'Asia/Riyadh') < 12 then ' ص' else ' م' end;
     begin
-      -- the assign rule checks this seat (tasks_check_assign, R13)
-      update public.tasks set owner_id = target, status = 'assigned', due_at = new_due, expected_close_at = new_due where id = t.id;
+
+      -- the chat's own hand-over (update_task_from_chat): the assign rule as this seat (tasks_check_assign), the waiting
+      -- reminders go to the new doer and stretch to the new date, the due-date step, logged and undoable
+      perform public.update_task_from_chat(t.id, jsonb_build_object('owner_id', target, 'due_at', new_due)
+        || case when t.helper_id = target then jsonb_build_object('helper_id', null) else '{}'::jsonb end);
     exception when insufficient_privilege then
       return jsonb_build_object('result', 'not_allowed');
     end;
-    update public.followups set status = 'cancelled', skip_reason = 'moved'
-     where task_id = t.id and recipient_id = t.owner_id and status = 'scheduled';
+    -- (the owner change expired this card with the task's others; it is the one answered: approved, its holder not told)
     update public.decisions set status = 'approved', resolved_by = me, resolved_at = now(),
            details = details || jsonb_build_object('answer', 'move', 'moved_to', target, 'new_due_at', new_due) where id = d.id;
-    -- the new doer, the old doer and (when someone else moved it) the giver: one line each
+    -- a new doer starts the task: «got it?» first
+    update public.tasks set status = 'assigned' where id = t.id and status in ('in_progress', 'blocked', 'returned');
+    -- the hand-over's generic line to the new doer is worded as what it is (one line, not two — R34)
+    select id into log_id from public.activity_log
+     where task_id = t.id and action = 'task_updated' and actor_id = me order by created_at desc limit 1;
+    update public.alerts
+       set kind = 'task_assigned',
+           title = left(format('%s gave you "%s"', me_en, t.title), 200), body = format('Due %s.', when_en),
+           title_ar = left(format('%s عطاك «%s»', me_ar, t.title), 200), body_ar = format('موعدها %s.', when_ar)
+     where dedupe_key = 'change:' || log_id and delivered_at is null;
     insert into public.alerts (profile_id, kind, subject_id, task_id, title, body, title_ar, body_ar, dedupe_key)
-    select x.pid, x.kind, me, t.id, x.ten, x.ben, x.tar, x.bar, 'esc_answer:' || d.id || ':' || x.pid
+    select x.pid, 'escalation', me, t.id, x.ten, x.ben, x.tar, x.bar, 'esc_answer:' || d.id || ':' || x.pid
       from (values
-        (target, 'task_assigned',
-         left(format('%s gave you "%s"', me_en, t.title), 200), format('Due %s.', when_en),
-         left(format('%s عطاك «%s»', me_ar, t.title), 200), format('موعدها %s.', when_ar)),
-        (t.owner_id, 'escalation',
+        (t.owner_id,
          left(format('%s moved "%s" to %s', me_en, t.title, to_en), 200), 'It''s off your list.',
          left(format('%s نقل «%s» لـ%s', me_ar, t.title, to_ar), 200), 'ما عاد عليك.'),
-        (t.assigner_id, 'escalation',
+        (t.assigner_id,
          left(format('%s moved "%s" from %s to %s', me_en, t.title, doer_en, to_en), 200), format('New due %s.', when_en),
          left(format('%s نقل «%s» من %s إلى %s', me_ar, t.title, doer_ar, to_ar), 200), format('موعدها الجديد %s.', when_ar))
-      ) as x(pid, kind, ten, ben, tar, bar)
-     where x.pid is not null and not public.same_login(x.pid, me)
-       and (x.kind <> 'escalation' or x.pid <> target)
+      ) as x(pid, ten, ben, tar, bar)
+     where x.pid is not null and x.pid <> target and not public.same_login(x.pid, me)
     on conflict (dedupe_key) do nothing;
+    -- (no new-doer line here if the generic one was already sent: the hand-over told them)
     insert into public.activity_log (actor_type, actor_id, subject_id, task_id, action, summary, summary_ar, reason, undoable)
     values ('user', me, t.owner_id, t.id, 'escalation_answered',
             format('Moved "%s" from %s to %s, due %s (late-task card)', t.title, doer_en, to_en, when_en),
@@ -577,17 +602,21 @@ begin
     if lvl <> 1 then raise exception 'Not on this card'; end if;
     -- Level 2 already went for this date and doer: say to whom and when, change nothing (R1)
     select string_agg(split_part(coalesce(nullif(pr.full_name_ar, ''), pr.full_name), ' ', 1), '، '), max(e.created_at)
-      into names, new_due
+      into names, up_at
       from public.task_escalations e join public.profiles pr on pr.id = e.to_id
      where e.task_id = t.id and e.due_at = t.due_at and e.owner_id = t.owner_id and e.level >= 2;
     if names is not null then
-      return jsonb_build_object('result', 'already_up', 'to', names, 'at', new_due);
+      return jsonb_build_object('result', 'already_up', 'to', names, 'at', up_at);
+    end if;
+    -- nobody above to tell: say so, the card stays (R1)
+    select string_agg(split_part(coalesce(nullif(pr.full_name_ar, ''), pr.full_name), ' ', 1), '، ') into names
+      from unnest(public.escalation_targets(t.id, 2)) x(id) join public.profiles pr on pr.id = x.id;
+    if names is null then
+      return jsonb_build_object('result', 'nobody_above');
     end if;
     -- the runner (send-followups, every minute) sends Level 2 now, whatever the day or hour
     update public.decisions set status = 'approved', resolved_by = me, resolved_at = now(),
            details = details || jsonb_build_object('answer', 'escalate') where id = d.id;
-    select string_agg(split_part(coalesce(nullif(pr.full_name_ar, ''), pr.full_name), ' ', 1), '، ') into names
-      from unnest(public.escalation_targets(t.id, 2)) x(id) join public.profiles pr on pr.id = x.id;
     insert into public.activity_log (actor_type, actor_id, subject_id, task_id, action, summary, summary_ar, reason, undoable)
     values ('user', me, t.owner_id, t.id, 'escalation_answered',
             format('Asked to escalate "%s" now', t.title), format('طلب تصعيد «%s» الحين', t.title),
@@ -619,11 +648,16 @@ begin
 
   if p_choice = 'ask' then
     if lvl < 2 then raise exception 'Not on this card'; end if;
-    -- a reminder to the doer in this person's name (send-followups sends it with Done / Need time / Need help)
-    insert into public.followups (task_id, recipient_id, scheduled_at, channel, status, message, message_ar)
-    values (t.id, t.owner_id, now(), 'push', 'scheduled',
-            format('💬 %s asks about "%s": where is it? Done, need more time, or need help?', me_en, t.title),
-            format('💬 %s يسأل عن «%s»: وين وصلت؟ خلصت، تبي وقت، ولا تحتاج مساعدة؟', me_ar, t.title));
+    if public.same_login(t.owner_id, me) then return jsonb_build_object('result', 'same'); end if;
+    -- its own alert to the doer (notify.ts sends it with ✅ / ⏳ / 🆘), never a reminder a snooze or «answered
+    -- recently» could swallow (R176); the reply says what really went (R1)
+    insert into public.alerts (profile_id, kind, subject_id, task_id, title, body, title_ar, body_ar, dedupe_key)
+    values (t.owner_id, 'escalation', me, t.id,
+            left(format('💬 %s asks about "%s"', me_en, t.title), 200), 'Where is it? Done, need more time, or need help?',
+            left(format('💬 %s يسأل عن «%s»', me_ar, t.title), 200), 'وين وصلت؟ خلصت، تبي وقت، ولا تحتاج مساعدة؟',
+            'esc_ask:' || d.id || ':' || t.owner_id)
+    on conflict (dedupe_key) do nothing
+    returning id into alert_id;
     update public.decisions set status = 'approved', resolved_by = me, resolved_at = now(),
            details = details || jsonb_build_object('answer', 'ask') where id = d.id;
     insert into public.activity_log (actor_type, actor_id, subject_id, task_id, action, summary, summary_ar, reason, undoable)
@@ -631,7 +665,7 @@ begin
             format('Asked %s about "%s" through Saree3', doer_en, t.title),
             format('سأل %s عن «%s» عن طريق سريع', doer_ar, t.title),
             'Late-task card: 💬 ask him for me', false);
-    return jsonb_build_object('result', 'asked');
+    return jsonb_build_object('result', 'asked', 'alert_id', alert_id, 'to', doer_ar);
   end if;
 
   raise exception 'Unknown answer %', p_choice;
@@ -777,6 +811,7 @@ begin
   end if;
   update public.task_escalations set done_told_at = now() where task_id = new.id and done_told_at is null;
   -- the late-task cards still waiting about it have nothing left to decide (R94)
+  perform set_config('muntej.escalation_ok', 'on', true);
   update public.decisions set status = 'expired', resolved_at = now(),
          details = details || jsonb_build_object('answer', 'closed')
    where task_id = new.id and status = 'pending' and details ? 'escalation';
@@ -786,6 +821,73 @@ $fn$;
 drop trigger if exists tell_escalated_when_done on public.tasks;
 create trigger tell_escalated_when_done after update of status on public.tasks
   for each row execute function public.tell_escalated_when_done();
+
+-- ─── a new date or a new doer settles the task's other late-task cards (R94, R164) ─
+-- an approved «more time», «⏳ عطه يومين», a move, an edit in the chat or the app: a card about the old date or the old
+-- doer has nothing left to decide. It leaves every list and count at once, and whoever held it hears it once (never the
+-- person who made the change — R34)
+create or replace function public.escalation_cards_follow_task()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $fn$
+declare
+  actor uuid := public.current_profile_id();
+  c record;
+begin
+  if new.due_at is not distinct from old.due_at and new.owner_id is not distinct from old.owner_id then
+    return new;
+  end if;
+  for c in
+    select d.id, d.manager_id from public.decisions d
+     where d.task_id = new.id and d.status = 'pending' and d.details ? 'escalation'
+       and ((d.details -> 'escalation' ->> 'due_at')::timestamptz is distinct from new.due_at
+            or (d.details -> 'escalation' ->> 'owner_id')::uuid is distinct from new.owner_id)
+  loop
+    perform set_config('muntej.escalation_ok', 'on', true);
+    update public.decisions set status = 'expired', resolved_at = now(),
+           details = details || jsonb_build_object('answer', 'stale') where id = c.id;
+    continue when public.same_login(c.manager_id, actor);
+    insert into public.alerts (profile_id, kind, subject_id, task_id, title, body, title_ar, body_ar, dedupe_key)
+    values (c.manager_id, 'escalation', new.owner_id, new.id,
+            left(format('"%s" changed: the late-task card is settled', new.title), 200),
+            case when new.due_at is distinct from old.due_at then 'It has a new date now.' else 'Someone else does it now.' end,
+            left(format('«%s» تغيّرت: بطاقة التأخير ما عاد لها داعي', new.title), 200),
+            case when new.due_at is distinct from old.due_at then 'صار لها موعد جديد.' else 'صارت عند شخص ثاني.' end,
+            'esc_stale:' || c.id)
+    on conflict (dedupe_key) do nothing;
+  end loop;
+  return new;
+end;
+$fn$;
+drop trigger if exists escalation_cards_follow_task on public.tasks;
+create trigger escalation_cards_follow_task after update of due_at, owner_id on public.tasks
+  for each row execute function public.escalation_cards_follow_task();
+
+-- ─── only the card's own answers change a late-task card (R92) ────────────────
+-- a generic «وافق» (Home, the Decisions screen, WhatsApp «d:») would move its date or owner the wrong way: refused here
+-- for every path; answer_escalation and the triggers above set muntej.escalation_ok for their own transaction
+create or replace function public.decision_escalation_guard()
+returns trigger
+language plpgsql
+set search_path = ''
+as $fn$
+begin
+  -- (settling a card as its task closes, is cancelled or comes back — expired / finished / pending — stays open to the
+  -- existing close paths: settle_cancelled_task, close_by_reply, reopen_restored_decisions…)
+  if coalesce(old.details, '{}'::jsonb) ? 'escalation' and new.status is distinct from old.status
+     and new.status in ('approved', 'declined')
+     and coalesce(current_setting('muntej.escalation_ok', true), '') <> 'on' then
+    raise exception 'A late-task card is answered with its own buttons · بطاقة التأخير تنجاوب بأزرارها'
+      using errcode = '42501';
+  end if;
+  return new;
+end;
+$fn$;
+drop trigger if exists decision_escalation_guard on public.decisions;
+create trigger decision_escalation_guard before update of status on public.decisions
+  for each row execute function public.decision_escalation_guard();
 
 -- the card answers and snoozes send their own, clearer lines: the generic "changed for you" skips them (R34)
 do $do$

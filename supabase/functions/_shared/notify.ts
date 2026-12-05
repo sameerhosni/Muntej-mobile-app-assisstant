@@ -7,7 +7,7 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { translationPending } from './task-text.ts';
 import { companyTags, consoleSeats, sendPush } from './push.ts';
 import { ACTION_TEMPLATE, inWindow, rtl, waButtons, waList, waTemplate, localizedFor } from './wa.ts';
-import { escalationCardsFor, foundItemIds, needsYouCards, shortTitle, toolCardsFor } from './wa-actions.ts';
+import { escalationCardsFor, escalationListRows, foundItemIds, needsYouCards, toolCardsFor } from './wa-actions.ts';
 import { escalationDecisionIds } from './escalation.ts';
 import { phCapture } from './posthog.ts';
 import { sendEmail } from './email.ts';
@@ -622,6 +622,18 @@ async function whatsAppAlert(
   // buttons. Several: ONE list message «خالد عنده 3 مهام متأخرة», a row per task opening its card (R121)
   const escAlerts = m.alerts.filter((a) => a.kind === 'escalation' && escalationDecisionIds(a.dedupe_key).length > 0);
   const escSent: PendingAlert[] = [];
+  // «💬 X يسأل عن «Y»» (a manager's «اسأله عني» on a late-task card): the doer answers right here (R91), each button its
+  // own id (R123)
+  for (const a of m.alerts.filter((x) => x.kind === 'escalation' && /^esc_ask:/.test(x.dedupe_key ?? '') && !!x.task_id)) {
+    const body = `*${(ar ? a.title_ar : null) ?? a.title}*\n${(ar ? a.body_ar : null) ?? a.body ?? ''}`.trim();
+    ok =
+      (await waButtons(person.phone, pre(a.task_id, rtl(ar, body)), [
+        { id: `h:done:${a.task_id}`, title: ar ? '✅ خلصت' : '✅ Done' },
+        { id: `h:need_time:${a.task_id}`, title: ar ? '⏳ أبي وقت' : '⏳ Need time' },
+        { id: `h:blocked:${a.task_id}`, title: ar ? '🆘 أبي مساعدة' : '🆘 Need help' },
+      ])) && ok;
+    escSent.push(a);
+  }
   for (const a of escAlerts) {
     const ids = escalationDecisionIds(a.dedupe_key);
     const list = await escalationCardsFor(admin, ids, [person.id], ar);
@@ -632,11 +644,9 @@ async function whatsAppAlert(
       continue;
     }
     // one row per card, its own id (R123), its task's name whole (R134) and what the alert said about it
-    const rows = list
-      .slice(0, 10)
-      .map((c) => ({ id: `ec:${c.decisionId}`, title: shortTitle({ title: c.taskTitle ?? c.title ?? '…' }, 24), description: (c.line ?? '').slice(0, 72) }))
-      .filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i);
-    ok = (await waList(person.phone, rtl(ar, `*${(ar ? a.title_ar : null) ?? a.title}*\n${ar ? 'اختر مهمة وقرّر فيها' : 'Pick one to decide'}`), ar ? '📋 المهام' : '📋 Tasks', rows)) && ok;
+    // 9 rows at most, then «📋 شوف الباقي» on the saved refs of this first list (R121, R122); the header carries «T2 · …»
+    const rows = await escalationListRows(admin, person.id, list, ar);
+    ok = (await waList(person.phone, pre(null, rtl(ar, `*${(ar ? a.title_ar : null) ?? a.title}*\n${ar ? 'اختر مهمة وقرّر فيها' : 'Pick one to decide'}`)), ar ? '📋 المهام' : '📋 Tasks', rows)) && ok;
   }
   const rest = m.alerts.filter((a) => !carded(a) && !replyable.includes(a) && !questions.includes(a) && !cancelAsks.includes(a) && !looksDone.includes(a) && !escSent.includes(a));
   if (rest.length) {

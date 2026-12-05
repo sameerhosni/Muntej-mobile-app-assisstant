@@ -26,6 +26,9 @@ export function useResolveDecision() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ decision: d, outcome, meId, moveTo, ownerId }: ResolveInput) => {
+      // a late-task card (escalation matrix, 3.00b) has its own answers (answer_escalation); a generic yes / no would
+      // move its date or owner the wrong way (R92), and the database refuses it too
+      if ((d.details as { escalation?: unknown } | null)?.escalation) throw new Error('late-task card: answer it with its own buttons');
       const now = new Date().toISOString();
       const taskTitle = d.task?.title ?? d.title;
       // an ask someone couldn't give directly (owner, 11 Nov): yes makes it yours (or the person you pick, by your own
