@@ -9,6 +9,41 @@ Last updated: 2026-12-05
 
 ---
 
+## Build plan: not built yet, in build order (analyst ranking, 5 Dec 2026)
+
+Only items with no code yet. Items in testing and console-only setup steps are left out. Ranked by how much they
+finish "create it and forget it": owner-approved items and half-done journeys first, extras and cleanup last.
+Status: ⬜ not started · 🔨 building · 🧪 on Muntej Test · ✅ live. Update the Status cell as each item moves.
+
+| Rank | Status | # · Item | Raised | Priority | Page + related pages | Description | If done | If not done | Needs from owner | Size |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | ⬜ | 3.00c What is finished leaves | 2026-12-02 (approved) | High | Tasks «يحتاجك» (38), Decisions (04), Home (01 / 25), Alerts (18), Chat (02) · server muntej-chat, whatsapp, notify | A decided or answered request leaves its card, alert and phone notification; a failed save comes back; undo. | «يحتاجك» means only open items, so managers trust it. | Old cards pile up, the count is wrong, people check by hand. | — | M |
+| 2 | ⬜ | 3.00i Email when a task reached nobody | 2026-12-02 (approved) | High | Server send-followups, autopilot, notify, email · Alerts (18) | If neither push nor WhatsApp delivers a task, the doer gets an email; the giver is still told. | Every task really reaches its doer. | Tasks sit unseen; the manager chases by phone. | OK for this email while report emails stay off (1.19) | S |
+| 3 | ⬜ | 3.00b leftover: escalate to a chosen person | 2026-12-05 | High | Task page (14), Chat (02) · server escalation, muntej-chat, parse-task, whatsapp | Pick on a task, or say «لو تأخرت صعّدها لسعد», who hears it when it is late. | Sensitive one-off tasks go to the right person. | Every task escalates the same way. | — | M |
+| 4 | ⬜ | 3.0 gap: joined by link, can't sign back in | 2026-11-04 | High | Join, Sign in, Profile (53) · server phone-auth, invite | Someone who joined by link with no mobile or email is asked for one, so they can sign in again. | No locked-out team members. | A locked-out doer stops closing tasks; the chain breaks quietly. | — | S |
+| 5 | ⬜ | O8 «❓ اسأل المرسل» on a found task | 2026-11-11 | Medium | Your tools (42), Tool (55) · server whatsapp, intake, muntej-chat | Ask the sender one question about a found task before adding it. | Fewer unclear tasks added, fewer rejected later. | Unclear found work is added wrong or ignored. | — | S |
+| 6 | ⬜ | 4.12 Tool lists in the reader's language | 2026-11-05 | Medium | Your tools (42), Tool (55) · useToolTasks | Tool-task lists show the translated title, like other lists. | Every task in each person's language. | Mixed languages on one screen look broken. | — | S |
+| 7 | ⬜ | 4.5 "You deleted your account" + re-add a leaver | 2026-10-23 | Medium | Sign in, Team (39) · server delete-account, phone-auth, invite | Clear message for a deleted account; a manager can bring a leaver back. | Rehires fixed in one tap. | Generic error; their tasks have no owner. | — | S |
+| 8 | ⬜ | 4.7 Setup status on Team + «كمّل هنا في الواتساب» | 2026-10-29 | Medium | Team (39), Invite (48) · server invite, onboarding-nudges, whatsapp | "Set up / not yet" next to each person; a WhatsApp button to finish setup there. | The manager sees who can receive tasks. | Tasks go to people not set up yet. | Meta approval of muntej_join, then a new version | S |
+| 9 | ⬜ | 3.00e Muntej in Chrome | 2026-12-02 (approved) | Medium | New Chrome extension · server intake, muntej-chat | Side panel + «أضفها لمنتج» on selected text in any web page. | Work reaches Muntej from wherever it is read. | Web work is copied in by hand, or lost. | Chrome Web Store developer account | L |
+| 10 | ⬜ | 4.10 Translate chat, messages, proof notes, comments | 2026-11-05 | Medium | Chat (02), Task page (14), Evidence (10) · server translate-task, localize-text | Translate the conversation around a task, not only the task. | Mixed-language teams work fully together. | A manager can't read a doer's proof note. | — | L |
+| 11 | ⬜ | 3.00m Background QA can't start the web app | 2026-12-04 | Medium | Internal: scripts/qa/background.mjs, run.mjs, ship.mjs | Start the web app like the release gate does, wait longer, keep its log. | Screen bugs caught after every test release. | Screen bugs reach testers. | — | S |
+| 12 | ⬜ | 3.00d leftover: rename / hide / search chats | 2026-12-02 | Low | Chat (02), «محادثاتي» list | Manage the chats list. | Old chats easy to find. | The list gets long; nothing breaks. | — | M |
+| 13 | ⬜ | 1.2c leftover: API key screen, invite email, own domain | 2026-10-24 | Low | Settings (new admin section) · server public-api, webhook-dispatch, invite | Admins make and revoke API keys; people added by API get an invitation; optional api.muntej.app. | Enterprises connect HR / ERP on their own. | Keys need our help; API-added people get no invite. | Apply the API migration and deploy first; decide the domain | M |
+| 14 | ⬜ | 4.3 Every linked account of a tool | 2026-10-23 | Low | Your tools (42), Tool (55) · useSources | The tool card lists every linked account, not only the first. | People see both Gmail accounts are read. | People link the second account again. | — | S |
+| 15 | ⬜ | 4.8 Company name from the email domain | 2026-10-29 | Low | Sign-up trigger · Setup chat (63) | "najm-logistics" → "Najm Logistics". | Cleaner first impression. | Admin fixes the name by hand. | — | S |
+| 16 | ⬜ | 4.9 Hindi checked by a person + Hindi templates | 2026-11-05 | Low | Main screens (01, 02, 14, 38) · server whatsapp | A Hindi speaker checks the machine translation before Hindi is advertised. | Hindi can be sold. | Machine wording risks a poor first impression. | A Hindi reviewer; send the templates to Meta | M |
+| 17 | ⬜ | 4.13 Demo Faisal has no profile | 2026-11-05 | Low | Sign in demo picker · seed | Re-link Faisal's demo login to his seeded profile. | Demos show a full employee view. | The demo shows an empty screen. | — | S |
+| 18 | ⬜ | 1.2d Muntej add-on inside Google Meet | 2026-10-24 | Low | New Meet side panel · server sync-sources, intake | A panel in Meet for quick-add and reading the meeting the moment it ends. | Meeting tasks captured right away. | Meet tasks still come from transcripts (works today). | Workspace Marketplace SDK setup; Meet Media API preview | L |
+| 19 | ⬜ | 4.1 Meeting bot for Zoom / Teams / Meet | 2026-10-23 | Low | New integration · server sync-sources, intake, transcribe | A paid meeting-bot service turns any call into tasks. | Covers Zoom and Teams companies. | Zoom and Teams calls are missed. | Pick and pay for a bot service | L |
+| 20 | ⬜ | 5.1 Drop old invite-code tables | 2026-10-23 | Low | New migration · invite function still uses them | Remove the code paths first, then the tables. | Cleaner database, less security surface. | Clutter only. | OK to delete data | S |
+| 21 | ⬜ | 5.2 Old side branches (hindi, task-translation) | 2026-10-23 | Low | Git only | Confirm both went live on 5 Nov, then delete the branches. | Tidy repo, no lost work. | Nothing for users. | OK to delete the branches | S |
+
+Checked and already built (rows below kept for history): 1.7 App Store link in invitations, 4.11 task page shows the
+description and definition of done. 4.4 (old follow-up text) no longer matters: those follow-ups have gone out.
+
+---
+
 ## 0. Nouran's testing, 9 Nov (fix one by one, owner picks the order)
 | # | Item |
 |---|---|
