@@ -71,3 +71,4 @@ Line format: ``- `<commit>` · <date> · ACCEPT · <what was reviewed>``
 - `31c39b8` · 2026-12-04 · ACCEPT · Chat: no done note on top of the model's own «أي مهمة تقصد؟» card. 1 pass.
 - `890bafe` · 2026-12-05 · ACCEPT · Meeting card details: every invitee's email, team/outside, free/busy; «عدّل» on the same card; WhatsApp lines and «⋯ خيارات»; Google-email line; length + time zone; description sent with the invite; typo warning. R198. 2 passes.
 - `bb262f0` · 2026-12-05 · ACCEPT · QA only: the WhatsApp meeting check sets its own phone and 24 h window. 1 pass.
+- `afb2bef` · 2026-12-05 · ACCEPT · Meetings never on a clashing time (nearest time free for everyone, «خلها …», a clashing send asks first with the confirmed time, real meeting times in the reason, 10-min buffer); meetings app-only on WhatsApp. R199. 2 passes.
