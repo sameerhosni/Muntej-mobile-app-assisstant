@@ -62,6 +62,8 @@ export function nextMorning(from: number) {
 /** «يوم عمل» · «يومين عمل» · «3 أيام عمل» · «11 يوم عمل» (R55) */
 export const arWorkDays = (n: number) => (n === 1 ? 'يوم عمل' : n === 2 ? 'يومين عمل' : n <= 10 ? `${n} أيام عمل` : `${n} يوم عمل`);
 export const enWorkDays = (n: number) => `${n} working day${n === 1 ? '' : 's'}`;
+/** «متأخرة» / «متأخرتين» after a count of tasks (R55) */
+export const lateAr = (n: number) => (n === 2 ? 'متأخرتين' : 'متأخرة');
 /** when the next level comes, said in the reminder: «بكرة» / «بعد يومين» / «بعد 3 أيام عمل» */
 export function whenNext(left: number, ar: boolean) {
   if (left <= 0) return ar ? 'اليوم' : 'today';
@@ -79,9 +81,20 @@ export function whenText(ms: number, ar: boolean) {
 function remindedText(n: number, replied: boolean, ar: boolean) {
   const r = ar
     ? n === 0 ? 'ولا تذكير وصله' : n === 1 ? 'ذكّرته مرة' : n === 2 ? 'ذكّرته مرتين' : `ذكّرته ${n} مرات`
-    : n === 0 ? 'none of my reminders reached them' : `I reminded them ${n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`}`;
-  const tail = replied ? (ar ? '، رد بس للحين ما خلصت' : '; they answered, but it is still open') : n === 0 ? '' : ar ? ' وما رد' : ', no reply';
+    : n === 0 ? 'None of my reminders reached them' : `I reminded them ${n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`}`;
+  const tail = replied ? (ar ? '، ورد بس للحين ما خلصت' : '. They replied, but it is still not done') : n === 0 ? '' : ar ? ' وما رد' : ', and they didn’t reply';
   return `${r}${tail}.`;
+}
+
+/** what the person above can do, as the card's buttons do it (✋ / 💬 / 🔁) */
+function stepIn(help: { p: Person; free: number } | null, doerEn: string, doerAr: string, ar: boolean) {
+  if (ar)
+    return help
+      ? `تقدر تتابعها بنفسك، أو تسأل ${doerAr} وين وصلت، أو تنقلها لـ${first(help.p, true)} (عنده ${Math.round(help.free)} ساعة فاضية هالأسبوع)`
+      : `تقدر تتابعها بنفسك، أو تسأل ${doerAr} وين وصلت`;
+  return help
+    ? `You can follow it up yourself, ask ${doerEn} where it is, or move it to ${first(help.p, false)} (${Math.round(help.free)} free hours this week)`
+    : `You can follow it up yourself, or ask ${doerEn} where it is`;
 }
 
 // ─── who ────────────────────────────────────────────────────────────────────────
@@ -117,13 +130,41 @@ async function targets(admin: SupabaseClient, taskId: string, level: 2 | 3): Pro
   return ((data ?? []) as string[]).filter(Boolean);
 }
 
-/** the name a reminder says («لو ما رديت، بعد يومين أبلّغ سعد»): Level 2's first person */
-export async function nextUpName(admin: SupabaseClient, taskId: string): Promise<{ en: string; ar: string } | null> {
+/** who a person told is to the doer, from the routing (R1: «مديره» only when they really are): the doer's own
+ *  manager · someone above that manager · the company's late-work contact · the admin fallback · other */
+export type WhoRole = 'manager' | 'above' | 'contact' | 'admin' | 'other';
+export async function whoRole(admin: SupabaseClient, targetId: string, doerId: string): Promise<WhoRole> {
+  const { data: d } = await admin.from('profiles').select('manager_id, account_id').eq('id', doerId).maybeSingle();
+  if (!d) return 'other';
+  if (d.manager_id === targetId) return 'manager';
+  const { data: acc } = await admin.from('accounts').select('escalation_contact_id').eq('id', d.account_id).maybeSingle();
+  if (acc?.escalation_contact_id === targetId) return 'contact';
+  let cur = d.manager_id as string | null;
+  for (let i = 0; i < 12 && cur; i++) {
+    const { data: p } = await admin.from('profiles').select('manager_id').eq('id', cur).maybeSingle();
+    cur = (p?.manager_id as string | null) ?? null;
+    if (cur === targetId) return 'above';
+  }
+  const { data: tp } = await admin.from('profiles').select('role').eq('id', targetId).maybeSingle();
+  return tp?.role === 'admin' ? 'admin' : 'other';
+}
+/** the name with who they are: «مديره نورة» / «نورة (فوق مديره)» / «نورة (مسؤول متابعة التأخير)» / «نورة (مدير الشركة)»;
+ *  `you`: said to the doer («مديرك») */
+export function whoText(name: string, role: WhoRole | null | undefined, ar: boolean, you = false): string {
+  if (ar)
+    return role === 'manager' ? `${you ? 'مديرك' : 'مديره'} ${name}` : role === 'above' ? `${name} (${you ? 'فوق مديرك' : 'فوق مديره'})` : role === 'contact' ? `${name} (مسؤول متابعة التأخير)` : role === 'admin' ? `${name} (مدير الشركة)` : name;
+  return role === 'manager' ? `${name} (${you ? 'your' : 'their'} manager)` : role === 'above' ? `${name} (above ${you ? 'your' : 'their'} manager)` : role === 'contact' ? `${name} (the company’s late-work contact)` : role === 'admin' ? `${name} (the company admin)` : name;
+}
+
+/** the name a reminder says («لو ما رديت، بعد يومين أبلّغ مديرك سعد»): Level 2's first person, and who they are */
+export async function nextUpName(admin: SupabaseClient, taskId: string): Promise<{ en: string; ar: string; role: WhoRole } | null> {
   const [id] = await targets(admin, taskId, 2).catch(() => [] as string[]);
   if (!id) return null;
   const { data } = await admin.from('profiles').select('full_name, full_name_ar').eq('id', id).maybeSingle();
   if (!data) return null;
-  return { en: (data.full_name as string).split(' ')[0], ar: ((data.full_name_ar as string | null) || (data.full_name as string)).split(' ')[0] };
+  const { data: t } = await admin.from('tasks').select('owner_id').eq('id', taskId).maybeSingle();
+  const role = t?.owner_id ? await whoRole(admin, id, t.owner_id as string).catch(() => 'other' as const) : 'other';
+  return { en: (data.full_name as string).split(' ')[0], ar: ((data.full_name_ar as string | null) || (data.full_name as string)).split(' ')[0], role };
 }
 
 /** the teammate with the most free hours this week whom `actor` may give the task to (the doer's teammates first,
@@ -350,9 +391,9 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
           subject_id: t.owner_id,
           task_id: t.id,
           action: 'escalated',
-          summary: `"${t.title}" is ${enWorkDays(days)} late: nobody above to tell (Level ${level})`,
-          summary_ar: `«${t.title}» متأخرة ${arWorkDays(days)}: ما فيه أحد فوق أبلّغه (المستوى ${level})`,
-          reason: 'No manager above, no escalation contact and no other admin',
+          summary: `"${t.title}" is ${enWorkDays(days)} late, but there is no manager above to tell`,
+          summary_ar: `«${t.title}» متأخرة ${arWorkDays(days)}، بس ما فيه مدير فوق أبلّغه`,
+          reason: 'No manager above, no contact set for late tasks, and no other admin',
         });
       continue;
     }
@@ -378,9 +419,9 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
       const moveDue = workingDaysAhead(now, 2);
       const next = level === 1 ? await nextUpName(admin, t.id) : null;
       const over = newDates >= s.max;
-      const ack = never ? { en: ' They never confirmed getting it.', ar: ' وما أكد استلامها أصلاً.' } : { en: '', ar: '' };
+      const ack = never ? { en: ' They never confirmed they got the task.', ar: ' وما أكّد إنه استلم المهمة أصلاً.' } : { en: '', ar: '' };
       const remind = { en: remindedText(reached, replied, false), ar: remindedText(reached, replied, true) };
-      const snz = snoozed ? { en: ` Snoozed the reminder ${snoozed === 1 ? 'once' : `${snoozed} times`} 🔕.`, ar: ` وأجّل التذكير ${snoozed === 1 ? 'مرة' : snoozed === 2 ? 'مرتين' : `${snoozed} مرات`} 🔕.` } : { en: '', ar: '' };
+      const snz = snoozed ? { en: ` They tapped “Remind me later” ${snoozed === 1 ? 'once' : `${snoozed} times`}.`, ar: ` وضغط «ذكّرني بعدين» ${snoozed === 1 ? 'مرة' : snoozed === 2 ? 'مرتين' : `${snoozed} مرات`}.` } : { en: '', ar: '' };
       let title: string;
       let titleAr: string;
       let rec: string;
@@ -388,49 +429,49 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
       let lineEn: string;
       let lineAr: string;
       if (level === 1) {
-        title = `"${t.title}" with ${doerEn} is ${enWorkDays(days)} late, no reply`;
-        titleAr = `«${t.title}» عند ${doerAr} متأخرة ${arWorkDays(days)} وما رد`;
+        title = `"${t.title}", which you gave ${doerEn}, is ${enWorkDays(days)} late and ${doerEn} hasn’t replied`;
+        titleAr = `«${t.title}» اللي عطيتها ${doerAr} متأخرة ${arWorkDays(days)}، وما رد`;
         rec = help
-          ? `Move it to ${first(help.p, false)}: ${Math.round(help.free)} h free this week`
+          ? `My suggestion: move it to ${first(help.p, false)}, who has ${Math.round(help.free)} free hours this week`
           : over
-            ? `Escalate it to ${next?.en ?? 'their manager'}: it already got ${newDates} new dates`
-            : `Give 2 more working days (until ${whenText(workingDaysAhead(now, 2), false)})`;
+            ? `My suggestion: tell ${next ? whoText(next.en, next.role, false) : 'the person above them'} now, because its due date already moved ${newDates} times`
+            : `My suggestion: give 2 more working days (until ${whenText(workingDaysAhead(now, 2), false)})`;
         recAr = help
-          ? `انقلها لـ${first(help.p, true)}: عنده ${Math.round(help.free)} ساعة فاضية هالأسبوع`
+          ? `اقتراحي: انقلها لـ${first(help.p, true)}، عنده ${Math.round(help.free)} ساعة فاضية هالأسبوع`
           : over
-            ? `صعّدها لـ${next?.ar ?? 'مديره'}: انعطى موعد جديد ${newDates === 1 ? 'مرة' : newDates === 2 ? 'مرتين' : `${newDates} مرات`} قبل`
-            : `عطه يومين عمل (لين ${whenText(workingDaysAhead(now, 2), true)})`;
-        const nextEn = next ? ` If nothing moves, I tell ${next.en} ${whenNext(s.l2 - days, false)}.` : '';
-        const nextAr = next ? ` لو ما تحرّك شي، أبلّغ ${next.ar} ${whenNext(s.l2 - days, true)}.` : '';
-        const thirdEn = over ? ` A 3rd new date isn't recommended (${newDates} given already).` : '';
-        const thirdAr = over ? ` ثالث تأجيل ما أنصح فيه (انعطى ${newDates === 1 ? 'مرة' : newDates === 2 ? 'مرتين' : `${newDates} مرات`}).` : '';
+            ? `اقتراحي: بلّغ ${next ? whoText(next.ar, next.role, true) : 'اللي فوقه'} الحين، لأن موعدها تغيّر ${newDates === 1 ? 'مرة' : newDates === 2 ? 'مرتين' : `${newDates} مرات`} قبل`
+            : `اقتراحي: أعطه يومين عمل زيادة (لين ${whenText(workingDaysAhead(now, 2), true)})`;
+        const nextEn = next ? ` If nothing changes, I’ll tell ${whoText(next.en, next.role, false)} ${whenNext(s.l2 - days, false)}.` : '';
+        const nextAr = next ? ` لو ما تغيّر شي، أبلّغ ${whoText(next.ar, next.role, true)} ${whenNext(s.l2 - days, true)}.` : '';
+        const thirdEn = over ? ` I don’t suggest moving the date again: it already moved ${newDates === 1 ? 'once' : newDates === 2 ? 'twice' : `${newDates} times`}.` : '';
+        const thirdAr = over ? ` ما أنصح تأجّلها مرة ثانية: موعدها تغيّر ${newDates === 1 ? 'مرة' : newDates === 2 ? 'مرتين' : `${newDates} مرات`} قبل.` : '';
         lineEn = `${remind.en}${ack.en}${snz.en}${thirdEn}${nextEn}`.trim();
         lineAr = `${remind.ar}${ack.ar}${snz.ar}${thirdAr}${nextAr}`.trim();
       } else if (level === 2) {
         if (reason === 'escalate_now') {
-          title = `⬆️ ${giverEn} asks you to follow up "${t.title}" with ${doerEn} (${enWorkDays(days)} late)`;
-          titleAr = `⬆️ ${giverAr} يبيك تتابع «${t.title}» مع ${doerAr} (متأخرة ${arWorkDays(days)})`;
+          title = `⬆️ ${giverEn} asks you to step in: "${t.title}" with ${doerEn} is ${enWorkDays(days)} late`;
+          titleAr = `⬆️ ${giverAr} يبيك تتدخل: «${t.title}» عند ${doerAr} متأخرة ${arWorkDays(days)}`;
         } else if (reason === 'missed_new_date') {
-          title = `⬆️ ${doerEn} missed the new date for "${t.title}" (from ${giverEn})`;
-          titleAr = `⬆️ ${doerAr} فات عليه الموعد الجديد في «${t.title}» (من ${giverAr})`;
+          title = `⬆️ ${doerEn} missed the new due date for "${t.title}" (a task from ${giverEn})`;
+          titleAr = `⬆️ ${doerAr} فاته الموعد الجديد لـ«${t.title}» (مهمة من ${giverAr})`;
         } else {
-          title = `⬆️ ${doerEn} is ${enWorkDays(days)} late on "${t.title}" (from ${giverEn})`;
-          titleAr = `⬆️ ${doerAr} متأخر ${arWorkDays(days)} في «${t.title}» (من ${giverAr})`;
+          title = `⬆️ ${doerEn} is ${enWorkDays(days)} late on "${t.title}" (a task from ${giverEn})`;
+          titleAr = `⬆️ ${doerAr} متأخر ${arWorkDays(days)} في «${t.title}» (مهمة من ${giverAr})`;
         }
-        rec = help ? `Follow it up yourself, or move it to ${first(help.p, false)} (${Math.round(help.free)} h free)` : 'Follow it up yourself, or ask them for me';
-        recAr = help ? `تابعها أنت، أو انقلها لـ${first(help.p, true)} (عنده ${Math.round(help.free)} ساعة فاضية)` : 'تابعها أنت، أو أسأله عنك';
-        lineEn = `${reason === 'missed_new_date' ? `The new date was ${whenText(due, false)}. ` : ''}${remind.en}${ack.en}`.trim();
-        lineAr = `${reason === 'missed_new_date' ? `كان موعدها الجديد ${whenText(due, true)}. ` : ''}${remind.ar}${ack.ar}`.trim();
+        rec = stepIn(help, doerEn, doerAr, false);
+        recAr = stepIn(help, doerEn, doerAr, true);
+        lineEn = `I’m telling you so you can step in. ${reason === 'missed_new_date' ? `The new due date was ${whenText(due, false)}. ` : ''}${remind.en}${ack.en}`.trim();
+        lineAr = `أبلّغك عشان تتدخل. ${reason === 'missed_new_date' ? `موعدها الجديد كان ${whenText(due, true)}. ` : ''}${remind.ar}${ack.ar}`.trim();
       } else {
         const told = l2Names.filter(Boolean).map((p) => first(p, false)).join(', ');
         const toldAr = l2Names.filter(Boolean).map((p) => first(p, true)).join('، ');
         const ago = l2Row ? workingMornings(Date.parse(l2Row.created_at), now) : 0;
-        title = `⬆️ "${t.title}" with ${doerEn} is ${enWorkDays(days)} late (from ${giverEn})`;
-        titleAr = `⬆️ «${t.title}» عند ${doerAr} متأخرة ${arWorkDays(days)} (من ${giverAr})`;
-        rec = help ? `Follow it up yourself, or move it to ${first(help.p, false)} (${Math.round(help.free)} h free)` : 'Follow it up yourself, or ask them for me';
-        recAr = help ? `تابعها أنت، أو انقلها لـ${first(help.p, true)} (عنده ${Math.round(help.free)} ساعة فاضية)` : 'تابعها أنت، أو أسأله عنك';
-        lineEn = `${told ? `I told ${told} ${enWorkDays(ago)} ago and it is still open. ` : ''}${remind.en}${ack.en}`.trim();
-        lineAr = `${toldAr ? `بلّغت ${toldAr} قبل ${arWorkDays(ago)} وللحين مفتوحة. ` : ''}${remind.ar}${ack.ar}`.trim();
+        title = `⬆️ Still late: "${t.title}" with ${doerEn} is ${enWorkDays(days)} late (a task from ${giverEn})`;
+        titleAr = `⬆️ للحين متأخرة: «${t.title}» عند ${doerAr} متأخرة ${arWorkDays(days)} (مهمة من ${giverAr})`;
+        rec = stepIn(help, doerEn, doerAr, false);
+        recAr = stepIn(help, doerEn, doerAr, true);
+        lineEn = `I’m telling you so you can step in. ${told ? `I told ${told} ${enWorkDays(ago)} ago and it is still not done. ` : ''}${remind.en}${ack.en}`.trim();
+        lineAr = `أبلّغك عشان تتدخل. ${toldAr ? `بلّغت ${toldAr} قبل ${arWorkDays(ago)} وللحين ما خلصت. ` : ''}${remind.ar}${ack.ar}`.trim();
       }
       // the card (its own alert comes grouped below, not from the decisions trigger — R192)
       const { data: dec, error: decErr } = await admin
@@ -443,7 +484,7 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
           title,
           title_ar: titleAr,
           details: {
-            escalation: { level, due_at: t.due_at, owner_id: t.owner_id, escalation_id: escId, reason, next_en: next?.en ?? null, next_ar: next?.ar ?? null },
+            escalation: { level, due_at: t.due_at, owner_id: t.owner_id, escalation_id: escId, reason, next_en: next?.en ?? null, next_ar: next?.ar ?? null, next_role: next?.role ?? null },
             overdue: days,
             // the line under the title, in Arabic (recommendation_reason holds the English one)
             reason_ar: lineAr,
@@ -476,6 +517,8 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
       if (!linked) console.error('escalation claim link', escId, dec.id);
       const nameEn = first(target, false);
       const nameAr = first(target, true);
+      // who they are to the doer, from the routing (R1)
+      const role = level === 1 ? null : await whoRole(admin, toId, t.owner_id).catch(() => 'other' as const);
       for (const pid of told) {
         if (quiet && sameLogin(pid, quiet)) continue;
         const isDoer = pid === t.owner_id;
@@ -483,24 +526,24 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
           escId,
           taskId: t.id,
           doer: t.owner_id,
-          title: isDoer ? `⬆️ I told ${nameEn} about "${t.title}"` : `⬆️ I told ${nameEn} about "${t.title}" with ${doerEn}`,
-          titleAr: isDoer ? `⬆️ بلّغت ${nameAr} عن «${t.title}»` : `⬆️ بلّغت ${nameAr} عن «${t.title}» عند ${doerAr}`,
-          body: isDoer ? `It is ${enWorkDays(days)} late. Done, or need time? Tell me.` : `It is ${enWorkDays(days)} late; ${nameEn} has a card to decide.`,
-          bodyAr: isDoer ? `متأخرة ${arWorkDays(days)}. لو خلصت أو تحتاج وقت، قل لي.` : `متأخرة ${arWorkDays(days)}، ووصلت ${nameAr} بطاقة يقرر فيها.`,
+          title: isDoer ? `⬆️ I told ${whoText(nameEn, role, false, true)} that "${t.title}" is late` : `⬆️ I told ${whoText(nameEn, role, false)} that "${t.title}" with ${doerEn} is late`,
+          titleAr: isDoer ? `⬆️ بلّغت ${whoText(nameAr, role, true, true)} إن «${t.title}» متأخرة` : `⬆️ بلّغت ${whoText(nameAr, role, true)} إن «${t.title}» عند ${doerAr} متأخرة`,
+          body: isDoer ? `It is ${enWorkDays(days)} late. If it’s done or you need more time, tell me.` : `It is ${enWorkDays(days)} late. ${nameEn} can now decide what to do with it.`,
+          bodyAr: isDoer ? `متأخرة ${arWorkDays(days)}. لو خلصت أو تحتاج وقت زيادة، قل لي.` : `متأخرة ${arWorkDays(days)}، و${nameAr} يقدر الحين يقرر وش يسوي فيها.`,
         });
       }
       cards.set(toId, [
         ...(cards.get(toId) ?? []),
-        { decisionId: dec.id as string, taskId: t.id, doer: t.owner_id, level, en: title, ar: titleAr, lineEn: `"${t.title}" · ${enWorkDays(days)}`, lineAr: `«${t.title}» · ${arWorkDays(days)}`, bodyEn: `${lineEn} ${rec}.`.trim(), bodyAr: `${lineAr} ${recAr}.`.trim() },
+        { decisionId: dec.id as string, taskId: t.id, doer: t.owner_id, level, en: title, ar: titleAr, lineEn: `"${t.title}" · ${enWorkDays(days)} late`, lineAr: `«${t.title}» · متأخرة ${arWorkDays(days)}`, bodyEn: `${lineEn} ${rec}.`.trim(), bodyAr: `${lineAr} ${recAr}.`.trim() },
       ]);
       await admin.from('activity_log').insert({
         actor_type: 'muntej',
         subject_id: t.owner_id,
         task_id: t.id,
         action: 'escalated',
-        summary: `Escalated "${t.title}" to ${nameEn} (Level ${level}: ${enWorkDays(days)} late${reason === 'missed_new_date' ? ', missed its new date' : reason === 'escalate_now' ? `, ${giverEn} asked` : ''})`,
-        summary_ar: `صعّدت «${t.title}» لـ${nameAr} (المستوى ${level}: متأخرة ${arWorkDays(days)}${reason === 'missed_new_date' ? '، فات موعدها الجديد' : reason === 'escalate_now' ? `، ${giverAr} طلب` : ''})`,
-        reason: `${lineEn} Fridays and Saturdays not counted; a snooze never stops it`,
+        summary: `Told ${level === 1 ? `${nameEn} (who gave it)` : whoText(nameEn, role, false)} that "${t.title}" is ${enWorkDays(days)} late${reason === 'missed_new_date' ? ' and missed its new due date' : reason === 'escalate_now' ? `, because ${giverEn} asked` : ''}`,
+        summary_ar: `بلّغت ${level === 1 ? `${nameAr} (اللي عطاها)` : whoText(nameAr, role, true)} إن «${t.title}» متأخرة ${arWorkDays(days)}${reason === 'missed_new_date' ? ' وفاتها موعدها الجديد' : reason === 'escalate_now' ? `، لأن ${giverAr} طلب` : ''}`,
+        reason: `${lineEn} Fridays and Saturdays don’t count. “Remind me later” never stops this.`,
       });
       steps.push({ task: t.id, level, to: toId, reason });
     }
@@ -522,8 +565,8 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
             kind: 'escalation',
             subject_id: sameDoer ? list[0].doer : null,
             task_id: null,
-            title: sameDoer ? `⬆️ ${first(d, false)} has ${list.length} late tasks` : `⬆️ ${list.length} late tasks need you`,
-            title_ar: sameDoer ? `⬆️ ${first(d, true)} عنده ${arTasks(list.length)} متأخرة` : `⬆️ ${arTasks(list.length)} متأخرة تحتاجك`,
+            title: sameDoer ? `⬆️ ${first(d, false)} has ${list.length} late tasks that need your decision` : `⬆️ ${list.length} late tasks need your decision`,
+            title_ar: sameDoer ? `⬆️ ${first(d, true)} عنده ${arTasks(list.length)} ${lateAr(list.length)} تحتاج قرارك` : `⬆️ ${arTasks(list.length)} ${lateAr(list.length)} تحتاج قرارك`,
             body: list.map((c) => c.lineEn).join('\n'),
             body_ar: list.map((c) => c.lineAr).join('\n'),
             dedupe_key: `escd:${to}:${list.map((c) => c.decisionId).sort().join(',')}`,
@@ -539,8 +582,8 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
             kind: 'escalation',
             subject_id: null,
             task_id: null,
-            title: `⬆️ I escalated ${list.length} late tasks`,
-            title_ar: `⬆️ صعّدت ${arTasks(list.length)} متأخرة`,
+            title: `⬆️ I told the person above about ${list.length} late tasks`,
+            title_ar: `⬆️ بلّغت اللي فوق عن ${arTasks(list.length)} ${lateAr(list.length)}`,
             body: list.map((l) => l.title.replace(/^⬆️ /, '')).join('\n'),
             body_ar: list.map((l) => l.titleAr.replace(/^⬆️ /, '')).join('\n'),
             dedupe_key: `escl:${to}:${list.map((l) => l.escId).sort().join(',')}`,

@@ -15,7 +15,7 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { getCaller, HttpError, json, serve } from '../_shared/http.ts';
 import { adminClient } from '../_shared/push.ts';
 import { deliverPending } from '../_shared/notify.ts';
-import { escalationOn, nextUpName, settingsFor, whenNext, workingMornings } from '../_shared/escalation.ts';
+import { arWorkDays, enWorkDays, escalationOn, nextUpName, settingsFor, whenNext, whoText, workingMornings } from '../_shared/escalation.ts';
 
 type Rule = 'chase_late' | 'help_blocked' | 'rebalance' | 'find_owner' | 'auto_approve';
 type Person = {
@@ -315,9 +315,17 @@ async function run(admin: SupabaseClient, dry: boolean) {
         const next = await nextUpName(admin, t.id);
         const l2 = (await settingsFor(admin, [owner.account_id])).get(owner.account_id)?.l2 ?? 3;
         const left = l2 - workingMornings(due, now);
-        const lead = n === 1 ? chaseText(0, t.title, t.due_at, '', '') : chaseText(1, t.title, t.due_at, '', '');
-        txt.message = next ? `${lead.message}. If I don't hear back, I'll tell ${next.en} ${whenNext(left, false)}` : lead.message;
-        txt.message_ar = next ? `${lead.message_ar}. لو ما رديت، ${whenNext(left, true)} أبلّغ ${next.ar}` : lead.message_ar;
+        // from the 2nd one: how late it is now, in working days, and what the answers do (owner, 5 Dec: clear to anyone)
+        const late = workingMornings(due, now);
+        const lead =
+          n === 1 || late < 1
+            ? chaseText(0, t.title, t.due_at, '', '')
+            : {
+                message: `It is ${enWorkDays(late)} late now (it was due ${whenText(t.due_at, false)}). Done, need more time, or need help? Tell me`,
+                message_ar: `صارت متأخرة ${arWorkDays(late)} (موعدها كان ${whenText(t.due_at, true)}). خلصت، أو تحتاج وقت زيادة، أو تحتاج مساعدة؟ قل لي`,
+              };
+        txt.message = next ? `${lead.message}. If I don't hear back, I'll tell ${whoText(next.en, next.role, false, true)} ${whenNext(left, false)}` : lead.message;
+        txt.message_ar = next ? `${lead.message_ar}. لو ما رديت، ${whenNext(left, true)} أبلّغ ${whoText(next.ar, next.role, true, true)}` : lead.message_ar;
       }
       // the next open step makes the ask concrete
       const next = openSteps.filter((s) => s.task_id === t.id).sort((a, b) => a.position - b.position)[0];

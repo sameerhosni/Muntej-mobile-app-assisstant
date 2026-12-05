@@ -59,6 +59,7 @@ export function EscalationCard({ card, team, bare = false }: { card: EscalationC
   const name = (p: Person | undefined) => (p ? ((ar && p.full_name_ar) || p.full_name).split(' ')[0] : '');
   const sug = typeof det.suggested_owner_id === 'string' ? team.find((p) => p.id === det.suggested_owner_id) : undefined;
   const next = ar ? esc.next_ar : esc.next_en;
+  const doerName = name(team.find((p) => p.id === esc.owner_id));
   const line = ar ? (typeof det.reason_ar === 'string' ? det.reason_ar : '') : card.recommendation_reason ?? '';
   const rec = (ar && card.recommendation_ar) || card.recommendation;
 
@@ -110,9 +111,9 @@ export function EscalationCard({ card, team, bare = false }: { card: EscalationC
       ? [
           { key: 'more_time', label: t('giveTime') },
           ...(sug ? [{ key: 'move' as const, label: t('moveTo', { name: name(sug) }) }] : []),
-          { key: 'escalate', label: next ? t('tellNext', { name: next }) : t('escalateNow') },
+          { key: 'escalate', label: next ? t(esc.next_role === 'manager' ? 'tellNextManager' : 'tellNext', { name: next }) : t('escalateNow') },
         ]
-      : [{ key: 'mine', label: t('mine') }, { key: 'ask', label: t('ask') }, ...(sug ? [{ key: 'move' as const, label: t('moveTo', { name: name(sug) }) }] : [])];
+      : [{ key: 'mine', label: t('mine') }, { key: 'ask', label: doerName ? t('askName', { name: doerName }) : t('ask') }, ...(sug ? [{ key: 'move' as const, label: t('moveTo', { name: name(sug) }) }] : [])];
 
   const body = (
     <View style={{ gap: spacing.sm }}>

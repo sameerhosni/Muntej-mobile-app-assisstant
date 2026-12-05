@@ -701,7 +701,7 @@ async function sendOne(
             ? `⬆️ ${arTasks(n)} ${n === 2 ? 'متأخرتين تنتظر' : 'متأخرة تنتظر'} قرارك`
             : (lang as string) === 'hi'
               ? `⬆️ ${n} देर वाले काम आपके फ़ैसले के इंतज़ार में`
-              : `⬆️ ${n} late task${n === 1 ? '' : 's'} wait for your call`,
+              : `⬆️ ${n} late task${n === 1 ? '' : 's'} need${n === 1 ? 's' : ''} your decision`,
         items: ((waiting ?? []) as unknown as { task: { title: string } | null }[]).filter((w) => !!w.task).slice(0, 3).map((w) => titleIn(w.task as never, lang)),
       });
     // "New for you": up to two features from the last 2 weeks this person hasn't tried (or turned down) yet

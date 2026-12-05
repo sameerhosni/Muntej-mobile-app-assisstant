@@ -393,10 +393,10 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
         expect(rows.includes(`sz:2h:${t.id}`) && rows.includes(`sz:tm:${t.id}`) && rows.includes(`h:done:${t.id}`), `rows: ${rows.join(', ')} · ${textOf(card).slice(0, 120)}`);
         expect(new Set(rows).size === rows.length, `repeated ids: ${rows.join(', ')}`);
         const snoozed = textOf(await tap(khalidPhone, `sz:2h:${t.id}`));
-        expect(/أذكّرك/.test(snoozed) && /التصعيد يمشي بموعده/.test(snoozed), `reply: ${snoozed.slice(0, 160)}`);
+        expect(/أذكّرك/.test(snoozed) && /ما يوقف التبليغ عن التأخير/.test(snoozed), `reply: ${snoozed.slice(0, 160)}`);
         const [{ k }] = await sql(`select count(*)::int k from public.task_snoozes where task_id = '${t.id}' and profile_id = '${KHALID}'`);
         expect(k === 1, 'no snooze saved');
-        // the giver's Level 1 card: ⏳ / 🔁 / ⬆️ with their own ids; «⏳ عطه يومين» moves the date as him
+        // the giver's Level 1 card: ⏳ / 🔁 / ⬆️ with their own ids; «⏳ أعطه يومين زيادة» moves the date as him
         await climb([t.id], at);
         const [dec] = await cardsOf(t.id);
         const opened = await tap(bossPhone, `ec:${dec.id}`);
@@ -409,7 +409,7 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
         expect(d2.status === 'approved' && d2.a === 'more_time', `card: ${JSON.stringify(d2)}`);
         // an old tap on the same card: says it's decided, changes nothing (R133)
         const again = textOf(await tap(bossPhone, `es:mt:${dec.id}`));
-        expect(/سبق وانحسمت|Already decided/.test(again), `second tap: ${again.slice(0, 120)}`);
+        expect(/انجاوبت من قبل|already answered/.test(again), `second tap: ${again.slice(0, 120)}`);
         const [told] = await sql(`select title_ar from public.alerts where task_id = '${t.id}' and profile_id = '${KHALID}' and dedupe_key like 'esc_answer:%'`);
         expect(/عطاك وقت/.test(told?.title_ar ?? ''), `the doer wasn’t told: ${told?.title_ar}`);
         return said.slice(0, 80);

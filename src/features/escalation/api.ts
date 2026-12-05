@@ -9,7 +9,7 @@ import { featureUsed } from '@/features/launch/launch';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const untyped = supabase as any;
 
-export type EscalationInfo = { level: 1 | 2 | 3; due_at: string; owner_id: string; reason?: string; next_en?: string | null; next_ar?: string | null };
+export type EscalationInfo = { level: 1 | 2 | 3; due_at: string; owner_id: string; reason?: string; next_en?: string | null; next_ar?: string | null; next_role?: string | null };
 
 /** a decision that is a late-task card (it carries details.escalation) */
 export function escalationOf(d: { details?: unknown } | null | undefined): EscalationInfo | null {

@@ -168,7 +168,8 @@ export async function needsYouCards(admin: SupabaseClient, meId: string, ar: boo
         [
           `⚖️ *${(ar && d.title_ar) || d.title}*`,
           ...(reason ? [`💬 «${reason.slice(0, 200)}»`] : []),
-          ...(rec ? [`💡 ${ar ? 'اقتراحي' : 'My suggestion'}: ${rec}`] : []),
+          // (the line says itself what it is: «اقتراحي: …» for the giver, «تقدر …» above)
+        ...(rec ? [`💡 ${rec}`] : []),
         ].join('\n'),
       ),
       // an ask someone couldn't give directly: add it to you, or not (owner, 11 Nov)
@@ -663,23 +664,23 @@ type EscDecision = {
   task?: { title: string; translations?: unknown } | null;
 };
 
-/** one late-task card: Level 1 (the giver) ⏳ عطه يومين · 🔁 لـ<name> · ⬆️ صعّدها الحين; Level 2 / 3 ✋ أتابعها أنا ·
- *  💬 اسأله عني · 🔁 لـ<name>. Each button its own id (R123); a tap re-reads the card and the task (R133) */
+/** one late-task card: Level 1 (the giver) ⏳ أعطه يومين زيادة · 🔁 انقلها لـ<name> · ⬆️ بلّغ <name>; Level 2 / 3
+ *  ✋ أتابعها بنفسي · 💬 اسأله وين وصلت · 🔁 انقلها لـ<name>. Each button its own id (R123); a tap re-reads the card and the task (R133) */
 export function escalationCard(d: EscDecision, sug: { full_name: string; full_name_ar: string | null } | undefined, ar: boolean): WaCard {
   const det = (d.details ?? {}) as Record<string, unknown>;
-  const esc = (det.escalation ?? {}) as { level?: number; next_ar?: string | null; next_en?: string | null };
+  const esc = (det.escalation ?? {}) as { level?: number; next_ar?: string | null; next_en?: string | null; next_role?: string | null };
   const level = Number(esc.level ?? 1);
   const rec = ((ar && d.recommendation_ar) || d.recommendation) as string | null;
   const sugName = sug ? ((ar && sug.full_name_ar) || sug.full_name).split(' ')[0] : null;
-  const move = sugName && d.task_id ? [{ id: `es:mv:${d.id}`, title: clip(`🔁 ${ar ? 'لـ' : 'To '}${sugName}`, 20) }] : [];
+  const move = sugName && d.task_id ? [{ id: `es:mv:${d.id}`, title: clip(`🔁 ${ar ? 'انقلها لـ' : 'Move to '}${sugName}`, 20) }] : [];
   const buttons: WaButton[] =
     level === 1
       ? [
-          { id: `es:mt:${d.id}`, title: ar ? '⏳ عطه يومين' : '⏳ Give 2 days' },
+          { id: `es:mt:${d.id}`, title: ar ? '⏳ أعطه يومين زيادة' : '⏳ Give 2 more days' },
           ...move,
-          { id: `es:up:${d.id}`, title: clip(esc.next_ar && ar ? `⬆️ بلّغ ${esc.next_ar}` : esc.next_en && !ar ? `⬆️ Tell ${esc.next_en}` : ar ? '⬆️ صعّدها الحين' : '⬆️ Escalate now', 20) },
+          { id: `es:up:${d.id}`, title: clip(esc.next_ar && ar ? `⬆️ بلّغ ${esc.next_role === 'manager' ? 'مديره ' : ''}${esc.next_ar}` : esc.next_en && !ar ? `⬆️ Tell ${esc.next_en} now` : ar ? '⬆️ بلّغ اللي فوقه' : '⬆️ Tell the one above', 20) },
         ]
-      : [{ id: `es:me:${d.id}`, title: ar ? '✋ أتابعها أنا' : "✋ I'll follow up" }, { id: `es:ak:${d.id}`, title: ar ? '💬 اسأله عني' : '💬 Ask for me' }, ...move];
+      : [{ id: `es:me:${d.id}`, title: ar ? '✋ أتابعها بنفسي' : "✋ I'll follow it up" }, { id: `es:ak:${d.id}`, title: ar ? '💬 اسأله وين وصلت' : '💬 Ask where it is' }, ...move];
   // (R123: never two buttons with one id)
   const unique = buttons.filter((b, i, all) => all.findIndex((x) => x.id === b.id) === i);
   const days = Number(det.overdue ?? 0);
@@ -696,7 +697,8 @@ export function escalationCard(d: EscDecision, sug: { full_name: string; full_na
         `${level === 1 ? '⏰ ' : ''}*${(ar && d.title_ar) || d.title}*`,
         // what the reminders did, in the reader's language (built from the data by the runner, R160)
         ...(ar ? (typeof det.reason_ar === 'string' && det.reason_ar ? [det.reason_ar] : []) : d.recommendation_reason ? [d.recommendation_reason] : []),
-        ...(rec ? [`💡 ${ar ? 'اقتراحي' : 'My suggestion'}: ${rec}`] : []),
+        // (the line says itself what it is: «اقتراحي: …» for the giver, «تقدر …» above)
+        ...(rec ? [`💡 ${rec}`] : []),
       ].join('\n'),
     ),
     buttons: unique,

@@ -86,10 +86,10 @@ export function morningLabel(ar: boolean, now = Date.now()) {
 export function snoozeRows(taskId: string, ar: boolean): WaRow[] {
   const rows: WaRow[] = [
     { id: `h:done:${taskId}`, title: ar ? '✅ خلصت' : '✅ Done' },
-    { id: `h:need_time:${taskId}`, title: ar ? '⏳ أبي وقت' : '⏳ Need time', description: ar ? 'تطلب موعد جديد من اللي عطاك' : 'Ask whoever gave it for a new date' },
-    { id: `h:blocked:${taskId}`, title: ar ? '🆘 أبي مساعدة' : '🆘 Need help' },
-    { id: `sz:2h:${taskId}`, title: ar ? '🔕 ذكّرني بعد ساعتين' : '🔕 Remind me in 2 h', description: ar ? 'التصعيد يمشي بموعده' : 'Escalation keeps its days' },
-    { id: `sz:tm:${taskId}`, title: ar ? `🔕 ذكّرني ${morningLabel(true)}` : `🔕 ${morningLabel(false).replace(/^t/, 'T')}`, description: ar ? 'التصعيد يمشي بموعده' : 'Escalation keeps its days' },
+    { id: `h:need_time:${taskId}`, title: ar ? '⏳ أحتاج وقت زيادة' : '⏳ Need more time', description: ar ? 'تطلب موعد جديد من اللي عطاك المهمة' : 'Ask whoever gave you the task for a new date' },
+    { id: `h:blocked:${taskId}`, title: ar ? '🆘 أحتاج مساعدة' : '🆘 I need help' },
+    { id: `sz:2h:${taskId}`, title: ar ? '🔕 ذكّرني بعد ساعتين' : '🔕 Remind me in 2 hours', description: ar ? 'أذكّرك وقتها، والتبليغ عن التأخير يمشي في موعده' : 'I remind you then; the late-task alerts still go on time' },
+    { id: `sz:tm:${taskId}`, title: ar ? `🔕 ذكّرني ${morningLabel(true)}` : `🔕 ${morningLabel(false).replace(/^t/, 'T')}`, description: ar ? 'أذكّرك وقتها، والتبليغ عن التأخير يمشي في موعده' : 'I remind you then; the late-task alerts still go on time' },
   ];
   return rows.filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i);
 }

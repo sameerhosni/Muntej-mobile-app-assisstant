@@ -629,8 +629,8 @@ async function whatsAppAlert(
     ok =
       (await waButtons(person.phone, pre(a.task_id, rtl(ar, body)), [
         { id: `h:done:${a.task_id}`, title: ar ? '✅ خلصت' : '✅ Done' },
-        { id: `h:need_time:${a.task_id}`, title: ar ? '⏳ أبي وقت' : '⏳ Need time' },
-        { id: `h:blocked:${a.task_id}`, title: ar ? '🆘 أبي مساعدة' : '🆘 Need help' },
+        { id: `h:need_time:${a.task_id}`, title: ar ? '⏳ أحتاج وقت زيادة' : '⏳ Need more time' },
+        { id: `h:blocked:${a.task_id}`, title: ar ? '🆘 أحتاج مساعدة' : '🆘 I need help' },
       ])) && ok;
     escSent.push(a);
   }

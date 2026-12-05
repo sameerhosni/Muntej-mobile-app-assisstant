@@ -282,9 +282,9 @@ begin
     raise exception 'Only the company admin can change this · الإعداد هذا لمدير الشركة';
   end if;
   -- the giver's card comes at 2 working days, so the doer's manager comes after it (3 at least)
-  if p_l2 is null or p_l2 < 3 or p_l2 > 30 then raise exception 'Level 2: 3 to 30 working days (the giver''s card comes at 2)'; end if;
-  if p_l3 is null or p_l3 <= p_l2 or p_l3 > 60 then raise exception 'Level 3 comes after Level 2 (up to 60 working days)'; end if;
-  if p_max is null or p_max < 0 or p_max > 10 then raise exception 'New dates: 0 to 10'; end if;
+  if p_l2 is null or p_l2 < 3 or p_l2 > 30 then raise exception 'Telling their manager: 3 to 30 working days (the card to whoever gave it comes after 2)'; end if;
+  if p_l3 is null or p_l3 <= p_l2 or p_l3 > 60 then raise exception 'Telling one level higher must come after telling their manager (up to 60 working days)'; end if;
+  if p_max is null or p_max < 0 or p_max > 10 then raise exception 'New due dates: 0 to 10'; end if;
   if p_contact is not null and not exists (
     select 1 from public.profiles where id = p_contact and account_id = acct and status = 'active' and not coalesce(hidden, false)
   ) then
@@ -295,8 +295,8 @@ begin
    where id = acct;
   insert into public.activity_log (actor_type, actor_id, subject_id, action, summary, summary_ar, reason, undoable)
   values ('user', me, me, 'escalation_settings',
-          format('Late-work ladder: Level 2 after %s working days, Level 3 after %s, up to %s new dates', p_l2, p_l3, p_max),
-          format('سلّم التأخير: المستوى 2 بعد %s أيام عمل، والمستوى 3 بعد %s، وأقصى مواعيد جديدة %s', p_l2, p_l3, p_max),
+          format('Late tasks: tell their manager after %s working days, one level higher after %s, and stop suggesting more time after %s new due dates', p_l2, p_l3, p_max),
+          format('المهام المتأخرة: أبلّغ المدير بعد %s أيام عمل، والمسؤول الأعلى بعد %s، وأوقف أنصح بوقت زيادة بعد %s مواعيد جديدة', p_l2, p_l3, p_max),
           'Company admin settings', false);
   return public.escalation_settings();
 end;
@@ -371,13 +371,13 @@ declare
   used int;
 begin
   if p_choice not in ('2h', 'tomorrow') then
-    raise exception 'Snooze is «2 hours» or «tomorrow 8:00»; a later date is «⏳ Need time»';
+    raise exception '«Remind me later» is in 2 hours or tomorrow 8:00. For a later due date, tap «⏳ Need more time»';
   end if;
   -- the task row is locked: two taps at once can't both pass the «2 a day» count (R76)
   select * into t from public.tasks where id = p_task for update;
   if t.id is null then raise exception 'Task not found'; end if;
   if t.owner_id is distinct from p_actor then
-    raise exception 'Only the person doing it can snooze its reminders';
+    raise exception 'Only the person doing the task can push its reminders to later';
   end if;
   -- an old button re-checks the task first (R133)
   if t.status not in ('assigned', 'in_progress', 'blocked', 'returned') then
@@ -402,9 +402,9 @@ begin
    where s.task_id = p_task and (s.created_at at time zone 'Asia/Riyadh')::date = (now() at time zone 'Asia/Riyadh')::date;
   insert into public.activity_log (actor_type, actor_id, subject_id, task_id, action, summary, summary_ar, reason, undoable)
   values ('user', p_actor, p_actor, p_task, 'task_snoozed',
-          format('Snoozed the reminders of "%s" until %s', t.title, to_char(until_at at time zone 'Asia/Riyadh', 'Dy DD Mon HH24:MI')),
+          format('Pushed the reminder for "%s" to %s', t.title, to_char(until_at at time zone 'Asia/Riyadh', 'Dy DD Mon HH24:MI')),
           format('أجّل تذكير «%s» لين %s', t.title, to_char(until_at at time zone 'Asia/Riyadh', 'DD/MM HH24:MI')),
-          'Remind me later (2 hours / tomorrow 8:00). A snooze never stops the escalation', false);
+          'Remind me later (2 hours / tomorrow 8:00). It never stops the late-task alerts', false);
   return jsonb_build_object('result', 'snoozed', 'until', until_at, 'left', greatest(0, 2 - used));
 end;
 $fn$;
@@ -522,10 +522,10 @@ begin
      where task_id = t.id and status = 'scheduled' and new_due > t.due_at;
     insert into public.alerts (profile_id, kind, subject_id, task_id, title, body, title_ar, body_ar, dedupe_key)
     select t.owner_id, 'escalation', me, t.id,
-           left(format('⏳ %s gave you until %s: "%s"', me_en, when_en, t.title), 200),
-           'I moved your reminders with it 👍',
-           left(format('⏳ %s عطاك وقت لين %s: «%s»', me_ar, when_ar, t.title), 200),
-           'وحرّكت تذكيراتك معه 👍',
+           left(format('⏳ %s gave you more time on "%s": the new due date is %s', me_en, t.title, when_en), 200),
+           'Your reminders moved to the new date 👍',
+           left(format('⏳ %s عطاك وقت زيادة في «%s»: موعدها الجديد %s', me_ar, t.title, when_ar), 200),
+           'وتذكيراتك انتقلت للموعد الجديد 👍',
            'esc_answer:' || d.id || ':' || t.owner_id
      where not public.same_login(t.owner_id, me)
     on conflict (dedupe_key) do nothing;
@@ -533,7 +533,7 @@ begin
     values ('user', me, t.owner_id, t.id, 'escalation_answered',
             format('Gave %s until %s on "%s" (late-task card)', doer_en, when_en, t.title),
             format('عطى %s وقت لين %s في «%s» (بطاقة التأخير)', doer_ar, when_ar, t.title),
-            'Late-task card: ⏳ give 2 days', false);
+            'Late-task card: ⏳ give 2 more working days', false);
     return jsonb_build_object('result', 'more_time', 'due_at', new_due);
   end if;
 
@@ -581,8 +581,8 @@ begin
     select x.pid, 'escalation', me, t.id, x.ten, x.ben, x.tar, x.bar, 'esc_answer:' || d.id || ':' || x.pid
       from (values
         (t.owner_id,
-         left(format('%s moved "%s" to %s', me_en, t.title, to_en), 200), 'It''s off your list.',
-         left(format('%s نقل «%s» لـ%s', me_ar, t.title, to_ar), 200), 'ما عاد عليك.'),
+         left(format('%s moved "%s" to %s', me_en, t.title, to_en), 200), 'You don’t need to do it anymore.',
+         left(format('%s نقل «%s» لـ%s', me_ar, t.title, to_ar), 200), 'ما عادت مطلوبة منك.'),
         (t.assigner_id,
          left(format('%s moved "%s" from %s to %s', me_en, t.title, doer_en, to_en), 200), format('New due %s.', when_en),
          left(format('%s نقل «%s» من %s إلى %s', me_ar, t.title, doer_ar, to_ar), 200), format('موعدها الجديد %s.', when_ar))
@@ -594,7 +594,7 @@ begin
     values ('user', me, t.owner_id, t.id, 'escalation_answered',
             format('Moved "%s" from %s to %s, due %s (late-task card)', t.title, doer_en, to_en, when_en),
             format('نقل «%s» من %s إلى %s، موعدها %s (بطاقة التأخير)', t.title, doer_ar, to_ar, when_ar),
-            'Late-task card: 🔁 move it', false);
+            'Late-task card: 🔁 move it to someone else', false);
     return jsonb_build_object('result', 'moved', 'to', target, 'due_at', new_due);
   end if;
 
@@ -619,8 +619,8 @@ begin
            details = details || jsonb_build_object('answer', 'escalate') where id = d.id;
     insert into public.activity_log (actor_type, actor_id, subject_id, task_id, action, summary, summary_ar, reason, undoable)
     values ('user', me, t.owner_id, t.id, 'escalation_answered',
-            format('Asked to escalate "%s" now', t.title), format('طلب تصعيد «%s» الحين', t.title),
-            'Late-task card: ⬆️ escalate now', false);
+            format('Asked Muntej to tell the person above about "%s" now', t.title), format('طلب تبليغ اللي فوق عن «%s» الحين', t.title),
+            'Late-task card: ⬆️ tell the person above now', false);
     return jsonb_build_object('result', 'escalate', 'to', names);
   end if;
 
@@ -632,16 +632,16 @@ begin
            details = details || jsonb_build_object('answer', 'mine') where id = d.id;
     insert into public.alerts (profile_id, kind, subject_id, task_id, title, body, title_ar, body_ar, dedupe_key)
     select x.pid, 'escalation', me, t.id,
-           left(format('✋ %s is following up "%s" himself', me_en, t.title), 200), '',
-           left(format('✋ %s يتابع «%s» بنفسه', me_ar, t.title), 200), '',
+           left(format('✋ %s is following up "%s" personally', me_en, t.title), 200), 'It is late, so they are following it up directly.',
+           left(format('✋ %s يتابع «%s» بنفسه', me_ar, t.title), 200), 'لأنها متأخرة، يتابعها بنفسه مباشرة.',
            'esc_answer:' || d.id || ':' || x.pid
       from (select distinct unnest(array[t.owner_id, t.assigner_id]) as pid) x
      where x.pid is not null and not public.same_login(x.pid, me)
     on conflict (dedupe_key) do nothing;
     insert into public.activity_log (actor_type, actor_id, subject_id, task_id, action, summary, summary_ar, reason, undoable)
     values ('user', me, t.owner_id, t.id, 'escalation_answered',
-            format('Follows up "%s" himself: the next level waits', t.title),
-            format('يتابع «%s» بنفسه: ما يروح للمستوى اللي بعده', t.title),
+            format('Is following up "%s" personally, so nobody higher is told', t.title),
+            format('يتابع «%s» بنفسه، فما ينبلّغ أحد أعلى', t.title),
             'Late-task card: ✋ I''ll follow it up', false);
     return jsonb_build_object('result', 'mine');
   end if;
@@ -653,8 +653,13 @@ begin
     -- recently» could swallow (R176); the reply says what really went (R1)
     insert into public.alerts (profile_id, kind, subject_id, task_id, title, body, title_ar, body_ar, dedupe_key)
     values (t.owner_id, 'escalation', me, t.id,
-            left(format('💬 %s asks about "%s"', me_en, t.title), 200), 'Where is it? Done, need more time, or need help?',
-            left(format('💬 %s يسأل عن «%s»', me_ar, t.title), 200), 'وين وصلت؟ خلصت، تبي وقت، ولا تحتاج مساعدة؟',
+            left(format('💬 %s asks where "%s" is', me_en, t.title), 200),
+            format('It was due %s. Is it done, do you need more time, or do you need help?',
+                   to_char(t.due_at at time zone 'Asia/Riyadh', 'Dy DD Mon, HH12:MI AM')),
+            left(format('💬 %s يسأل وين وصلت «%s»', me_ar, t.title), 200),
+            format('موعدها كان %s. خلصت؟ تحتاج وقت زيادة؟ ولا تحتاج مساعدة؟',
+                   to_char(t.due_at at time zone 'Asia/Riyadh', 'DD/MM HH12:MI') ||
+                   case when extract(hour from t.due_at at time zone 'Asia/Riyadh') < 12 then ' ص' else ' م' end),
             'esc_ask:' || d.id || ':' || t.owner_id)
     on conflict (dedupe_key) do nothing
     returning id into alert_id;
@@ -664,7 +669,7 @@ begin
     values ('user', me, t.owner_id, t.id, 'escalation_answered',
             format('Asked %s about "%s" through Saree3', doer_en, t.title),
             format('سأل %s عن «%s» عن طريق سريع', doer_ar, t.title),
-            'Late-task card: 💬 ask him for me', false);
+            'Late-task card: 💬 ask them where it is', false);
     return jsonb_build_object('result', 'asked', 'alert_id', alert_id, 'to', doer_ar);
   end if;
 
@@ -756,10 +761,11 @@ begin
                        when 5 then 'خامس تأجيل' when 6 then 'سادس تأجيل' when 7 then 'سابع تأجيل' when 8 then 'ثامن تأجيل'
                        when 9 then 'تاسع تأجيل' when 10 then 'عاشر تأجيل' else 'تأجيل رقم ' || (n + 1)::text end;
   new.details := coalesce(new.details, '{}'::jsonb) || jsonb_build_object('extension_no', n + 1, 'over_limit', true);
-  new.title := left(format('%s extension · %s', ord_en, new.title), 200);
+  new.title := left(format('%s request for more time · %s', ord_en, new.title), 200);
   new.title_ar := left(format('%s · %s', ord_ar, coalesce(new.title_ar, new.title)), 200);
-  new.recommendation := format('Not recommended: it already got %s new date%s. Move it, or help them finish', n, case when n = 1 then '' else 's' end);
-  new.recommendation_ar := format('ما أنصح فيه: انعطى موعد جديد %s قبل. انقلها أو ساعده يخلصها',
+  new.recommendation := format('I don’t suggest saying yes: its due date already moved %s. Move the task to someone else, or help them finish it',
+                               case n when 1 then 'once' when 2 then 'twice' else n::text || ' times' end);
+  new.recommendation_ar := format('ما أنصح توافق: موعدها تغيّر %s قبل. انقلها لشخص ثاني أو ساعده يخلصها',
                                   case n when 1 then 'مرة' when 2 then 'مرتين' else n::text || ' مرات' end);
   return new;
 end;
@@ -803,8 +809,8 @@ begin
       continue when new.status = 'submitted' and r.pid = new.assigner_id;
       insert into public.alerts (profile_id, kind, subject_id, task_id, title, body, title_ar, body_ar, dedupe_key)
       values (r.pid, 'escalation', new.owner_id, new.id,
-              left(format('%s finished "%s" ✓', coalesce(doer_en, 'They'), new.title), 200), '',
-              left(format('%s خلّص «%s» ✓', coalesce(doer_ar, 'المسؤول'), new.title), 200), '',
+              left(format('%s finished "%s" ✓', coalesce(doer_en, 'They'), new.title), 200), 'The late task is done. Nothing more is needed from you.',
+              left(format('%s خلّص «%s» ✓', coalesce(doer_ar, 'المسؤول'), new.title), 200), 'المهمة المتأخرة خلصت، وما يحتاج منك شي.',
               'esc_done:' || new.id || ':' || r.pid || ':' || to_char(now(), 'YYYYMMDDHH24MI'))
       on conflict (dedupe_key) do nothing;
     end loop;
@@ -851,10 +857,10 @@ begin
     continue when public.same_login(c.manager_id, actor);
     insert into public.alerts (profile_id, kind, subject_id, task_id, title, body, title_ar, body_ar, dedupe_key)
     values (c.manager_id, 'escalation', new.owner_id, new.id,
-            left(format('"%s" changed: the late-task card is settled', new.title), 200),
-            case when new.due_at is distinct from old.due_at then 'It has a new date now.' else 'Someone else does it now.' end,
-            left(format('«%s» تغيّرت: بطاقة التأخير ما عاد لها داعي', new.title), 200),
-            case when new.due_at is distinct from old.due_at then 'صار لها موعد جديد.' else 'صارت عند شخص ثاني.' end,
+            left(format('"%s" changed, so the late-task card about it is closed', new.title), 200),
+            case when new.due_at is distinct from old.due_at then 'It has a new due date now. Nothing for you to do.' else 'Someone else is doing it now. Nothing for you to do.' end,
+            left(format('«%s» تغيّرت، فبطاقة التأخير عنها انقفلت', new.title), 200),
+            case when new.due_at is distinct from old.due_at then 'صار لها موعد جديد. ما يحتاج منك شي.' else 'صارت عند شخص ثاني. ما يحتاج منك شي.' end,
             'esc_stale:' || c.id)
     on conflict (dedupe_key) do nothing;
   end loop;
@@ -879,7 +885,7 @@ begin
   if coalesce(old.details, '{}'::jsonb) ? 'escalation' and new.status is distinct from old.status
      and new.status in ('approved', 'declined')
      and coalesce(current_setting('muntej.escalation_ok', true), '') <> 'on' then
-    raise exception 'A late-task card is answered with its own buttons · بطاقة التأخير تنجاوب بأزرارها'
+    raise exception 'Answer a late-task card with its own buttons · جاوب بطاقة التأخير بأزرارها'
       using errcode = '42501';
   end if;
   return new;
