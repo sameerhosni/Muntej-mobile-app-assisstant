@@ -391,8 +391,9 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
           subject_id: t.owner_id,
           task_id: t.id,
           action: 'escalated',
-          summary: `"${t.title}" is ${enWorkDays(days)} late, but there is no manager above to tell`,
-          summary_ar: `«${t.title}» متأخرة ${arWorkDays(days)}، بس ما فيه مدير فوق أبلّغه`,
+          // (R1: nobody at all — no manager, no late-work contact, no other admin — not just «no manager»)
+          summary: `"${t.title}" is ${enWorkDays(days)} late, but there is nobody above to tell`,
+          summary_ar: `«${t.title}» متأخرة ${arWorkDays(days)}، بس ما فيه أحد فوقه أبلّغه`,
           reason: 'No manager above, no contact set for late tasks, and no other admin',
         });
       continue;

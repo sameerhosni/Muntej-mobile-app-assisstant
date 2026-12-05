@@ -78,14 +78,14 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
   try {
     await check('escalation', 'Escalation: 2 working days without a reply → a card for the giver, never for the doer’s manager', async () => {
       const at = judgeAt();
-      // never confirmed: the card says so («ما أكد استلامها أصلاً»)
+      // never confirmed: the card says so («وما أكّد إنه استلم المهمة أصلاً»)
       const t = await task('QA تصعيد يومين', KHALID, QA_BOSS, dueBefore(at, 2), 'assigned');
       const out = await climb([t.id], at);
       const s = await steps(t.id);
       expect(s.length === 1 && s[0].level === 1 && s[0].to_id === QA_BOSS, `steps: ${JSON.stringify(s)} · ${JSON.stringify(out?.escalation ?? out).slice(0, 200)}`);
       const [card] = await cardsOf(t.id);
       expect(card?.manager_id === QA_BOSS && card.status === 'pending', `card: ${JSON.stringify(card)}`);
-      expect(/ما أكد استلامها أصلاً/.test(card.details?.reason_ar ?? ''), `the card says: ${card.details?.reason_ar}`);
+      expect(/ما أكّد إنه استلم المهمة أصلاً/.test(card.details?.reason_ar ?? ''), `the card says: ${card.details?.reason_ar}`);
       expect(/ولا تذكير وصله/.test(card.details?.reason_ar ?? ''), `it claims reminders that never went: ${card.details?.reason_ar}`);
       // one alert, the ladder's own (the decisions trigger stays quiet — R192)
       const mine = await alertsTo(QA_BOSS, `escd:${QA_BOSS}:%`);
@@ -106,7 +106,7 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
       expect(s.length === 1 && s[0].to_id === NOURA, `level 2 went to: ${JSON.stringify(s)}`);
       const [doer] = await alertsTo(KHALID, `escl:${KHALID}:%`);
       const [giver] = await alertsTo(QA_BOSS, `escl:${QA_BOSS}:%`);
-      expect(/بلّغت نورة/.test(doer?.title_ar ?? '') && /بلّغت نورة/.test(giver?.title_ar ?? ''), `doer: ${doer?.title_ar} · giver: ${giver?.title_ar}`);
+      expect(/بلّغت مديرك نورة/.test(doer?.title_ar ?? '') && /بلّغت مديره نورة/.test(giver?.title_ar ?? ''), `doer: ${doer?.title_ar} · giver: ${giver?.title_ar}`);
       const [card] = (await cardsOf(t.id)).filter((c) => c.manager_id === NOURA);
       expect(/خالد متأخر 3 أيام عمل/.test(card?.title_ar ?? ''), `Noura reads: ${card?.title_ar}`);
       return card.title_ar;
@@ -187,7 +187,7 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
       expect(ca && cb, 'a card is missing');
       const msgs = (await alertsTo(NOURA, `escd:${NOURA}:%`)).filter((x) => x.dedupe_key.includes(ca.id) || x.dedupe_key.includes(cb.id));
       expect(msgs.length === 1 && msgs[0].dedupe_key.includes(ca.id) && msgs[0].dedupe_key.includes(cb.id), `Noura got ${msgs.length} messages`);
-      expect(/خالد عنده مهمتين متأخرة/.test(msgs[0].title_ar), `it says: ${msgs[0].title_ar}`);
+      expect(/خالد عنده مهمتين متأخرتين/.test(msgs[0].title_ar), `it says: ${msgs[0].title_ar}`);
       return msgs[0].title_ar;
     });
 
@@ -283,13 +283,42 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
       const c3 = await card({ ...b, owner_id: SAAD, due_at: (await sql(`select due_at from public.tasks where id = '${b.id}'`))[0].due_at }, QA_BOSS, 2);
       const r3 = await rpc('answer_escalation', { p_decision: c3, p_choice: 'ask' }, boss);
       expect(r3?.result === 'asked' && !!r3.alert_id, `💬: ${JSON.stringify(r3)}`);
-      let delivered = null;
-      for (let i = 0; i < 15 && !delivered; i++) {
-        await fn('send-followups', {}, null, { 'x-cron-secret': secret });
-        [delivered] = await sql(`select delivered_at, whatsapp_status from public.alerts where id = '${r3.alert_id}' and delivered_at is not null`);
-        if (!delivered) await new Promise((ok) => setTimeout(ok, 2000));
+      const deliver = async () => {
+        let got = null;
+        for (let i = 0; i < 15 && !got; i++) {
+          await fn('send-followups', {}, null, { 'x-cron-secret': secret });
+          [got] = await sql(`select delivered_at, whatsapp_status from public.alerts where id = '${r3.alert_id}' and delivered_at is not null`);
+          if (!got) await new Promise((ok) => setTimeout(ok, 2000));
+        }
+        return got;
+      };
+      let delivered = await deliver();
+      if (!delivered) {
+        // at night it waits for Saad's quiet hours to end (R177: the same result at any hour): the hold must be a real,
+        // near time, and once it comes the minute job sends it
+        const [held] = await sql(`select deliver_after from public.alerts where id = '${r3.alert_id}' and delivered_at is null`);
+        const until = held?.deliver_after ? Date.parse(held.deliver_after) : NaN;
+        expect(until > Date.now() && until < Date.now() + 14 * 3_600_000, `the question never went out and isn’t held for quiet hours: ${JSON.stringify(held)}`);
+        // then, with Saad's quiet hours off for a moment (put back as they were), the minute job really sends it
+        const [prefs] = await sql(`select quiet_hours from public.notification_prefs where profile_id = '${SAAD}'`);
+        try {
+          await sql(
+            prefs
+              ? `update public.notification_prefs set quiet_hours = coalesce(quiet_hours, '{}'::jsonb) || '{"enabled": false}'::jsonb where profile_id = '${SAAD}'`
+              : `insert into public.notification_prefs (profile_id, quiet_hours) values ('${SAAD}', '{"enabled": false}'::jsonb)`,
+          );
+          await sql(`update public.alerts set deliver_after = null where id = '${r3.alert_id}'`);
+          delivered = await deliver();
+        } finally {
+          await sql(
+            prefs
+              ? `update public.notification_prefs set quiet_hours = ${prefs.quiet_hours ? `'${JSON.stringify(prefs.quiet_hours).replace(/'/g, "''")}'::jsonb` : 'null'} where profile_id = '${SAAD}'`
+              : `delete from public.notification_prefs where profile_id = '${SAAD}'`,
+          );
+        }
       }
-      expect(!!delivered, 'the question never went out');
+      const [askRow] = delivered ? [null] : await sql(`select delivered_at, deliver_after, sent_push, sent_whatsapp, whatsapp_status, profile_id from public.alerts where id = '${r3.alert_id}'`);
+      expect(!!delivered, `the question never went out: ${JSON.stringify(askRow)}`);
       // ⬆️ with nobody above (Ahmed gave Saad, no contact): says so, the card stays
       await sql(`update public.accounts set escalation_contact_id = null where id = '${QA_ACCOUNT}'`);
       const n = { ...(await task('QA بطاقة ما فوقه', SAAD, QA_BOSS, dueBefore(at, 2))), owner_id: SAAD };
