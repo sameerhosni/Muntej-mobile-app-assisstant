@@ -72,7 +72,7 @@ export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
       expect(!!m, `no card: «${bot?.content}»`);
       // (his own 10:00–11:00 with the 10-minute buffer: the nearest free half hour is 09:00, never 10:00 or 11:00)
       expect(riyadhHour(m.starts_at) !== 10 && m.clash.length === 0, `starts ${m.starts_at}, clash ${JSON.stringify(m.clash)}`);
-      expect(bot.payload?.meeting?.plan?.moved === true && /10:00 عندك اجتماع ثاني/.test(bot.content), `«${bot.content}» ${JSON.stringify(bot.payload?.meeting?.plan)}`);
+      expect(bot.payload?.meeting?.plan?.moved === true && /عندك اجتماع ثاني 10:00/.test(bot.content), `«${bot.content}» ${JSON.stringify(bot.payload?.meeting?.plan)}`);
       expect(m.free_slots.length === 3, `${m.free_slots.length} free times`);
       expect(m.free_slots.every((s) => riyadhHour(s) >= 9 && riyadhHour(s) < 17 && ![5, 6].includes(riyadhDow(s)) && !(riyadhHour(s) === 10)), `free times ${m.free_slots.join(', ')}`);
       // «غيّر الوقت» → a chip: the card moves, still unsent
@@ -218,8 +218,16 @@ export async function calendarCases({ check, expect, fn, sql, jwt, ids }) {
         const conf = c.messages?.at(-1);
         expect(conf?.payload?.meeting_confirm?.meeting_id === m.id && /أرسلها كذا/.test(conf.content), `no confirm: «${conf?.content}»`);
         expect((await row(m.id)).status === 'proposed' && !(await calls()).some((x) => x.op === 'insert' && x.title === m.title && ms(x.start) === ms(asked)), 'sent without the confirm');
-        // confirmed: one invite at 10:00
-        await tap(m.id, 'send', chatId, { confirmed: true });
+        // an old confirm after a new time (R133): asks again for the new time, sends nothing
+        const later = new Date(Date.parse(asked) + 30 * 60_000).toISOString();
+        await tap(m.id, 'retime', chatId, { starts_at: later, keep: true });
+        const stale = await tap(m.id, 'send', chatId, { confirmed: true, starts_at: asked });
+        const again = stale.messages?.at(-1)?.payload?.meeting_confirm;
+        expect(!!again && ms(again.at) === ms(later), `stale confirm: «${stale.messages?.at(-1)?.content}»`);
+        expect((await row(m.id)).status === 'proposed' && !(await calls()).some((x) => x.op === 'insert' && x.title === m.title), 'the old confirm sent the new time');
+        // back to 10:00 and confirmed for 10:00: one invite at 10:00
+        await tap(m.id, 'retime', chatId, { starts_at: asked, keep: true });
+        await tap(m.id, 'send', chatId, { confirmed: true, starts_at: asked });
         const ins = (await calls()).filter((x) => x.op === 'insert' && x.title === m.title && ms(x.start) === ms(asked));
         expect(ins.length === 1 && (await row(m.id)).status === 'sent', `inserts ${ins.length}`);
         await tap(m.id, 'cancel', chatId, { confirmed: true });

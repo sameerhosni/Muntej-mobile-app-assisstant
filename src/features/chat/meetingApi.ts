@@ -32,15 +32,21 @@ export type MeetingSnap = {
   plan?: MeetingPlan | null;
 };
 /** asked_at null = he said no time (the first time free for all); moved = the asked time clashed */
+/** a meeting in the way: its own start, and whether it only comes within the 10-minute buffer */
+export type MeetingHit = { at: string; near: boolean };
 export type MeetingPlan = {
   asked_at: string | null;
   moved: boolean;
   own_at: string | null;
+  own?: MeetingHit | null;
   busy_names: string[];
+  busy?: (MeetingHit & { name: string })[];
   free_names: string[];
   unseen: string[];
   clash_names: string[];
   own_clash: boolean;
+  own_now?: MeetingHit | null;
+  busy_now?: (MeetingHit & { name: string })[];
 };
 /** «10:00 عندك اجتماع ثاني. أرسلها كذا؟» */
 export type MeetingConfirm = { meeting_id: string; at: string; own_clash: boolean; busy_names: string[] };

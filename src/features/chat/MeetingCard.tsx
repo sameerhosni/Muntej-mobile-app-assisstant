@@ -17,7 +17,7 @@ import { errorText } from '@/lib/errors';
 import { TourTarget } from '@/features/walkthrough/TourTarget';
 import { appendToChat, invalidateTaskData, undoTaskChange, type ChatMessage } from './api';
 import { MEETING_NS } from './meetingStrings';
-import { applyMeetingOp, useMeetingRow, type MeetingAttendee, type MeetingConfirm, type MeetingEdit, type MeetingOp, type MeetingParts, type MeetingPlan, type MeetingSnap } from './meetingApi';
+import { applyMeetingOp, useMeetingRow, type MeetingAttendee, type MeetingConfirm, type MeetingEdit, type MeetingHit, type MeetingOp, type MeetingParts, type MeetingPlan, type MeetingSnap } from './meetingApi';
 
 /** «الخميس 3 ديسمبر · 10:00 - 10:30» (Gregorian, 0–9 digits) */
 const tagOf = (lang: string) => intlTag(lang, 'ar-SA-u-ca-gregory-nu-latn', 'en-GB');
@@ -446,13 +446,16 @@ function PlanBox({ plan, start }: { plan: MeetingPlan; start: string }) {
   const clashes = plan.own_clash || plan.clash_names.length > 0;
   const forNames = (xs: string[]) => (ar ? xs.map((n) => `ل${n}`).join(' و') : names(xs, false));
   const head = clashes ? null : plan.free_names.length ? t('planFreeAnd', { time, names: forNames(plan.free_names) }) : t('planFree', { time });
-  const asked = plan.asked_at ? clock(lang, plan.asked_at) : '';
+  // each meeting in the way by its own start; «قريب» when it only comes within the 10 minutes (R1/R5)
+  const own = (h: MeetingHit, warn: boolean) => t(warn ? (h.near ? 'planClashOwnNear' : 'planClashOwn') : h.near ? 'planOwnNear' : 'planOwn', { time: clock(lang, h.at) });
+  const person = (h: MeetingHit & { name: string }, warn: boolean) =>
+    t(warn ? (h.near ? 'planClashBusyNear' : 'planClashBusy') : h.near ? 'planBusyNear' : 'planBusy', { names: h.name, time: clock(lang, h.at) });
   const lines = [
     ...(plan.asked_at === null ? [t('planFirst')] : []),
-    ...(plan.moved && plan.own_at ? [t('planOwn', { time: asked })] : []),
-    ...(plan.moved && plan.busy_names.length ? [t('planBusy', { names: names(plan.busy_names, ar), time: asked })] : []),
-    ...(!plan.moved && plan.own_clash ? [t('planClashOwn', { time })] : []),
-    ...(!plan.moved && plan.clash_names.length ? [t('planClashBusy', { names: names(plan.clash_names, ar), time })] : []),
+    ...(plan.moved && plan.own ? [own(plan.own, false)] : []),
+    ...(plan.moved ? (plan.busy ?? []).map((h) => person(h, false)) : []),
+    ...(!plan.moved && plan.own_now ? [own(plan.own_now, true)] : []),
+    ...(!plan.moved ? (plan.busy_now ?? []).map((h) => person(h, true)) : []),
     ...(plan.unseen.length ? [t('planUnseen', { names: names(plan.unseen, ar) })] : []),
   ];
   if (!head && !lines.length) return null;
@@ -488,7 +491,7 @@ function ConfirmCard({ c, cardId }: { c: MeetingConfirm; cardId: string }) {
           size="md"
           loading={busy === 'send'}
           disabled={!!busy}
-          onPress={() => op(c.meeting_id, 'send', { confirmed: true })}
+          onPress={() => op(c.meeting_id, 'send', { confirmed: true, starts_at: c.at })}
         />
       </View>
       {!!error && (
