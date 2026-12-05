@@ -3,7 +3,7 @@
 Everything started or promised that is **not finished yet**. Pick items from here to run later; when something is
 done, move it to "Done" at the bottom with the date. Anything left unfinished in a session gets added here.
 
-Last updated: 2026-12-04
+Last updated: 2026-12-05
 
 **Kept up to date automatically:** every `npm run ship` adds its release to Done with the date; Claude adds anything left unfinished (and moves finished items to Done) before each release.
 
@@ -160,6 +160,7 @@ Build: `scripts/build-android.ps1` (needs an Expo token in the Terminal).
 
 (move finished items here with the date)
 
+- 2026-12-05 · In testing: Meetings: never on a clashing time (nearest time free for everyone with why, «خلها …», a clashing send asks first, 10-min gap); meetings app-only on WhatsApp (server: connect, intake, muntej-chat, sync-sources, team-import, whatsapp · Muntej Test update 1.0.0)
 - 2026-12-04 · In testing: Meeting card: every invitee's email, team/outside, free/busy; «عدّل» on the same card; WhatsApp lines, free times and «خلها …»; what invitees receive; length and time zone; description in the invite; email typo warning (server: connect, intake, muntej-chat, sync-sources, team-import, whatsapp · Muntej Test update 1.0.0)
 - 2026-12-04 · In testing: Google Calendar: ask for a meeting, the invite goes after your tap (clashes, free times, change/cancel, invites and prep in, reading fixes); «✓ يبان إنها خلصت» note with the words found, one tap to close, nothing closes on a guess (server: autopilot, connect, daily-summary, intake, intercom-webhook, invite, muntej-chat, onboarding-nudges, phone-auth, public-api, send-followups, sync-sources, team-alerts, team-import, whatsapp · Muntej Test update 1.0.0)
 - 2026-12-04 · In testing: Same meeting asked again: no false «رتبت لك مهمة», answered from the data with the owner choices (server: muntej-chat)
