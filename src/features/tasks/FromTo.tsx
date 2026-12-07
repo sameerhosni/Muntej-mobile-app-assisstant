@@ -17,7 +17,6 @@ import { supabase } from '@/lib/supabase';
 import type { Profile } from '@/lib/api';
 import { invalidateTaskData } from '@/features/chat/api';
 import { useAssignable } from './assignable';
-import { useCanEditTask } from '@/features/task-edit/api';
 
 const en = {
   from: 'From',
@@ -108,9 +107,10 @@ export function FromToRow({
   const tool = task.source ? TOOL_NAMES[task.source] : undefined;
   const outside = task.external_from ? (tool ? `${task.external_from} · ${tool}` : task.external_from) : tool;
   const fromLabel = (p: Person | undefined, id: string | null) => (id ? label(p, id) : (outside ?? (task.assigner_id ? t('you') : t('nobody'))));
-  // the server's own answer (giver / above the doer / admin, and not in review or closed)
-  const mayEdit = useCanEditTask(task.id, task.status);
-  const movable = canMove(task, me, team) && mayEdit;
+  // who may move it (giver / above the doer / admin), and never in review or closed — the same rule tasks_edit_guard
+  // applies for everyone; not useCanEditTask, which also asks for the testers-first «✏️» feature (reviewer, 7 Dec 2026)
+  const openTask = !["submitted", "done", "cancelled"].includes(task.status ?? "");
+  const movable = canMove(task, me, team) && openTask;
   const Arrow = isRTL ? ArrowLeft : ArrowRight;
 
   const move = async (p: Person) => {
