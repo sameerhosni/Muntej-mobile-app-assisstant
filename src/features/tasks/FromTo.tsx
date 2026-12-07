@@ -2,7 +2,9 @@
 // make it easy to change"; he picked option A of design/examples/task-from-to.png):
 //   FromToRow   the task page: two boxes «من …» ← «إلى …» with photos; "To" opens a list of people to move it to
 //   fromToLine  the Tasks list: "من فيصل ← إلى نورة" (or "إلى …" alone for your own task)
-// Moving it goes through bulk_update_tasks (the same rules, notice and 5-minute Undo as the chat's bulk changes).
+// Moving it goes through bulk_update_tasks → edit_task (the same rules, the new doer's line and 5-minute Undo as every
+// edit); offered only while the task may be edited (can_edit_task: not in review, not closed — R142), and a refusal is
+// said in our own words, never the server's text (R7).
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
@@ -15,6 +17,7 @@ import { supabase } from '@/lib/supabase';
 import type { Profile } from '@/lib/api';
 import { invalidateTaskData } from '@/features/chat/api';
 import { useAssignable } from './assignable';
+import { useCanEditTask } from '@/features/task-edit/api';
 
 const en = {
   from: 'From',
@@ -28,7 +31,9 @@ const en = {
   pickWho: 'Who should do it?',
   moved: 'Moved to {{name}}. They’re told.',
   undo: 'Undo',
-  failed: 'Couldn’t move it: {{why}}',
+  failed: 'Couldn’t move it. Try again.',
+  closedTask: 'It can’t be changed while it waits for review or once it’s closed.',
+  notYours: 'Only whoever gave it, or someone above its doer, can move it.',
   close: 'Close',
 };
 const ar: typeof en = {
@@ -43,7 +48,9 @@ const ar: typeof en = {
   pickWho: 'مين يسويها؟',
   moved: 'صارت عند {{name}}، وبلّغته.',
   undo: 'تراجع',
-  failed: 'ما قدرت أنقلها: {{why}}',
+  failed: 'ما قدرت أنقلها، جرّب مرة ثانية.',
+  closedTask: 'ما تتعدّل وهي تنتظر المراجعة أو مقفلة.',
+  notYours: 'بس اللي عطاها أو اللي فوق صاحبها يقدر ينقلها.',
   close: 'سكّر',
 };
 export const FROM_TO_NS = registerStrings('fromTo', { en, ar });
@@ -82,7 +89,7 @@ export function FromToRow({
   me,
   team,
 }: {
-  task: { id: string; owner_id: string | null; assigner_id: string | null; external_from?: string | null; source?: string | null };
+  task: { id: string; status?: string; owner_id: string | null; assigner_id: string | null; external_from?: string | null; source?: string | null };
   me: Person | undefined;
   team: Person[];
 }) {
@@ -101,7 +108,9 @@ export function FromToRow({
   const tool = task.source ? TOOL_NAMES[task.source] : undefined;
   const outside = task.external_from ? (tool ? `${task.external_from} · ${tool}` : task.external_from) : tool;
   const fromLabel = (p: Person | undefined, id: string | null) => (id ? label(p, id) : (outside ?? (task.assigner_id ? t('you') : t('nobody'))));
-  const movable = canMove(task, me, team);
+  // the server's own answer (giver / above the doer / admin, and not in review or closed)
+  const mayEdit = useCanEditTask(task.id, task.status);
+  const movable = canMove(task, me, team) && mayEdit;
   const Arrow = isRTL ? ArrowLeft : ArrowRight;
 
   const move = async (p: Person) => {
@@ -110,7 +119,11 @@ export function FromToRow({
     const rpc = supabase.rpc as unknown as (fn: string, a: object) => Promise<{ data: { failed?: { error: string }[]; log_id?: string } | null; error: { message: string } | null }>;
     const { data, error } = await rpc('bulk_update_tasks', { p_ids: [task.id], p_change: { kind: 'owner', owner_id: p.id } });
     const why = error?.message ?? data?.failed?.[0]?.error;
-    if (why) return setNote({ text: t('failed', { why }), error: true });
+    if (why) {
+      console.error('move task failed:', why);
+      const text = /can.t be changed now/.test(why) ? t('closedTask') : /Only whoever gave|give tasks to your team|42501/.test(why) ? t('notYours') : t('failed');
+      return setNote({ text, error: true });
+    }
     setNote({ text: t('moved', { name: firstOf(p, lang) }), undo: data?.log_id });
     await invalidateTaskData(qc);
   };

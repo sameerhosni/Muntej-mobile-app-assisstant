@@ -5,7 +5,7 @@
 // the doer with before → after, activity_log with «↩️ تراجع»). Only whoever gave it, above its doer, or an admin; never
 // while it waits for review or once closed (the server decides: can_edit_task / edit_task / tasks_edit_guard).
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, View } from 'react-native';
 import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
@@ -184,8 +184,9 @@ export default function TaskEditScreen() {
     );
   }
 
+  // the keyboard pushes the form up on both phones, never covers «احفظ» (R65)
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: colors.bg }}>
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: colors.bg }}>
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingTop: insets.top + 20, paddingHorizontal: spacing.screen, paddingBottom: insets.bottom + 40, gap: spacing.lg }}

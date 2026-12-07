@@ -250,7 +250,7 @@ $$;
 -- patch: any of title, description, due_at, priority, definition_of_done, proof_required, owner_id, helper_id, budget,
 -- goal; and
 --   base       the values the screen showed (R199): if any of them changed since, nothing is saved → 'moved_on'
---   from       'screen' (the page; testers first) or 'chat'
+--   from       'screen' (the page; testers first), 'roadmap', 'load_radar' or 'chat'
 --   undo_of    the edit this one takes back (undo_task_changes)
 -- Returns { result: 'ok' | 'same' | 'moved_on', log_id, changes, self_ar, self_en }.
 -- Security invoker: RLS and tasks_edit_guard judge it as the person; called from a checked server function (the late-task
@@ -436,6 +436,8 @@ begin
     left(case when undo_of is not null then 'تراجعت: ' else '' end || (lines ->> 'self_ar'), 500),
     case when undo_of is not null then 'Undo of an edit'
          when patch ->> 'from' = 'screen' then 'Edited on the task page'
+         when patch ->> 'from' = 'roadmap' then 'Moved on the roadmap'
+         when patch ->> 'from' = 'load_radar' then 'Moved on Load Radar'
          else 'Asked in the chat' end,
     undo_of is null,
     jsonb_build_object(

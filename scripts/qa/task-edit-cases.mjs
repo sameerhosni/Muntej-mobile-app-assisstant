@@ -126,6 +126,11 @@ export async function taskEditCases({ check, expect, sql, rpc, insert, jwt, jwtF
         // and on the page: no «✏️ عدّل المهمة»
         const mine = await rpc('can_edit_task', { p_task: t.id }, jwt);
         expect(mine === false, `${status}: the page still offers the edit`);
+        // «من → إلى» on the page (bulk_update_tasks, one task): refused, the owner stays, and the refusal is one the app
+        // turns into its own words (FromTo: «ما تتعدّل وهي تنتظر المراجعة أو مقفلة»), never shown raw (R7)
+        const moved = await rpc('bulk_update_tasks', { p_ids: [t.id], p_change: { kind: 'owner', owner_id: SAAD } }, jwt);
+        expect((await row(t.id)).owner_id === FAISAL, `${status}: «من → إلى» moved it`);
+        expect(/can.t be changed now/.test(moved?.failed?.[0]?.error ?? ''), `${status}: the move's refusal: ${JSON.stringify(moved?.failed)}`);
         out.push(status);
       }
       return out.join(', ');
