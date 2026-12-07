@@ -89,6 +89,8 @@ export const FEATURE_PLACES: Record<string, { href?: Href; spot?: string }> = {
   // «ابدأ من هنا» on Home (30 Nov)
   start_here: { href: '/', spot: 'home.journey' },
   restore_date: { href: '/38-tasks?filter=late' as Href },
+  // «✏️ عدّل المهمة» (7 Dec 2026): on a task you gave (LaunchCard opens one), next to «✨ عدّلها بالكلام»
+  task_edit: { href: '/38-tasks', spot: 'task.edit' },
 };
 
 /** "later" asks again after this long, at most twice */

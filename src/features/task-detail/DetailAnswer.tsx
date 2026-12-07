@@ -112,7 +112,24 @@ export function useAnswersOn() {
   );
 }
 
-export function DetailAnswer({ task, meId, team, sheet, setSheet, isAdmin = false }: { task: Task; meId: string | undefined; team: Person[]; sheet: What | null; setSheet: (w: What | null) => void; isAdmin?: boolean }) {
+export function DetailAnswer({
+  task,
+  meId,
+  team,
+  sheet,
+  setSheet,
+  isAdmin = false,
+  onEdit,
+}: {
+  task: Task;
+  meId: string | undefined;
+  team: Person[];
+  sheet: What | null;
+  setSheet: (w: What | null) => void;
+  isAdmin?: boolean;
+  /** whoever may edit the task (can_edit_task): «تعديل» opens «✏️ عدّل المهمة» on that field (owner, 7 Dec 2026) */
+  onEdit?: (what: 'due' | 'doneDef' | 'description') => void;
+}) {
   const { t } = useScreenT(NS);
   const { lang } = useDirection();
   const qc = useQueryClient();
@@ -203,12 +220,16 @@ export function DetailAnswer({ task, meId, team, sheet, setSheet, isAdmin = fals
         <AppText weight="extrabold" style={{ marginBottom: spacing.xs }}>
           {t('details')}
         </AppText>
-        {lines.map((l, i) => (
+        {lines.map((l, i) => {
+          // a question waiting on this detail is answered in the sheet (it tells the asker); otherwise «تعديل» edits it
+          const toEdit = !!onEdit && l.key !== 'budget' && first?.what !== l.key;
+          const tappable = toEdit || (giver && l.key !== 'description');
+          return (
           <Pressable
             key={l.key}
-            disabled={!giver || l.key === 'description'}
-            onPress={() => l.key !== 'description' && setSheet(l.key)}
-            accessibilityRole={giver && l.key !== 'description' ? 'button' : undefined}
+            disabled={!tappable}
+            onPress={() => (toEdit ? onEdit!(l.key as 'due' | 'doneDef' | 'description') : l.key !== 'description' && setSheet(l.key))}
+            accessibilityRole={tappable ? 'button' : undefined}
             style={{ flexDirection: 'row', gap: spacing.md, minHeight: sizes.touch, paddingVertical: spacing.sm, alignItems: 'flex-start', borderTopWidth: i ? 1 : 0, borderTopColor: colors.border }}
           >
             <AppText color="textMuted" style={{ width: 96 }}>
@@ -217,13 +238,14 @@ export function DetailAnswer({ task, meId, team, sheet, setSheet, isAdmin = fals
             <AppText style={{ flex: 1 }} color={l.value ? 'text' : 'amberText'} weight={l.value ? 'regular' : 'bold'}>
               {l.value ?? t('missing')}
             </AppText>
-            {giver && l.key !== 'description' && (
+            {tappable && (
               <AppText variant="caption" weight="bold" color="primary">
                 {t('edit')}
               </AppText>
             )}
           </Pressable>
-        ))}
+          );
+        })}
       </Card>
 
       <Modal visible={!!sheet} transparent animationType="slide" onRequestClose={close}>

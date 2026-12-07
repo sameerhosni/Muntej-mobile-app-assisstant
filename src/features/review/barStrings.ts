@@ -27,7 +27,8 @@ const en = {
   moreTime: 'More time',
   comment: 'Comment',
   cancelIt: 'Cancel',
-  tellMuntej: 'Tell Muntej to change it',
+  // (owner, 7 Dec 2026: «✨ عدّلها بالكلام» next to «✏️ عدّل المهمة»)
+  tellMuntej: 'Edit by talking',
   moreTitle: 'More time',
   moreSub: '{{name}} decides. If they agree, the date moves by itself.',
   plusDay: '+1 day',
@@ -80,7 +81,7 @@ const ar: typeof en = {
   moreTime: 'أبي وقت أكثر',
   comment: 'أكتب تعليق',
   cancelIt: 'ألغها',
-  tellMuntej: 'قل لمنتج يعدّلها',
+  tellMuntej: 'عدّلها بالكلام',
   moreTitle: 'أبي وقت أكثر',
   moreSub: 'القرار لـ{{name}}. إذا وافق، الموعد يتحرك لحاله.',
   plusDay: '+يوم',

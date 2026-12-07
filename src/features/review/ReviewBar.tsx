@@ -4,13 +4,18 @@
 //   the owner, while it's in review → "Waiting for X's approval" + the countdown
 //   the reviewer, once it's in      → Approve / Send back + the countdown (Muntej approves by itself when it runs out)
 //   anyone else                     → only "Change with Muntej"
+// Whoever may edit it (the giver, above its doer, an admin — can_edit_task) gets «✏️ عدّل المهمة» next to «✨ عدّلها
+// بالكلام», right under the main button (owner, 7 Dec 2026, option A); the doer never (he asks with his buttons).
 import { useState } from 'react';
 import { intlTag } from '@/lib/i18n/locale';
 import { Pressable, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
-import { Ban, Check, Clock, MessageSquare, RotateCcw, Send, Sparkles } from 'lucide-react-native';
+import { Ban, Check, Clock, MessageSquare, Pencil, RotateCcw, Send, Sparkles } from 'lucide-react-native';
+import { TourTarget } from '@/features/walkthrough/TourTarget';
+import { useCanEditTask } from '@/features/task-edit/api';
+import { TASK_EDIT_NS } from '@/features/task-edit/strings';
 import { AppText, Button } from '@/components/ui';
 import { colors, radius, sizes, spacing } from '@/theme/tokens';
 import { useDirection } from '@/lib/i18n';
@@ -164,6 +169,14 @@ export function ReviewBar({ task, me, team }: { task: TaskLike; me: Profile | un
     </Pressable>
   );
   const muntej = small(t('tellMuntej'), change.onPress, <Sparkles color={colors.purple} size={14} strokeWidth={2.2} />);
+  // «✏️ عدّل المهمة»: the server says who may (can_edit_task: giver / above the doer / admin, open, testers first)
+  const { t: te } = useScreenT(TASK_EDIT_NS);
+  const mayEdit = useCanEditTask(task.id, task.status) && open;
+  const editBtn = mayEdit ? (
+    <TourTarget key="edit" id="task.edit" style={{ flex: 1 }}>
+      {small(te('editTask'), () => router.push({ pathname: '/65-task-edit', params: { id: task.id } } as never), <Pencil color={colors.amberText} size={14} strokeWidth={2.2} />)}
+    </TourTarget>
+  ) : null;
   const cancelBtn = small(t('cancelIt'), askCancel, <Ban color={colors.red} size={14} strokeWidth={2.2} />);
   // the doer of a task someone else gave: ask them instead
   const askBtn =
@@ -252,6 +265,14 @@ export function ReviewBar({ task, me, team }: { task: TaskLike; me: Profile | un
     // just before «قل لمنتج» (the last one) when it's there
     extra = list.length && list[list.length - 1] === muntej ? [...list.slice(0, -1), cancelSlot, muntej] : [...list, cancelSlot];
   }
+  // option A: «✏️ عدّل المهمة» · «✨ عدّلها بالكلام» side by side under the main button, the rest on the row below
+  let editRow: React.ReactNode[] | null = null;
+  if (editBtn) {
+    const list = (Array.isArray(extra) ? extra : extra ? [extra] : []) as React.ReactNode[];
+    editRow = list.includes(muntej) ? [editBtn, muntej] : [editBtn];
+    const rest = list.filter((x) => x !== muntej && !!x);
+    extra = rest.length ? rest : null;
+  }
   if (task.status === 'cancelled' && !note) {
     // say why there is nothing to do here
     extra = (
@@ -282,6 +303,7 @@ export function ReviewBar({ task, me, team }: { task: TaskLike; me: Profile | un
         </AppText>
       )}
       <View style={{ flexDirection: 'row', gap: spacing.md }}>{buttons}</View>
+      {!!editRow && <View style={{ flexDirection: 'row', gap: 6 }}>{editRow}</View>}
       {!!extra && <View style={{ flexDirection: 'row', gap: 6 }}>{extra}</View>}
       {cancelFlow.ui}
       <TaskActionSheet

@@ -54,6 +54,7 @@ const MORE_SCREENS = [
   '62-team-review',
   '63-setup-chat',
   '64-shortcuts',
+  '65-task-edit',
   'ai-consent',
   'new-task',
 ];

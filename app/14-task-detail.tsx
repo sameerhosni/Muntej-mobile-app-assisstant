@@ -3,7 +3,8 @@
 // (Every in-app link passes ?id=; the demo task is only for the prototype tour. Loading → spinner, never the demo.)
 // "Ask <assigner>" and "Split with AI" are local demo actions; ticking a live subtask writes subtasks.done.
 // Points pill: by the task's priority (TASK_POINTS), shown only while rewards are on (SHOW_REWARDS).
-// "Change with Muntej" (bottom bar) opens the chat locked on this task — the one place changes are made.
+// "Change with Muntej" (bottom bar) opens the chat locked on this task; whoever may edit it also gets «✏️ عدّل المهمة»
+// (app/65-task-edit.tsx) — both save through edit_task.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { intlTag } from '@/lib/i18n/locale';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -43,6 +44,7 @@ import { DetailAnswer, useAnswersOn, type What as AnswerWhat } from '@/features/
 import { WhenFinished } from '@/features/task-detail/WhenFinished';
 import { TaskDoneNote } from '@/features/done-evidence/DoneNote';
 import { TaskLadder } from '@/features/escalation/TaskLadder';
+import { useCanEditTask } from '@/features/task-edit/api';
 
 type CheckKey = 'owner' | 'due' | 'doneDef' | 'budget';
 type SubVM = { id: string; name: string; who: string; done: boolean };
@@ -189,8 +191,12 @@ export default function TaskDetailScreen() {
     });
     if (error) setAsked(({ [what]: _gone, ...rest }) => rest);
   };
+  // «✏️ عدّل المهمة» (owner, 7 Dec 2026): whoever may edit it gets the edit screen on that field instead of the chat
+  const canEdit = useCanEditTask(live ? id : undefined, d?.status);
+  const editAt = (focus: 'due' | 'doneDef' | 'description') => id && router.push({ pathname: '/65-task-edit', params: { id, focus } } as never);
   const addIt = (what: CheckKey | undefined = missing) => {
     if (!id || !what) return;
+    if (canEdit && (what === 'due' || what === 'doneDef')) return void editAt(what);
     router.push({ pathname: '/02-capture', params: { mode: 'text', focus: id, draft: t('addDraft', { what: t(`checkWhat.${what}`) }) } });
   };
   // the finished task is mine to approve (the review bar at the bottom has the buttons)
@@ -404,6 +410,7 @@ export default function TaskDetailScreen() {
               sheet={answerSheet}
               setSheet={setAnswerSheet}
               isAdmin={amAdmin}
+              onEdit={canEdit ? (w) => void editAt(w) : undefined}
             />
           </View>
         )}

@@ -282,6 +282,11 @@ type PendingAlert = {
   dedupe_key?: string | null;
 };
 
+/** «✏️ أحمد غيّر موعد «X» من … إلى …» (edit_task → activity_edit_lines, owner 7 Dec 2026): the giver changed your task.
+ *  Pushed at once (never held for the daily budget), on WhatsApp only inside the 24 h window (no template: it's a
+ *  'changed_for_you' line, not an exception kind) */
+export const isEditLine = (a: { kind: string; title: string; task_id?: string | null }) => a.kind === 'changed_for_you' && !!a.task_id && a.title.startsWith('✏️');
+
 /** the note a «✓ يبان إنها خلصت» alert is about, from its key ('evidence:<note>:<seat>') */
 export const evidenceNoteId = (key: string | null | undefined) => /^evidence:([0-9a-f-]{36}):/.exec(key ?? '')?.[1] ?? null;
 
@@ -357,7 +362,7 @@ export async function deliverPending(
   const { data: pri } = taskIds.length ? await admin.from('tasks').select('id, priority').in('id', taskIds) : { data: [] };
   const highTask = new Set((pri ?? []).filter((x) => x.priority === 'high' || x.priority === 'urgent').map((x) => x.id as string));
   const urgent = (a: PendingAlert) =>
-    EXCEPTION_KINDS.has(a.kind) || WIN_KINDS.has(a.kind) || (!!a.task_id && highTask.has(a.task_id) && URGENT_WHEN_HIGH.has(a.kind));
+    EXCEPTION_KINDS.has(a.kind) || WIN_KINDS.has(a.kind) || (!!a.task_id && highTask.has(a.task_id) && URGENT_WHEN_HIGH.has(a.kind)) || isEditLine(a);
   const waConfigured = !!Deno.env.get('WHATSAPP_TOKEN') && !!Deno.env.get('WHATSAPP_PHONE_ID');
   // "X assigned you" when Saree3's hand-off message (who, what, when) goes to the same person: one notification, not
   // two (owner's request). The alert stays on the Alerts screen; only Saree3's message is pushed

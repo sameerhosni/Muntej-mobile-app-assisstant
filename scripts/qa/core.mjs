@@ -76,10 +76,15 @@ export const CORE = [
   'Escalation: a task you gave yourself gets reminders only',
   'Escalation: a cron run twice*',
   'Escalation: done after escalating*',
+  // «✏️ عدّل المهمة» (owner, 7 Dec 2026): one path, one line to the doer, the doer can't edit, closed tasks don't change
+  'Edit: the giver moves the date and renames it*',
+  'Edit: the doer can’t change the title or the date himself*',
+  'Edit: nothing changes while it waits for review or once it’s closed',
+  'Edit: a new owner gets the task and its plan*',
 ];
 
 /** every QA area (a change nothing below explains selects all of them) */
-export const ALL_AREAS = ['code', 'server', 'whatsapp', 'tasks', 'translation', 'hindi', 'invites', 'testing', 'team', 'rules', 'inbox', 'chat', 'numbers', 'ai', 'review', 'deletion', 'delivery', 'emails', 'screens', 'flows', 'dates', 'activity', 'late', 'chats', 'evidence', 'escalation'];
+export const ALL_AREAS = ['code', 'server', 'whatsapp', 'tasks', 'translation', 'hindi', 'invites', 'testing', 'team', 'rules', 'inbox', 'chat', 'numbers', 'ai', 'review', 'deletion', 'delivery', 'emails', 'screens', 'flows', 'dates', 'activity', 'late', 'chats', 'evidence', 'escalation', 'edit'];
 const SERVER_AREAS = ALL_AREAS.filter((a) => !['screens', 'flows', 'hindi'].includes(a));
 
 /** which files belong to which QA areas: a change there runs the area's other checks too */
@@ -92,6 +97,8 @@ export const AREA_PATHS = [
   [/^(supabase\/functions\/(_shared\/(done-evidence|intake-core|review|notify|wa-actions)|intake|whatsapp|muntej-chat|daily-summary)|src\/features\/(done-evidence|incoming|tasks\/NeedsYou))/, ['evidence']],
   [/^supabase\/functions\/(intake|connect|sync-sources|public-api|_shared\/(intake-core|connections|providers|review))/, ['inbox', 'team']],
   [/^supabase\/functions\/(muntej-chat|parse-task|_shared\/(chat|owner-answer))/, ['chat', 'numbers', 'chats', 'whatsapp']],
+  // «✏️ عدّل المهمة» (7 Dec 2026): the screen, its button and the chat's edits all save through edit_task
+  [/^(app\/(65-task-edit|14-task-detail)\.tsx|src\/features\/(task-edit|review\/ReviewBar|task-detail\/DetailAnswer)|supabase\/functions\/(muntej-chat|_shared\/notify)|scripts\/qa\/task-edit-cases\.mjs)/, ['edit']],
   // meetings in Google Calendar (backlog 3.00f): the chat card, its WhatsApp buttons and the calendar reading
   [/^(supabase\/functions\/_shared\/(meetings|gcal)\.ts|scripts\/qa\/calendar-cases\.mjs)$/, ['chat', 'inbox', 'whatsapp']],
   [/^supabase\/functions\/(translate|localize|_shared\/(localize|task-text))/, ['translation', 'hindi']],

@@ -123,7 +123,10 @@ export function LaunchCard() {
           ? // the ladder lives on a late task: one you gave someone, else one you do (none: the late list)
             ((tasks.data ?? []).find((x) => x.assigner_id === me.data?.id && x.owner_id !== me.data?.id && !!x.due_at && Date.parse(x.due_at) < Date.now() && !['done', 'cancelled', 'submitted'].includes(x.status)) ??
             (tasks.data ?? []).find((x) => x.owner_id === me.data?.id && !!x.due_at && Date.parse(x.due_at) < Date.now() && !['done', 'cancelled', 'submitted'].includes(x.status)))
-          : undefined;
+          : current.key === 'task_edit'
+            ? // «✏️ عدّل المهمة» shows on an open task you gave someone
+              (tasks.data ?? []).find((x) => x.assigner_id === me.data?.id && x.owner_id !== me.data?.id && !['done', 'cancelled', 'submitted'].includes(x.status))
+            : undefined;
     if (ownTask) {
       router.push({ pathname: '/14-task-detail', params: { id: ownTask.id } });
       if (place.spot) highlight(place.spot);

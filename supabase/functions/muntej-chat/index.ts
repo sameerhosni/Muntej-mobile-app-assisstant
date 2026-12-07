@@ -467,6 +467,48 @@ const WHERE_FOUND = /^\s*(وين|وينها|وين لقيتها|وين لقيت�
 
 /** «وش لقيت؟»: the quote, where, who and when (and the link) of the newest notes this seat can see, or null (then the
  *  message goes on to Saree3 as usual) */
+/** «ليش؟» after «✏️ أحمد غيّر موعد …» (owner, 7 Dec 2026): who changed it, when and what, read from that line itself, never
+ *  the model (R5); only the bare question, only with such a line to you in the last 24 h (on this task when the chat is
+ *  about one), and never one an undo took back */
+const WHY_EDITED = /^\s*(ليش|ليه|لماذا|ليش غيرها|ليش غيّرها|ليش عدلها|ليش عدّلها|ليش تغيرت|ليش تغيّرت|why|why\?|why did (he|she|they) change it)\s*[؟?!.]*\s*$/i;
+async function whyEditedReply(db: Caller['db'], profileId: string, chatId: string, message: string, focusTask: string | null, ar: boolean, viaWhatsApp: boolean): Promise<Response | null> {
+  let q = db
+    .from('alerts')
+    .select('task_id, subject_id, title, title_ar, body, body_ar, created_at, whatsapp_status')
+    .eq('profile_id', profileId)
+    .eq('kind', 'changed_for_you')
+    .like('title', '✏️%')
+    .gte('created_at', new Date(Date.now() - DAY).toISOString())
+    .order('created_at', { ascending: false })
+    .limit(1);
+  if (focusTask) q = q.eq('task_id', focusTask);
+  const { data: line } = await q.maybeSingle();
+  if (!line || line.whatsapp_status === 'withdrawn' || !line.task_id) return null;
+  const { data: who } = await db.from('profiles').select('full_name, full_name_ar').eq('id', line.subject_id as string).maybeSingle();
+  const name = (((ar ? who?.full_name_ar : null) || who?.full_name || '') as string).split(' ')[0] || (ar ? 'المسؤول' : 'They');
+  const when = new Intl.DateTimeFormat(ar ? 'ar-SA-u-nu-latn-ca-gregory' : 'en-GB', { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }).format(new Date(line.created_at as string));
+  // «✏️ أحمد غيّر موعد «X» …» → «غيّر موعد «X» …» (+ the parts when several fields changed)
+  const title = ((ar ? line.title_ar : null) ?? line.title) as string;
+  const body = ((ar ? line.body_ar : null) ?? line.body ?? '') as string;
+  const what = title.replace(/^✏️\s*\S+\s*/u, '') + (body ? `: ${body}` : '');
+  const reply = ar
+    ? `${name} عدّلها ${when}: ${what}. تبي تسأله ليش؟ اكتب له تعليق من صفحة المهمة.`
+    : `${name} changed it ${when}: ${what}. Want to ask them why? Leave them a comment on the task page.`;
+  const { data: userMsg, error: e1 } = await db
+    .from('chat_messages')
+    .insert({ profile_id: profileId, chat_id: chatId, role: 'user', content: message, ...(viaWhatsApp ? { payload: { channel: 'whatsapp' } } : {}) })
+    .select()
+    .single();
+  if (e1) throw new HttpError(500, e1.message);
+  const { data: botMsg, error: e2 } = await db
+    .from('chat_messages')
+    .insert({ profile_id: profileId, chat_id: chatId, role: 'assistant', content: reply, task_id: line.task_id, action: 'none', payload: null })
+    .select()
+    .single();
+  if (e2) throw new HttpError(500, e2.message);
+  return json({ messages: [userMsg, botMsg] });
+}
+
 async function whatFoundReply(db: Caller['db'], profileId: string, chatId: string, message: string, ar: boolean, viaWhatsApp: boolean): Promise<Response | null> {
   if (!WHAT_FOUND.test(message)) {
     const { data: last } = await db
@@ -660,6 +702,11 @@ serve(async (req) => {
   // notes themselves, never the model (R5, R110); only the bare question, and only with a note from the last 3 days
   if (message && !tapped && (WHAT_FOUND.test(message) || WHERE_FOUND.test(message))) {
     const answered = await whatFoundReply(db, profileId, chatId, message, body.lang === 'ar' || /[؀-ۿ]/.test(message), viaWhatsApp);
+    if (answered) return answered;
+  }
+  // «ليش؟» after the giver's «✏️ … غيّر موعد …» line: who, when and what, from that line (owner, 7 Dec 2026)
+  if (message && !tapped && WHY_EDITED.test(message)) {
+    const answered = await whyEditedReply(db, profileId, chatId, message, body.focus_task_id ?? null, body.lang === 'ar' || /[؀-ۿ]/.test(message), viaWhatsApp);
     if (answered) return answered;
   }
 
@@ -1325,6 +1372,10 @@ serve(async (req) => {
   let undoLogId: string | null = null;
   // "8 hours → due Tue 17:00 (working days)", appended to the reply
   let estimateNote: string | null = null;
+  // what edit_task really changed («غيّرت موعد «X» من الخميس 5م إلى الأحد 12م»): the reply says it (R1, owner 7 Dec 2026)
+  let editedLine: { ar: string | null; en: string | null } | null = null;
+  // the doer asked to change a task someone else gave him: refused by edit_task, the reply says how to ask instead
+  let notTheGiver: TaskRow | null = null;
   // a task meant for someone above: saved as the caller's own (see createOne)
   let upwardNote: string | null = null;
   // a repeating schedule waiting for Confirm
@@ -1860,14 +1911,23 @@ serve(async (req) => {
       };
       ownerReason = patch.owner_id ? u.owner_reason : null;
     } else if (changes) {
-      const { estimate_hours: estPatch, proof_required: proofPatch, ...rpcPatch } = patch;
-      if (proofPatch) {
-        const { error } = await db.from('tasks').update({ proof_required: proofPatch }).eq('id', u.task_id);
+      // the proof goes through edit_task too (owner, 7 Dec 2026: one path for every edit, the doer's line names it)
+      const { estimate_hours: estPatch, ...rpcPatch } = patch;
+      edit: if (Object.keys(rpcPatch).length) {
+        const { data: edited, error } = await db.rpc('edit_task', { p_task: u.task_id, patch: rpcPatch });
+        // the doer of a task someone else gave him, or a task waiting for review / closed: nothing changed, the reply
+        // says so and how to ask (R1)
+        if (error && /Only whoever gave this task|can.t be changed now/.test(error.message)) {
+          notTheGiver = before ?? null;
+          break edit;
+        }
         if (error) throw new HttpError(400, error.message);
-      }
-      if (Object.keys(rpcPatch).length) {
-        const { error } = await db.rpc('update_task_from_chat', { p_task: u.task_id, patch: rpcPatch });
-        if (error) throw new HttpError(400, error.message);
+        const e = edited as { result?: string; log_id?: string; self_ar?: string | null; self_en?: string | null } | null;
+        if (e?.result === 'ok') {
+          editedLine = { ar: e.self_ar ?? null, en: e.self_en ?? null };
+          // «↩️ تراجع» on the card (app and WhatsApp): undo_task_changes puts the edit back
+          undoLogId = e.log_id ?? null;
+        }
         // "make it Thursday" after "one task each": the model names one task and says it changed them all, so the
         // same ask made at the same moment for other people changes too (never who owns it or what it's called)
         if (!focus && !body.apply && before) {
@@ -1880,22 +1940,22 @@ serve(async (req) => {
           }
         }
       }
-      if (estPatch) {
+      if (estPatch && !notTheGiver) {
         const { error } = await db.from('tasks').update({ estimate_hours: estPatch }).eq('id', u.task_id);
         if (error) throw new HttpError(400, error.message);
         estimateNote = estimateLine(estPatch as number, (rpcPatch.due_at as string) ?? null);
       }
-      if (objectiveTarget !== undefined && before) {
+      if (objectiveTarget !== undefined && before && !notTheGiver) {
         const failed = await linkTask(before, objectiveTarget, currentObjective, body.apply ? 'Confirmed in the chat' : 'Asked in the chat');
         if (failed) throw new HttpError(400, failed);
       }
       taskId = u.task_id;
-      ownerReason = patch.owner_id ? u.owner_reason : null;
-      ownerChanged = !!patch.owner_id;
-      action = 'updated';
+      ownerReason = patch.owner_id && !notTheGiver ? u.owner_reason : null;
+      ownerChanged = !!patch.owner_id && !notTheGiver;
+      action = notTheGiver ? 'none' : 'updated';
 
       // A task created without an owner has no follow-up plan yet: build it now that someone owns it.
-      if (patch.owner_id) {
+      if (patch.owner_id && !notTheGiver) {
         const { count } = await db.from('followups').select('id', { count: 'exact', head: true }).eq('task_id', u.task_id);
         if (!count) {
           const before = allTasks.find((t) => t.id === u.task_id)!;
@@ -2294,6 +2354,20 @@ serve(async (req) => {
       } else if (alreadySo && t.id === alreadySo.id && action === 'none') {
         parsed.reply = ar ? `ما احتاجت تعديل: «${t.title}» أصلاً كذا.` : hi ? `बदलने को कुछ नहीं: "${t.title}" पहले से ऐसी ही है।` : `Nothing to change: "${t.title}" is already like that.`;
         suggestions = [];
+      } else if (notTheGiver && t.id === notTheGiver.id) {
+        // edit_task refused it (the doer, or a task in review / closed): nothing changed, and how to ask instead (R1)
+        const giverName = first(t.assigner_id !== profileId ? t.assigner_id : (meRow?.manager_id ?? null));
+        parsed.reply = ['submitted', 'done', 'cancelled'].includes(t.status)
+          ? ar
+            ? `ما غيّرت شي: «${t.title}» ما تتعدّل وهي تنتظر المراجعة أو مقفلة.`
+            : `Nothing changed: "${t.title}" can't be edited while it waits for review or once it's closed.`
+          : ar
+            ? `ما غيّرت شي: «${t.title}» عطاك إياها ${giverName || 'مديرك'}، والتعديل عنده. تقدر تطلب منه وقت أكثر أو تكتب له تعليق من صفحة المهمة.`
+            : `Nothing changed: ${giverName || 'your manager'} gave you "${t.title}", so they make changes. You can ask them for more time or leave them a comment on the task page.`;
+        suggestions = [];
+      } else if (editedLine && action === 'updated' && (ar ? editedLine.ar : editedLine.en)) {
+        // what edit_task really changed, before → after, from the database (R1, R5)
+        parsed.reply = ar ? `تم، ${editedLine.ar}.` : `Done: ${editedLine.en}.`;
       }
       // a task with nobody on it says so, every time
       if (!t.owner_id && ACTIVE.includes(t.status) && !/مسؤول|مسئول|owner|ज़िम्मेदार/i.test(parsed.reply))
