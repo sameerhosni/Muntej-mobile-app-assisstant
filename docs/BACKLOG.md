@@ -3,7 +3,7 @@
 Everything started or promised that is **not finished yet**. Pick items from here to run later; when something is
 done, move it to "Done" at the bottom with the date. Anything left unfinished in a session gets added here.
 
-Last updated: 2026-12-05
+Last updated: 2026-12-08
 
 **Kept up to date automatically:** every `npm run ship` adds its release to Done with the date; Claude adds anything left unfinished (and moves finished items to Done) before each release.
 
@@ -195,6 +195,7 @@ Build: `scripts/build-android.ps1` (needs an Expo token in the Terminal).
 
 (move finished items here with the date)
 
+- 2026-12-08 · In testing: Manual task edit: «✏️ عدّل المهمة» (title, description, date and time, priority, definition of done, proof, owner, helper); only the giver, people above and admins, never in review or closed; the doer gets one line saying what changed; undo; «✨ عدّلها بالكلام» (server: autopilot, daily-summary, intercom-webhook, muntej-chat, onboarding-nudges, send-followups, sync-sources, team-alerts, whatsapp · Muntej Test update 1.0.0)
 - 2026-12-05 · In testing: Escalation: late tasks go to the giver at 2 working days, the person above at 3, the next level at 7, with a done line to everyone told; «ذكّرني بعدين» 2 hours or tomorrow 8:00 (escalation still runs); Fri/Sat skipped; company settings; clear wording (server: autopilot, daily-summary, intercom-webhook, muntej-chat, onboarding-nudges, send-followups, sync-sources, team-alerts, whatsapp · Muntej Test update 1.0.0)
 - 2026-12-05 · In testing: Meetings: never on a clashing time (nearest time free for everyone with why, «خلها …», a clashing send asks first, 10-min gap); meetings app-only on WhatsApp (server: connect, intake, muntej-chat, sync-sources, team-import, whatsapp · Muntej Test update 1.0.0)
 - 2026-12-04 · In testing: Meeting card: every invitee's email, team/outside, free/busy; «عدّل» on the same card; WhatsApp lines, free times and «خلها …»; what invitees receive; length and time zone; description in the invite; email typo warning (server: connect, intake, muntej-chat, sync-sources, team-import, whatsapp · Muntej Test update 1.0.0)
