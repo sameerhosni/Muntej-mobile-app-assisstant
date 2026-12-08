@@ -75,7 +75,7 @@ export async function companyTags(admin: SupabaseClient, ids: string[]): Promise
   const out = new Map<string, string>();
   const list = [...new Set(ids.filter(Boolean))];
   if (!list.length) return out;
-  const { data: me } = await admin.from('profiles').select('id, user_id, phone, account_id, account:accounts(name)').in('id', list);
+  const { data: me } = await admin.from('profiles').select('id, user_id, phone, account_id, account:accounts!profiles_account_id_fkey(name)').in('id', list);
   const rows = (me ?? []) as unknown as { id: string; user_id: string | null; phone: string | null; account_id: string; account: { name: string } | null }[];
   const users = [...new Set(rows.map((r) => r.user_id).filter(Boolean))] as string[];
   const phones = [...new Set(rows.map((r) => r.phone).filter(Boolean))] as string[];

@@ -143,7 +143,7 @@ serve(async (req) => {
   const waiting: string[] = [];
   const { data: pendingPeople } = await admin
     .from('profiles')
-    .select('id, full_name, full_name_ar, email, phone, user_id, locale, account_id, status, hidden, manager_id, accounts(name, name_ar)')
+    .select('id, full_name, full_name_ar, email, phone, user_id, locale, account_id, status, hidden, manager_id, accounts!profiles_account_id_fkey(name, name_ar)')
     .eq('status', 'pending')
     .eq('hidden', false);
   for (const p of (pendingPeople ?? []) as unknown as (InvitePerson & { hidden: boolean | null; manager_id: string | null; accounts: { name: string; name_ar: string | null } | null })[]) {

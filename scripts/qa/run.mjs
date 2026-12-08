@@ -360,7 +360,30 @@ async function qaLinkToken() {
   return token;
 }
 
+/** a full run takes over an hour and a login lasts one: every token is renewed with its refresh token near its end */
+const SESSIONS = new Map(); // first access token → { access, refresh, exp }
+const expOf = (t) => JSON.parse(Buffer.from(t.split('.')[1], 'base64url').toString()).exp;
+function keep(s) {
+  SESSIONS.set(s.access_token, { access: s.access_token, refresh: s.refresh_token, exp: expOf(s.access_token) });
+  return s.access_token;
+}
+async function live(jwt) {
+  const k = jwt && SESSIONS.get(jwt);
+  if (!k) return jwt;
+  if (k.exp * 1000 - Date.now() > 5 * 60 * 1000) return k.access;
+  const r = await fetch(`${URL_}/auth/v1/token?grant_type=refresh_token`, {
+    method: 'POST',
+    headers: { apikey: ANON, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refresh_token: k.refresh }),
+  });
+  const s = await r.json();
+  if (!s.access_token) return k.access;
+  Object.assign(k, { access: s.access_token, refresh: s.refresh_token, exp: expOf(s.access_token) });
+  return k.access;
+}
+
 async function fn(name, body, jwt, extra = {}) {
+  if (jwt) jwt = await live(jwt);
   const r = await fetch(`${URL_}/functions/v1/${name}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${jwt ?? ANON}`, apikey: ANON, 'Content-Type': 'application/json', ...extra },
@@ -389,11 +412,12 @@ async function jwtFor(profile, account) {
   });
   const s = await r.json();
   expect(s.access_token, `verify failed: ${JSON.stringify(s).slice(0, 200)}`);
-  return s.access_token;
+  return keep(s);
 }
 
 /** a database function, as a signed-in person */
 async function rpc(name, args, jwt) {
+  jwt = await live(jwt);
   const r = await fetch(`${URL_}/rest/v1/rpc/${name}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${jwt}`, apikey: ANON, 'Content-Type': 'application/json' },
@@ -405,6 +429,7 @@ async function rpc(name, args, jwt) {
 }
 
 async function insert(table, row, jwt) {
+  jwt = await live(jwt);
   const r = await fetch(`${URL_}/rest/v1/${table}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${jwt}`, apikey: ANON, 'Content-Type': 'application/json' },
@@ -415,6 +440,7 @@ async function insert(table, row, jwt) {
 
 /** a REST read as someone (their row-level rules decide what comes back) */
 async function get(path, jwt) {
+  jwt = await live(jwt);
   const r = await fetch(`${URL_}/rest/v1/${path}`, { headers: { Authorization: `Bearer ${jwt}`, apikey: ANON } });
   if (!r.ok) throw new Error(`${path} ${r.status}: ${(await r.text()).slice(0, 300)}`);
   return r.json();
@@ -431,7 +457,7 @@ async function signIn() {
   });
   const s = await r.json();
   expect(s.access_token, `verify failed: ${JSON.stringify(s).slice(0, 200)}`);
-  return s.access_token;
+  return keep(s);
 }
 
 function run(cmd, argv, opts = {}) {
@@ -554,7 +580,7 @@ async function server() {
   await check('server', 'Ideas: send one', async () => {
     const r = await fetch(`${URL_}/rest/v1/ideas`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${JWT}`, apikey: ANON, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      headers: { Authorization: `Bearer ${await live(JWT)}`, apikey: ANON, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
       body: JSON.stringify({ profile_id: QA_BOSS, account_id: QA_ACCOUNT, kind: 'idea', body: 'QA test idea', screen: 'qa' }),
     });
     expect(r.ok, `${r.status} ${await r.text()}`);
@@ -568,7 +594,7 @@ async function server() {
   const rpc = async (name, body) => {
     const r = await fetch(`${URL_}/rest/v1/rpc/${name}`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${JWT}`, apikey: ANON, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${await live(JWT)}`, apikey: ANON, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     const text = await r.text();
@@ -601,7 +627,7 @@ async function server() {
     expect(task, 'seeded task missing');
     const r = await fetch(`${URL_}/rest/v1/evidence`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${JWT}`, apikey: ANON, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      headers: { Authorization: `Bearer ${await live(JWT)}`, apikey: ANON, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
       body: JSON.stringify({ task_id: task.id, type: 'link', url: 'https://example.com/signed-contract.pdf', title: 'signed-contract.pdf', uploaded_by: QA_BOSS }),
     });
     expect(r.ok, `${r.status} ${await r.text()}`);
@@ -1267,7 +1293,7 @@ async function screens() {
         expect(!['transparent', 'rgba(0, 0, 0, 0)'].includes(under), `nothing solid under the white label (${under})`);
         // owner, 9 Nov (N2): the doer also asks for more time or comments, in their own words, right from the page
         const bar = await page.evaluate(() => document.body.innerText);
-        expect(/أبي وقت أكثر/.test(bar) && /أكتب تعليق/.test(bar) && /قل لمنتج يعدّلها/.test(bar), 'the doer has no «أبي وقت أكثر» / «أكتب تعليق» / «قل لمنتج يعدّلها»');
+        expect(/أبي وقت أكثر/.test(bar) && /أكتب تعليق/.test(bar) && /عدّلها بالكلام/.test(bar), 'the doer has no «أبي وقت أكثر» / «أكتب تعليق» / «عدّلها بالكلام»');
         await page.getByRole('button', { name: 'أبي وقت أكثر' }).click();
         await page.getByText('الموعد الجديد:').waitFor({ timeout: 5_000 });
         return under;
@@ -1471,8 +1497,10 @@ async function screens() {
         await approve.first().click();
         await page.waitForTimeout(600);
         // the spinner also hides the buttons, so only the finished line proves it answered
-        expect(await page.getByText('تمام ·').first().isVisible(), '0.6s after the tap the card is still waiting');
-        await page.getByText('ما مشت').waitFor({ timeout: 15_000 });
+        // 3.00c (owner, 2 Dec): with «اللي خلص، يختفي» on, the card answers with «… أحفظها» and keeps its place until saved
+        const answered = (await page.getByText('تمام ·').first().isVisible()) || (await page.getByText('… أحفظها').first().isVisible());
+        expect(answered, '0.6s after the tap the card is still waiting');
+        await page.getByText(/ما مشت|ما انحفظت/).first().waitFor({ timeout: 15_000 });
         await page.waitForTimeout(300);
         expect((await approve.count()) === before, 'the save failed but the card did not come back');
         return 'instant, and back on failure';
@@ -1551,7 +1579,7 @@ async function screens() {
         const after = await page.evaluate(() => document.body.innerText);
         expect(!/خلني أقسّمها/.test(after), '«خلني أقسّمها» came back after ✕');
         // owner, 9 Nov (N2): whoever gave it closes or cancels it from the page; the chat button says what it does
-        expect(/قفّلها، خلصت/.test(after) && /ألغها/.test(after) && /قل لمنتج يعدّلها/.test(after), 'the giver has no «قفّلها» / «ألغها» / «قل لمنتج يعدّلها»');
+        expect(/قفّلها، خلصت/.test(after) && /ألغها/.test(after) && /عدّلها بالكلام/.test(after), 'the giver has no «قفّلها» / «ألغها» / «عدّلها بالكلام»');
         await to.click();
         await page.getByText('مين يسويها؟').waitFor({ timeout: 10_000 });
         // someone else's task: on the Team tab

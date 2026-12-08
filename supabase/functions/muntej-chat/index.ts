@@ -438,7 +438,7 @@ async function seatsElsewhere(userId: string, profileId: string) {
   const admin = adminClient();
   const { data: seats } = await admin
     .from('profiles')
-    .select('id, account_id, role, manager_id, accounts(name)')
+    .select('id, account_id, role, manager_id, accounts!profiles_account_id_fkey(name)')
     .eq('user_id', userId)
     .neq('id', profileId)
     .neq('status', 'deleted');
