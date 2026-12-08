@@ -662,6 +662,9 @@ Last updated: 2026-11-09.
 ### R155 · Saree3 looks formal: the Muntej mark, calm motion, status never by colour alone
 - **Why:** 19 Nov, owner: "Change Saree3 to be more formal to fit with big clients" (picked option 2: the mark, no face). The cartoon robot hopped, waved, cried and threw confetti on every screen.
 - **Check:** `Munti.tsx` draws only the orb, the bolt (R157), ring and status sign; no face, arms, tears or confetti; the only motion is a slow breathe or one glow, and none with reduce motion. Each status has its own sign as well as its colour. Nothing drawn on top of the mark (like the floating button's count badge) may cover the sign. QA: «Saree3 is the formal Muntej mark».
+### R204 · A failure blamed on a slow server is run again, never waved through
+- **Why:** 9 Dec, the second go-live run: an escalation check timed out on the database and Home showed only a spinner, during a run that waited 51 minutes on the database. Calling them flakes and going live would have hidden a real Home or lock problem (3.00g was one).
+- **Check:** the release waits for a fully green rerun of those areas; the same check timing out twice is a real bug (look for lock waits, and for a screen whose spinner never stops). A check that fails because a newer approved rule changed the behaviour is updated to that rule, naming it, never loosened in general.
 ### R203 · A long check run renews its logins
 - **Why:** 8 Dec, the go-live run took 82 minutes and a test login lasts 60. About 40 checks after minute 60 failed with "JWT expired" / "Not signed in", and the earlier background runs had shown the same lines without anyone reading them.
 - **Check:** every QA login is kept with its refresh token and renewed before its end (`live()` in run.mjs); a QA call never sends a stored token directly. A background run's failures are read before the next ship, not only the gate's.
