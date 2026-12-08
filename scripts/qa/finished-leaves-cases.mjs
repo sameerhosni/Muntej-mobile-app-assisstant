@@ -28,12 +28,24 @@ export async function finishedLeavesCases({ check, expect, fn, sql, rpc, jwt, jw
   const decision = async (taskId, manager = QA_BOSS) =>
     (await sql(`insert into public.decisions (task_id, manager_id, requested_by, type, status, title, title_ar)
       values ('${taskId}', '${manager}', '${manager === FAISAL ? QA_BOSS : FAISAL}', 'ambiguous_reply', 'pending', 'QA leaves', 'QA يختفي') returning id`))[0].id;
-  const readAt = async (key) => (await sql(`select read_at from public.alerts where dedupe_key = '${q(key)}'`))[0]?.read_at ?? 'missing';
+  // null = unread, a time = read, 'missing' = no such alert (never `?? 'missing'`: that turned every unread null into
+  // 'missing' — 8 Dec 2026 gate dry-run)
+  const isRead = (v) => typeof v === 'string' && v !== 'missing';
+  const readAt = async (key) => {
+    const rows = await sql(`select read_at from public.alerts where dedupe_key = '${q(key)}'`);
+    return rows.length ? rows[0].read_at : 'missing';
+  };
 
   // a temporary Google connection of the QA manager's (a chat read as from his own account)
   const [conn] = await sql(`insert into public.connections (profile_id, provider, account_label, import_on) values ('${QA_BOSS}', 'google', 'qa-manager@qa.muntej.test', false) returning id`);
   const via = (text, sender, conversation) =>
     fn('intake', { action: 'ingest', text: `${text}\n\n[qa ${Date.now()}]`, sender, subject: 'Direct message', source: 'google_chat', connection_id: conn.id, conversation }, jwt);
+  // the reply-closing rule is about requests still WAITING on his list: Muntej's «add by itself» (autopilot) is off for
+  // these checks, else an ask with a date («اليوم», «بكرة») is added at once and becomes a task with its 3.00n note
+  // (8 Dec 2026 gate dry-run: «وقّع نموذج الإجازة/accepted»). His own setting is put back as it was in finally.
+  const [prefs] = await sql(`select rules from public.autopilot_prefs where profile_id = '${QA_BOSS}'`);
+  await sql(`insert into public.autopilot_prefs (profile_id, rules) values ('${QA_BOSS}', '{"incoming_auto": false}')
+    on conflict (profile_id) do update set rules = public.autopilot_prefs.rules || '{"incoming_auto": false}'`);
 
   try {
     await check('leaves', 'Leaves: a decision answered anywhere marks its alert read; a grouped late-task alert waits for all its cards', async () => {
@@ -47,11 +59,11 @@ export async function finishedLeavesCases({ check, expect, fn, sql, rpc, jwt, jw
       await sql(`insert into public.alerts (profile_id, kind, task_id, title, body, dedupe_key, delivered_at) values ('${QA_BOSS}', 'escalation', '${t.id}', 'QA', 'QA', '${escKey}', now())`);
       // answered as the server would (WhatsApp, the chat): no app involved
       await sql(`update public.decisions set status = 'declined', resolved_by = '${QA_BOSS}', resolved_at = now() where id = '${d1}'`);
-      expect((await readAt(`decision:${d1}`)) !== null, 'the answered decision’s alert is still unread');
+      expect(isRead(await readAt(`decision:${d1}`)), 'the answered decision’s alert is still unread');
       expect((await readAt(`decision:${d2}`)) === null, 'the other decision’s alert was read too');
       expect((await readAt(escKey)) === null, 'the grouped alert left while one of its cards still waits');
       await sql(`update public.decisions set status = 'declined', resolved_by = '${QA_BOSS}', resolved_at = now() where id = '${d2}'`);
-      expect((await readAt(escKey)) !== null, 'the grouped alert stayed after every card was answered');
+      expect(isRead(await readAt(escKey)), 'the grouped alert stayed after every card was answered');
       // nothing new was sent by it (R34 / R192): only read_at changed
       const [{ extra }] = await sql(`select count(*)::int extra from public.alerts where task_id = '${t.id}' and profile_id = '${QA_BOSS}' and kind not in ('decision_waiting', 'escalation')`);
       expect(extra === 0, `${extra} new alert(s) to the manager`);
@@ -59,7 +71,7 @@ export async function finishedLeavesCases({ check, expect, fn, sql, rpc, jwt, jw
       const d3 = await decision(t.id, FAISAL);
       await sql(`update public.decisions set status = 'declined', resolved_by = '${FAISAL}', resolved_at = now() where id = '${d3}'`);
       const r3 = await readAt(`decision:${d3}`);
-      expect(ON_FAISAL ? r3 !== null : r3 === null, `Faisal (feature ${ON_FAISAL ? 'on' : 'off'}): his alert is ${r3 === null ? 'unread' : 'read'}`);
+      expect(ON_FAISAL ? isRead(r3) : r3 === null, `Faisal (feature ${ON_FAISAL ? 'on' : 'off'}): his alert is ${r3 === null ? 'unread' : 'read'}`);
       return 'read on answer; grouped one after both';
     });
 
@@ -73,7 +85,7 @@ export async function finishedLeavesCases({ check, expect, fn, sql, rpc, jwt, jw
       // the review screen's own writes, as the reviewer would make them
       await sql(`update public.reviews set decision = 'approved', rating = 5, reviewer_id = '${QA_BOSS}', decided_at = now() where id = '${rv.id}';
                  update public.tasks set status = 'done', closed_at = now(), progress = 100 where id = '${t.id}'`);
-      expect((await readAt(`review:${rv.id}`)) !== null, 'the «خلّص» alert is still unread after the approval');
+      expect(isRead(await readAt(`review:${rv.id}`)), 'the «خلّص» alert is still unread after the approval');
       const [{ left }] = await sql(`select count(*)::int left from public.needs_you_items('${QA_BOSS}') where task_id = '${t.id}'`);
       expect(left === 0, 'still in «يحتاجك» after the approval');
       return 'read, and off «يحتاجك»';
@@ -89,13 +101,13 @@ export async function finishedLeavesCases({ check, expect, fn, sql, rpc, jwt, jw
       // a done-on-time cheer is news, not an ask: it stays
       await sql(`insert into public.alerts (profile_id, kind, task_id, title, body, dedupe_key, delivered_at) values ('${QA_BOSS}', 'task_done_on_time', '${t.id}', 'QA', 'QA', 'qa-leaves:cheer:${t.id}', now())`);
       await sql(`update public.tasks set status = 'cancelled' where id = '${t.id}'`);
-      for (const k of keys) expect((await readAt(k)) !== null, `${k.split(':')[1]} is still unread on a cancelled task`);
+      for (const k of keys) expect(isRead(await readAt(k)), `${k.split(':')[1]} is still unread on a cancelled task`);
       expect((await readAt(`qa-leaves:cheer:${t.id}`)) === null, 'the cheer was read by itself');
       // sent back: the task leaves «submitted», its review line is read
       const u = await task(`QA ترجع ${Date.now() % 100000}`, 'submitted');
       await sql(`insert into public.alerts (profile_id, kind, task_id, title, body, dedupe_key, delivered_at) values ('${QA_BOSS}', 'new_submission', '${u.id}', 'QA', 'QA', 'qa-leaves:sub:${u.id}', now())`);
       await sql(`update public.tasks set status = 'returned' where id = '${u.id}'`);
-      expect((await readAt(`qa-leaves:sub:${u.id}`)) !== null, 'the review line is still unread after sending it back');
+      expect(isRead(await readAt(`qa-leaves:sub:${u.id}`)), 'the review line is still unread after sending it back');
       return 'questions, comments, cancel ask and review line read; the cheer stays';
     });
 
@@ -159,7 +171,7 @@ export async function finishedLeavesCases({ check, expect, fn, sql, rpc, jwt, jw
         FAISAL_NAME,
         `gchat:spaces/qa-leaves-self-${Date.now()}`,
       );
-      const his = (item.suggestions ?? []).filter((x) => x.owner_id === QA_BOSS && x.state === 'new');
+      const his = (item.suggestions ?? []).filter((x) => x.owner_id === QA_BOSS && ['new', 'accepted'].includes(x.state));
       expect(his.length === 0, `still added for him: ${his.map((x) => x.title).join(' · ')}`);
       // a nearby ask that is still open IS listed (R197: the rule never drops open work)
       const open = await via(
@@ -167,7 +179,7 @@ export async function finishedLeavesCases({ check, expect, fn, sql, rpc, jwt, jw
         FAISAL_NAME,
         `gchat:spaces/qa-leaves-open-${Date.now()}`,
       );
-      expect((open.suggestions ?? []).some((x) => x.owner_id === QA_BOSS && x.state === 'new'), 'the open ask was dropped too');
+      expect((open.suggestions ?? []).some((x) => x.owner_id === QA_BOSS && ['new', 'accepted'].includes(x.state)), `the open ask was dropped too: ${(open.suggestions ?? []).map((x) => `${x.title}/${x.state}/${x.owner_id === QA_BOSS ? 'his' : 'other'}/${x.filtered_reason ?? ''}`).join(' · ') || 'nothing'}`);
       return 'taken back: not added; still open: added';
     });
 
@@ -181,6 +193,11 @@ export async function finishedLeavesCases({ check, expect, fn, sql, rpc, jwt, jw
       return 'ids ride along; read ones stay off the phone';
     });
   } finally {
+    await sql(
+      prefs
+        ? `update public.autopilot_prefs set rules = '${q(JSON.stringify(prefs.rules))}'::jsonb where profile_id = '${QA_BOSS}'`
+        : `delete from public.autopilot_prefs where profile_id = '${QA_BOSS}'`,
+    );
     if (made.length) {
       const list = made.map((x) => `'${x}'`).join(',');
       await sql(`delete from public.alerts where task_id in (${list}) or dedupe_key like 'qa-leaves:%';
@@ -194,6 +211,13 @@ export async function finishedLeavesCases({ check, expect, fn, sql, rpc, jwt, jw
                    or dedupe_key like any (array(select 'reply_back:' || id || ':%' from public.incoming_items where connection_id = '${conn.id}'));
                delete from public.activity_log where undo_payload->>'incoming_item' in (select id::text from public.incoming_items where connection_id = '${conn.id}');
                delete from public.activity_log where action = 'reply_close_undone' and created_at > now() - interval '1 hour' and subject_id = '${QA_BOSS}';`);
+    // tasks Muntej added from these chats by itself (autopilot): gone with them
+    const added = `(select (s->>'task_id')::uuid from public.incoming_items i, jsonb_array_elements(i.suggestions) s where i.connection_id = '${conn.id}' and s->>'task_id' is not null)`;
+    await sql(`delete from public.alerts where task_id in ${added};
+      delete from public.done_evidence where task_id in ${added};
+      delete from public.activity_log where task_id in ${added};
+      delete from public.followups where task_id in ${added};
+      delete from public.tasks where id in ${added};`);
     await sql(`delete from public.incoming_items where connection_id = '${conn.id}'`);
     await sql(`delete from public.connections where id = '${conn.id}'`);
   }
