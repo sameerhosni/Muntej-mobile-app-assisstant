@@ -75,11 +75,15 @@ export async function taskEditCases({ check, expect, sql, rpc, insert, jwt, jwtF
       const fj = await asFaisal();
       const before = await row(t.id);
       // straight to the table, as the app would (his own row-level rules, his login)
+      // (his login is read first, as the server: under «authenticated» with no claims yet, row-level rules hide his
+      // profile, the claims came out empty, the update matched nothing and the check saw «no error» — 8 Dec 2026)
+      const [{ uid }] = await sql(`select user_id uid from public.profiles where id = '${FAISAL}'`);
+      expect(uid, 'Faisal has no login');
       let refused = '';
       try {
         await sql(`begin;
           set local role authenticated;
-          select set_config('request.jwt.claims', json_build_object('sub', (select user_id from public.profiles where id = '${FAISAL}'), 'role', 'authenticated')::text, true);
+          select set_config('request.jwt.claims', '${JSON.stringify({ sub: uid, role: 'authenticated' })}', true);
           update public.tasks set title = 'QA hacked', due_at = '${inDays(9)}' where id = '${t.id}';
           commit;`);
       } catch (e) {
