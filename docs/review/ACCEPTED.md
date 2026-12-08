@@ -76,3 +76,4 @@ Line format: ``- `<commit>` · <date> · ACCEPT · <what was reviewed>``
 - `d293601` · 2026-12-05 · ACCEPT · Escalation wording (owner: «keep all content clear for anyone reading»): every line names the task, who, how late; buttons say what they do; «مديره» only when true; names never cut; counts with units. 2 passes.
 - `7fa08e9` · 2026-12-05 · ACCEPT · Escalation QA after deploy: «nobody above» log line made true; checks expect the new wording, real manager words and the night quiet-hours hold. 1 pass.
 - `e57f3f7` · 2026-12-07 · ACCEPT · Manual task edit: «✏️ عدّل المهمة» through one checked path (edit_task), giver / above / admin only, never in review or closed, the doer's before → after line, undo, old late cards close, «✨ عدّلها بالكلام»; roadmap and Load Radar through the same path. R201. 3 passes.
+- `1daaa9a` · 2026-12-08 · ACCEPT · QA only: the doer-edit check reads the doer's login with server access first (the guard was right). 1 pass.
