@@ -30,6 +30,7 @@ import { useProofGaps, useReviewDeadlines } from '@/features/review/countdown';
 import { useResolveDecision } from '@/features/decisions/useResolveDecision';
 import { LoadFailed } from '@/components/LoadFailed';
 import { escalationOf } from '@/features/escalation/api';
+import { isManagerAsk } from '@/features/ask-manager/api';
 
 /** Saree3's one-sentence status, in his colour, for the Home header. Tap → the tasks it names. */
 export function SareeLine({ onDark = true }: { onDark?: boolean }) {
@@ -154,8 +155,9 @@ export function NeedsYou({ children, hasMore = false }: { children?: ReactNode; 
       sub: ((ar && d.recommendation_ar) || d.recommendation) ? `💡 ${(ar && d.recommendation_ar) || d.recommendation}` : t('ny_decision'),
       // a late-task card (escalation matrix, 3.00b): never a generic «وافق» (R92); it opens the task, where the card's
       // own answers are
-      href: (escalationOf(d) && d.task_id ? { pathname: '/14-task-detail', params: { id: d.task_id } } : '/04-decisions') as Href,
-      action: meId && !escalationOf(d)
+      // (and «🙋 طلب من أروى: تاخذ …»: its own answers on the task page, R200)
+      href: ((escalationOf(d) || isManagerAsk(d)) && d.task_id ? { pathname: '/14-task-detail', params: { id: d.task_id } } : '/04-decisions') as Href,
+      action: meId && !escalationOf(d) && !isManagerAsk(d)
         ? {
             label: t('approve'),
             done: t('approved'),

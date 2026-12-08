@@ -34,6 +34,8 @@ import { ownerCases } from './owner-cases.mjs';
 import { calendarCases } from './calendar-cases.mjs';
 import { doneEvidenceCases } from './done-evidence-cases.mjs';
 import { taskEditCases } from './task-edit-cases.mjs';
+import { askManagerCases } from './ask-manager-cases.mjs';
+import { finishedLeavesCases } from './finished-leaves-cases.mjs';
 import { AREA_PATHS, areasFor, CORE } from './core.mjs';
 import { stopBackground } from './background.mjs';
 
@@ -1976,6 +1978,10 @@ if (JWT && (want('server') || want('cases') || want('tasks'))) {
   await doneEvidenceCases({ check, expect, fn, sql, rpc, get, jwt: JWT, jwtFor, ids: { QA_ACCOUNT, QA_BOSS } });
   // «✏️ عدّل المهمة» (owner, 7 Dec 2026): one path, one line to the doer, the doer can't edit, closed tasks don't change
   await taskEditCases({ check, expect, sql, rpc, insert, jwt: JWT, jwtFor, ids: { QA_ACCOUNT, QA_BOSS } });
+  // «🙋 اطلبها من مديري» (owner, 8 Dec 2026): one request on the same task, his own answers move it, she hears back
+  await askManagerCases({ check, expect, sql, rpc, jwt: JWT, jwtFor, ids: { QA_ACCOUNT, QA_BOSS } });
+  // «اللي خلص، يختفي» (backlog 3.00c, 8 Dec 2026): answered things leave, read wherever answered; your reply closes your ask
+  await finishedLeavesCases({ check, expect, fn, sql, rpc, jwt: JWT, jwtFor, ids: { QA_ACCOUNT, QA_BOSS } });
 }
 if (JWT && (want('server') || want('cases') || want('invites'))) {
   await inviteCases({ check, expect, fn, sql, jwt: JWT, jwtFor, rpc, ids: { QA_ACCOUNT, QA_BOSS } });

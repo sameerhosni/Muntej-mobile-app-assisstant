@@ -22,6 +22,11 @@ import { useNoteLine } from '@/features/done-evidence/DoneNote';
 import { TourTarget } from '@/features/walkthrough/TourTarget';
 import { EscalationCard } from '@/features/escalation/EscalationCard';
 import { escalationOf, type EscalationCardRow } from '@/features/escalation/api';
+import { ManagerAskCard } from '@/features/ask-manager/AskManager';
+import { isManagerAsk } from '@/features/ask-manager/api';
+import { useFeatureOn } from '@/lib/useFeatureOn';
+import { dropDecision, dropNeed } from '@/features/finished-leaves/leave';
+import { featureUsed } from '@/features/launch/launch';
 
 const NS = registerStrings('needsYouTab', {
   en: {
@@ -57,6 +62,8 @@ const NS = registerStrings('needsYouTab', {
     evidence: '✓ Looks done already',
     closeIt: 'Close it ✓',
     stillOpen: 'No, still open',
+    saving: '… Saving',
+    failedRetry: 'Didn’t save · try again',
   },
   ar: {
     tab: 'يحتاجك',
@@ -91,6 +98,8 @@ const NS = registerStrings('needsYouTab', {
     evidence: '✓ يبان إنها خلصت',
     closeIt: 'قفّلها ✓',
     stillOpen: 'لا، باقية',
+    saving: '… أحفظها',
+    failedRetry: 'ما انحفظت · حاول مرة ثانية',
   },
 });
 export const NEEDS_NS = NS;
@@ -269,6 +278,8 @@ export function useNeedsYou() {
       void decisions.refetch();
     },
     meId,
+    /** when the shared list last came from the server (a row that just left stays gone until a newer answer) */
+    sharedAt: shared.dataUpdatedAt,
   };
 }
 
@@ -294,8 +305,13 @@ export function NeedsYouList({ only, noDecisions = false }: { only?: NeedGroup; 
   const { lang } = useDirection();
   const all = useNeedsYou();
   const meId = all.meId;
+  // «اللي خلص، يختفي» (3.00c, testers first): «… أحفظها» while saving, then the row leaves (and the count drops) once
+  // the save went through; a failed save keeps it with «ما انحفظت · حاول مرة ثانية»
+  const leaves = useFeatureOn('finished_leaves');
+  const [gone, setGone] = useState<Record<string, number>>({});
+  const left = (r: NeedRow) => r.key in gone && (!all.oneOn || all.sharedAt <= gone[r.key]);
   // on «يحتاجك» (the Decisions tab) the decisions are the screen's own cards: the rest is listed here
-  const rows = all.rows.filter((r) => (!only || groupOf(r.kind) === only) && !(noDecisions && r.decision));
+  const rows = all.rows.filter((r) => (!only || groupOf(r.kind) === only) && !(noDecisions && r.decision) && !left(r));
   const resolve = useResolveDecision();
   const teamRows = useTeam();
   const cancelFlow = useCancelFlow();
@@ -307,8 +323,17 @@ export function NeedsYouList({ only, noDecisions = false }: { only?: NeedGroup; 
     try {
       await work();
       setState((s) => ({ ...s, [key]: 'done' }));
+      if (leaves) {
+        const r = all.rows.find((x) => x.key === key);
+        if (r?.decision) dropDecision(qc, r.decision.id);
+        else if (r) dropNeed(qc, r.kind === 'ask' ? 'question' : r.kind, r.taskId, r.alertIds);
+        // (after the cache change: a newer answer from the server decides again, e.g. after «رجّعها»)
+        setGone((g) => ({ ...g, [key]: Date.now() }));
+        featureUsed('finished_leaves');
+      }
       void invalidateTaskData(qc);
       void qc.invalidateQueries({ queryKey: ['needsYouAsks'] });
+      void qc.invalidateQueries({ queryKey: ['alerts'] });
     } catch (e) {
       console.error('needs-you action failed:', e instanceof Error ? e.message : String(e));
       setState((s) => ({ ...s, [key]: 'failed' }));
@@ -348,6 +373,8 @@ export function NeedsYouList({ only, noDecisions = false }: { only?: NeedGroup; 
     <View style={{ gap: spacing.sm }}>
       {rows.map((r) => {
         // a late-task card (escalation matrix, 3.00b): its own answers (⏳ / 🔁 / ⬆️ or ✋ / 💬 / 🔁), never yes / no
+        // «🙋 طلب من أروى: تاخذ …» (owner, 8 Dec 2026): its own answers (آخذها / أعطيها لـ… / لا، مع السبب), never yes / no (R200)
+        if (r.decision && isManagerAsk(r.decision)) return <ManagerAskCard key={r.key} decision={r.decision as never} />;
         if (r.decision && escalationOf(r.decision))
           return <EscalationCard key={r.key} card={r.decision as unknown as EscalationCardRow} team={teamRows.data ?? []} />;
         const tone = TONE[r.kind];
@@ -413,7 +440,13 @@ export function NeedsYouList({ only, noDecisions = false }: { only?: NeedGroup; 
                 </AppText>
               )}
             </Pressable>
-            {st === 'done' ? (
+            {leaves && st === 'busy' ? (
+              <View style={{ minHeight: sizes.touch, borderRadius: radius.pill, backgroundColor: colors.chip, alignItems: 'center', justifyContent: 'center' }}>
+                <AppText variant="small" weight="extrabold" color="textMuted">
+                  {t('saving')}
+                </AppText>
+              </View>
+            ) : st === 'done' ? (
               <AppText variant="small" weight="bold" color="greenText">
                 {t('done')}
               </AppText>
@@ -444,11 +477,18 @@ export function NeedsYouList({ only, noDecisions = false }: { only?: NeedGroup; 
                 ))}
               </View>
             )}
-            {st === 'failed' && (
-              <AppText variant="caption" color="red">
-                {t('failed')}
-              </AppText>
-            )}
+            {st === 'failed' &&
+              (leaves ? (
+                <View style={{ borderRadius: radius.pill, backgroundColor: colors.redTint, paddingVertical: spacing.xs, alignItems: 'center' }}>
+                  <AppText variant="small" weight="bold" color="red">
+                    {t('failedRetry')}
+                  </AppText>
+                </View>
+              ) : (
+                <AppText variant="caption" color="red">
+                  {t('failed')}
+                </AppText>
+              ))}
           </Card>
           </TourTarget>
         );

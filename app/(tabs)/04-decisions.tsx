@@ -37,6 +37,11 @@ import { groupOf, NeedsYouList, useNeedsYou, type NeedGroup } from '@/features/t
 import { router, type Href } from 'expo-router';
 import { EscalationCard } from '@/features/escalation/EscalationCard';
 import { escalationOf, type EscalationCardRow } from '@/features/escalation/api';
+import { ManagerAskCard } from '@/features/ask-manager/AskManager';
+import { isManagerAsk } from '@/features/ask-manager/api';
+import { useFeatureOn } from '@/lib/useFeatureOn';
+import { dropDecision } from '@/features/finished-leaves/leave';
+import { featureUsed } from '@/features/launch/launch';
 
 const DECISIONS_STEPS = [{ target: 'decisions.card', key: 'decisionsCard', demo: 'approve' as const }];
 
@@ -131,6 +136,24 @@ export default function DecisionsScreen() {
   const [pulled, setPulled] = useState(false);
   const qc = useQueryClient();
 
+  // «اللي خلص، يختفي» (3.00c, testers first): the card says «… أحفظها» while saving and leaves once it went through (the
+  // count drops with it); a failed save keeps it with «ما انحفظت · حاول مرة ثانية» and its buttons
+  const leaves = useFeatureOn('finished_leaves');
+  const [saving, setSaving] = useState<Record<string, boolean>>({});
+  const [cardFailed, setCardFailed] = useState<Record<string, boolean>>({});
+  const settle = (card: CardVM, ok: boolean) => {
+    setSaving(({ [card.id]: _s, ...rest }) => rest);
+    setCardFailed((f) => ({ ...f, [card.id]: !ok }));
+    if (ok) {
+      dropDecision(qc, card.id);
+      featureUsed('finished_leaves');
+    }
+    void qc.invalidateQueries({ queryKey: ['decisions'] });
+    void qc.invalidateQueries({ queryKey: ['needsYouItems'] });
+    void qc.invalidateQueries({ queryKey: ['alerts'] });
+    if (ok) void invalidateTaskData(qc);
+  };
+
   const onResolve = (card: CardVM, outcome: Outcome, moveTo?: Person) => {
     setFailed(false);
     if (card.sample || !card.raw) {
@@ -139,6 +162,28 @@ export default function DecisionsScreen() {
     }
     if (!me.data) {
       setFailed(true);
+      return;
+    }
+    if (leaves) {
+      if (saving[card.id]) return;
+      setSaving((s) => ({ ...s, [card.id]: true }));
+      const raw = card.raw;
+      const work =
+        outcome === 'finished'
+          ? (supabase.rpc as unknown as (fn: string, a: object) => Promise<{ error: { message: string } | null }>)('finish_from_decision', { p_decision: raw.id }).then(({ error }) => {
+              if (error) throw new Error(error.message);
+            })
+          : resolve.mutateAsync({
+              decision: raw,
+              outcome: outcome === 'declined' || outcome === 'kept' ? 'declined' : 'approved',
+              meId: me.data.id,
+              moveTo: outcome === 'moved' ? (moveTo ?? null) : null,
+              ownerId: card.owner?.id ?? null,
+            });
+      void work.then(
+        () => settle(card, true),
+        () => settle(card, false),
+      );
       return;
     }
     // the card answers the tap at once while the saves run behind it, and comes back only if they fail
@@ -333,6 +378,8 @@ export default function DecisionsScreen() {
 
           {(showCards ? shown : []).map((c, i) => {
             // a late-task card (escalation matrix, 3.00b): its own answers, decided on the server
+            // «🙋 طلب من أروى: تاخذ …» (owner, 8 Dec 2026): its own answers, never a generic yes / no (R200)
+            if (c.raw && isManagerAsk(c.raw)) return <ManagerAskCard key={c.id} decision={c.raw as never} />;
             if (c.raw && escalationOf(c.raw)) return <EscalationCard key={c.id} card={c.raw as unknown as EscalationCardRow} team={teamList} />;
             const card = (
               <DecisionCard
@@ -342,6 +389,8 @@ export default function DecisionsScreen() {
                 outcome={outcomes[c.id]}
                 candidates={candidates}
                 canFinish={finishOn}
+                saving={!!saving[c.id]}
+                failed={!!cardFailed[c.id]}
                 onResolve={(o, p) => onResolve(c, o, p)}
               />
             );
@@ -356,7 +405,12 @@ export default function DecisionsScreen() {
           })}
 
           {/* the rest of what waits on you: finished work, cancel requests, questions, comments */}
-          {oneOn && nf !== 'tools' && <NeedsYouList only={nf === 'all' ? undefined : nf} noDecisions />}
+          {/* Saree3 lights this up when he announces «اللي خلص، يختفي» (FEATURE_PLACES finished_leaves) */}
+          {oneOn && nf !== 'tools' && (
+            <TourTarget id="needs.leaves">
+              <NeedsYouList only={nf === 'all' ? undefined : nf} noDecisions />
+            </TourTarget>
+          )}
           {/* tasks found in your tools: their own filter, not in the count */}
           {oneOn && (nf === 'all' || nf === 'tools') && needs.tools > 0 && (
             <Card style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>

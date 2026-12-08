@@ -26,6 +26,7 @@ import { ReviewBar } from '@/features/review/ReviewBar';
 import { CommentsSection } from '@/features/review/CommentsSection';
 import { TourTarget } from '@/features/walkthrough/TourTarget';
 import { FromToRow } from '@/features/tasks/FromTo';
+import { AskManagerStatus } from '@/features/ask-manager/AskManager';
 import { useWalkthrough } from '@/features/walkthrough/useWalkthrough';
 import { ProofSection } from '@/features/proof/ProofSection';
 import { PlanAndHelp } from '@/features/task-detail/PlanAndHelp';
@@ -330,6 +331,8 @@ export default function TaskDetailScreen() {
           </View>
           {/* who it's from → who it's for; "to" changes who does it (owner, 8 Nov, option A) */}
           {live && d && <FromToRow task={d} me={me.data} team={team.data ?? []} />}
+          {/* «🙋 اطلبها من مديري»: waiting on the manager (with «اسحب الطلب»), his answer, or his card (owner, 8 Dec 2026) */}
+          {live && d && <AskManagerStatus taskId={d.id} title={title} />}
           {/* when it's finished: I review it / closes by itself (Nouran, 11 Nov) */}
           {live && d && <WhenFinished task={d} me={me.data ?? undefined} team={team.data ?? []} />}
           {/* the late-work ladder: the doer's «🔕 ذكّرني بعدين», the level and snoozes for the giver, a card waiting on me (3.00b) */}

@@ -34,6 +34,11 @@ const en = {
   reqTaken: '✅ {{name}} took on “{{task}}”',
   reqDeclined: '“{{task}}”: {{name}} won’t take it on now',
   reqWithdrawn: '“{{task}}”: you took the request back',
+  askWaiting: '⏳ “{{task}}”: waiting for {{name}} to take it · it stays yours until they answer',
+  askTaken: '✅ {{name}} took “{{task}}”. You’ll hear when it’s done',
+  askGiven: '✅ {{name}} gave “{{task}}” to {{to}}. You’ll hear when it’s done',
+  askDeclined: '{{name}} didn’t take “{{task}}”: “{{reason}}”',
+  askClosed: '“{{task}}”: the request closed (the task changed)',
 };
 const ar: typeof en & Record<string, string> = {
   title: 'طلباتك',
@@ -54,6 +59,11 @@ const ar: typeof en & Record<string, string> = {
   reqTaken: '✅ {{name}} أضاف «{{task}}»',
   reqDeclined: '«{{task}}»: {{name}} ما أخذها الحين',
   reqWithdrawn: '«{{task}}»: سحبت الطلب',
+  askWaiting: '⏳ «{{task}}»: تنتظر {{name}} يقبلها · المهمة باسمك لين يرد',
+  askTaken: '✅ {{name}} أخذ «{{task}}». يوصلك خبر لما يخلصها',
+  askGiven: '✅ {{name}} عطى «{{task}}» لـ{{to}}. يوصلك خبر لما تخلص',
+  askDeclined: '{{name}} ما أخذ «{{task}}»: «{{reason}}»',
+  askClosed: '«{{task}}»: الطلب انقفل (المهمة تغيّرت)',
 };
 const NS = registerStrings('myRequests', { en, ar });
 
@@ -157,7 +167,21 @@ export function MyRequests({ bare = false }: { bare?: boolean } = {}) {
         const task = (asked ? (r.details as { title?: string } | null)?.title : null) ?? titleFor(r.task, lang, meId) ?? '…';
         const name = nameOf(r.manager_id);
         const time = r.type === 'extension_request';
-        const text = asked
+        // «🙋 اطلبها من مديري» (owner, 8 Dec 2026): the same task, his own answer and words
+        const ask = (r.details ?? {}) as { task_ask?: boolean; answer?: string; reason?: string; new_owner?: string };
+        const text = ask.task_ask
+          ? r.status === 'pending'
+            ? t('askWaiting', { task, name })
+            : r.status === 'approved'
+              ? ask.answer === 'give' && ask.new_owner
+                ? t('askGiven', { task, name, to: nameOf(ask.new_owner) })
+                : t('askTaken', { task, name })
+              : r.status === 'declined'
+                ? t('askDeclined', { task, name, reason: ask.reason ?? '' })
+                : ask.answer === 'withdrawn'
+                  ? t('reqWithdrawn', { task })
+                  : t('askClosed', { task })
+          : asked
           ? r.status === 'pending'
             ? t('reqWaiting', { task, name })
             : r.status === 'approved'

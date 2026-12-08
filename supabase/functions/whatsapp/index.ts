@@ -38,7 +38,7 @@ import {
 } from '../_shared/wa.ts';
 import { hhmm, waCardLines } from '../_shared/meetings.ts';
 import { planForNewOwner } from '../_shared/owner-answer.ts';
-import { choicesOnFor, needsYouList, waitingLine, foundItemIds, lateTeamLines, MAX_LIST, needsYouCards, parsePick, sendCards, toolButtons, toolCardsFor, toolListButtons, toolListIntro, toolListRows, waProfileFor, whenText, shortTitle, escalationCardsFor, escalationListRows, type Pick, type WaCard } from '../_shared/wa-actions.ts';
+import { choicesOnFor, needsYouList, waitingLine, foundItemIds, lateTeamLines, MAX_LIST, needsYouCards, parsePick, sendCards, toolButtons, toolCardsFor, toolListButtons, toolListIntro, toolListRows, waProfileFor, whenText, shortTitle, escalationCardsFor, escalationListRows, managerAskCard, type Pick, type WaCard } from '../_shared/wa-actions.ts';
 import { deliverPending } from '../_shared/notify.ts';
 import { arTasks, dueText, lateCardWa, lateNowText } from '../_shared/late-now.ts';
 import { quickDates, readWhen } from '../_shared/when.ts';
@@ -428,6 +428,10 @@ async function whoseTap(m: WaMessage, people: { id: string; account_id: string }
   } else if ((verb === 'es' && b) || (verb === 'ec' && a)) {
     // a late-task card (escalation matrix): the seat it went to
     const { data } = await admin.from('decisions').select('manager_id').eq('id', verb === 'es' ? b : a).maybeSingle();
+    related = [data?.manager_id ?? null];
+  } else if ((verb === 'ma' && b) || (verb === 'mw' && a)) {
+    // «🙋 طلب من أروى: تاخذ …» (ma:t|g|n:<decision>, mw:<decision>:<person>): the seat the ask went to
+    const { data } = await admin.from('decisions').select('manager_id').eq('id', verb === 'ma' ? b : a).maybeSingle();
     related = [data?.manager_id ?? null];
   } else if (verb === 'ecm' && a) {
     // «📋 شوف الباقي» under a grouped late-task list: the seat whose list it is
@@ -1436,6 +1440,9 @@ async function handle(m: WaMessage, dry = false) {
     // a late-task card (escalation matrix, backlog 3.00b): its answers, a list row opening one, and the doer's snooze
     if (verb === 'es' && rest[0] && rest[1]) return void (await answerEscalation(rest[0], rest[1]));
     if (verb === 'ec' && rest[0]) return void (await openEscalation(rest[0]));
+    // «🙋 اطلبها من مديري» (owner, 8 Dec 2026): ✋ آخذها / 👤 أعطيها لـ… / ✖️ لا، مع السبب, and the person picked
+    if (verb === 'ma' && rest[0] && rest[1]) return void (await managerAskTap(rest[0], rest[1]));
+    if (verb === 'mw' && rest[0] && rest[1]) return void (await managerAskAnswer(rest[0], 'give', rest[1]));
     if (verb === 'ecm' && rest[0]) return void (await moreEscalations(rest[0]));
     if (verb === 'sz' && rest[0] && rest[1]) return void (await snoozeTap(rest[0], rest[1]));
     if (verb === 'r') return void (await review(rest[0] as 'ok' | 'back', rest[1]));
@@ -1919,6 +1926,74 @@ async function handle(m: WaMessage, dry = false) {
     await waButtons(from, c.body, c.buttons);
   }
 
+  /** «🙋 طلب من أروى: تاخذ «X»» (owner, 8 Dec 2026): as the seat it went to (R43); the server re-reads the task and the
+   *  card first (R133), and the reply says what it returned (R1) */
+  async function askOf(decisionId: string) {
+    const seats = (people ?? [me]).map((p) => p.id);
+    const { data: d } = await admin
+      .from('decisions')
+      .select('id, manager_id, task_id, status, details, task:tasks(title, translations)')
+      .eq('id', decisionId)
+      .maybeSingle();
+    const det = (d?.details ?? null) as Record<string, string> | null;
+    if (!d || !det?.task_ask || !seats.includes(d.manager_id as string)) return null;
+    const tk = (d as { task?: unknown }).task;
+    const q = tk ? (ar ? `«${titleIn(tk as never, 'ar')}»` : `"${titleIn(tk as never, 'en')}"`) : ar ? 'هالمهمة' : 'this task';
+    return { d, det, q, asker: (ar ? det.asker_ar : det.asker_en) ?? '' };
+  }
+  async function managerAskTap(code: string, decisionId: string) {
+    const a = await askOf(decisionId);
+    if (!a) return void (await say(ar ? 'ما لقيت هالطلب عندك 🤔' : 'I couldn’t find that request for you 🤔'));
+    if (a.d.status !== 'pending') return void (await say(ar ? `الطلب عن ${a.q} انجاوب أو انقفل من قبل ✓` : `The request about ${a.q} was already answered or closed ✓`));
+    if (code === 't') return void (await managerAskAnswer(decisionId, 'take'));
+    if (code === 'n') {
+      await admin.from('wa_pending').upsert({ key: `mano:${a.d.manager_id}`, profile_id: a.d.manager_id, body: { decision: decisionId }, created_at: new Date().toISOString() });
+      return void (await say(ar ? `اكتب السبب باختصار ✍️ يوصل ${a.asker} بكلامك.` : `Type a short reason ✍️ ${a.asker} gets your words.`));
+    }
+    if (code !== 'g') return void (await say(ar ? 'ما فهمت هالزر 🤔' : 'I didn’t get that button 🤔'));
+    // the people this seat may give work to (the same rule the server checks again)
+    const { data: ids } = await admin.rpc('assignable_for', { p_actor: a.d.manager_id });
+    const allowed = ((ids ?? []) as unknown[])
+      .map((x) => (typeof x === 'string' ? x : (x as Record<string, string>).assignable_for))
+      .filter((x) => !!x && x !== a.d.manager_id && x !== a.det.owner_id);
+    if (!allowed.length) return void (await say(ar ? 'ما فيه أحد تقدر تعطيه المهمة. تقدر تاخذها أو تقول لا مع السبب.' : 'There’s nobody you can give it to. You can take it, or say no with a reason.'));
+    const { data: ppl } = await admin.from('profiles').select('id, full_name, full_name_ar, title').in('id', allowed).order('full_name').limit(10);
+    const rows: WaRow[] = (ppl ?? []).map((p) => ({
+      id: `mw:${decisionId}:${p.id}`,
+      title: (((ar && p.full_name_ar) || p.full_name) as string).slice(0, 24),
+      description: ((p.title as string | null) ?? '').slice(0, 72) || undefined,
+    }));
+    await waList(from, rtl(ar ? `مين يسوي ${a.q}؟` : `Who should do ${a.q}?`), ar ? '👤 اختر' : '👤 Pick', rows);
+  }
+  async function managerAskAnswer(decisionId: string, choice: 'take' | 'give' | 'decline', owner: string | null = null, reason: string | null = null) {
+    const a = await askOf(decisionId);
+    if (!a) return void (await say(ar ? 'ما لقيت هالطلب عندك 🤔' : 'I couldn’t find that request for you 🤔'));
+    const { data, error } = await admin.rpc('answer_manager_ask_as', { p_actor: a.d.manager_id, p_decision: decisionId, p_choice: choice, p_owner: owner, p_reason: reason });
+    if (error) {
+      console.error('whatsapp manager ask', error.message);
+      return void (await say(ar ? 'ما قدرت أحفظها الحين 😕 جرّب من منتج ← يحتاجك' : 'I couldn’t save it right now 😕 Try in Muntej → Needs you'));
+    }
+    const r = (data ?? {}) as { result?: string; owner_id?: string };
+    let to = '';
+    if (r.result === 'given' && r.owner_id) {
+      const { data: p } = await admin.from('profiles').select('full_name, full_name_ar').eq('id', r.owner_id).maybeSingle();
+      to = p ? (((ar && p.full_name_ar) || p.full_name) as string).split(' ')[0] : '';
+    }
+    const lines: Record<string, [string, string]> = {
+      taken: [`تم ✅ ${a.q} صارت عندك، وبلّغت ${a.asker}.`, `Done ✅ ${a.q} is yours now. ${a.asker} is told.`],
+      given: [`تم ✅ ${a.q} صارت عند ${to}، وبلّغت ${a.asker}.`, `Done ✅ ${to} has ${a.q} now. ${a.asker} is told.`],
+      declined: [`تمام 👍 وصل ${a.asker} سببك، و${a.q} باقية عنده.`, `OK 👍 ${a.asker} got your reason, and ${a.q} stays with them.`],
+      already: [`الطلب عن ${a.q} انجاوب من قبل ✓`, `The request about ${a.q} was already answered ✓`],
+      closed: [`${a.q} خلصت أو انقفلت. ما يحتاج شي.`, `${a.q} is already done or closed. Nothing to do.`],
+      stale: [`${a.q} تغيّرت بعد الطلب (صارت عند غيره)، فما غيّرت شي.`, `${a.q} changed since the request (someone else has it now), so nothing changed.`],
+      same: [`${a.q} أصلاً عند هالشخص.`, `That person already has ${a.q}.`],
+      not_allowed: [`ما تقدر تعطي ${a.q} لهالشخص. اختر غيره.`, `You can’t give ${a.q} to that person. Pick someone else.`],
+      need_reason: [`اكتب السبب باختصار ✍️`, `Please type a short reason ✍️`],
+    };
+    const line = lines[r.result ?? ''];
+    await say(line ? (ar ? line[0] : line[1]) : ar ? 'ما قدرت أحفظها الحين 😕' : 'I couldn’t save it right now 😕');
+  }
+
   /** «🔕 ذكّرني بعدين» (2 hours / the next working morning 8:00), as the seat doing the task; the escalation keeps its
    *  days, and the reply says so (owner, 2 Dec 2026: a snooze never stops it) */
   async function snoozeTap(code: string, taskId: string) {
@@ -1956,6 +2031,11 @@ async function handle(m: WaMessage, dry = false) {
     if (d.status !== 'pending') return void (await say(ar ? 'سبق وانحسم هالقرار ✓' : 'That decision is already made ✓'));
     // a late-task card (escalation matrix) is never answered by a generic yes / no (R92): its own card instead
     if ((d.details as { escalation?: unknown } | null)?.escalation) return void (await openEscalation(decisionId));
+    // «🙋 اطلبها من مديري»: never a generic yes / no either (R200): its own card
+    if ((d.details as { task_ask?: unknown } | null)?.task_ask) {
+      const c = managerAskCard(d as never, ar);
+      return void (await waButtons(from, c.body, c.buttons));
+    }
     // an ask someone couldn't give directly (owner, 11 Nov): «أضفها» makes it yours, «تجاهل» tells them no
     if (d.type === 'task_request') {
       // as the seat it went to (two company seats, R136); «👤 لـ X» gives it to the person who was asked
@@ -2028,6 +2108,18 @@ async function handle(m: WaMessage, dry = false) {
   /** «💬 رد عليه» / «↩️ رجّعها»: this message is the answer the tap asked for. Saving it calls no AI, so a typed one goes
    *  through before the AI check (reviewer, 10 Nov: a seat without AI consent lost the reason again). True when handled. */
   async function pendingAnswer(text: string): Promise<boolean> {
+    // «✖️ لا، مع السبب» on «🙋 طلب من …»: this message is the reason, word for word (owner, 8 Dec 2026)
+    const { data: no } = await admin
+      .from('wa_pending')
+      .select('body')
+      .eq('key', `mano:${me.id}`)
+      .gte('created_at', new Date(Date.now() - 30 * 60_000).toISOString())
+      .maybeSingle();
+    if (no) {
+      await admin.from('wa_pending').delete().eq('key', `mano:${me.id}`);
+      await managerAskAnswer((no.body as { decision: string }).decision, 'decline', null, text);
+      return true;
+    }
     // «✍️ جاوب»: the answer to a question, saved on the task itself (owner, 10 Nov)
     const { data: q } = await admin
       .from('wa_pending')

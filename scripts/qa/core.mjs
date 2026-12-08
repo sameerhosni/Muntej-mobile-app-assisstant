@@ -81,10 +81,19 @@ export const CORE = [
   'Edit: the doer can’t change the title or the date himself*',
   'Edit: nothing changes while it waits for review or once it’s closed',
   'Edit: a new owner gets the task and its plan*',
+  // «اللي خلص، يختفي» (backlog 3.00c, 8 Dec 2026): answered things leave, their alerts are read wherever answered
+  'Leaves: a decision answered anywhere marks its alert read*',
+  'Leaves: approved work’s «خلّص» alert is read and «يحتاجك» drops it',
+  'Leaves: a task closed elsewhere reads its questions and comments*',
+  'Leaves: your own reply in the chat closes your found request*',
+  // «🙋 اطلبها من مديري» (owner, 8 Dec 2026): the same task moves only by his own answer, and she hears his words
+  'Ask my manager: one request linked to the same task*',
+  'Ask my manager: «آخذها» moves the same task to him*',
+  'Ask my manager: «لا، مع السبب» sends her his words*',
 ];
 
 /** every QA area (a change nothing below explains selects all of them) */
-export const ALL_AREAS = ['code', 'server', 'whatsapp', 'tasks', 'translation', 'hindi', 'invites', 'testing', 'team', 'rules', 'inbox', 'chat', 'numbers', 'ai', 'review', 'deletion', 'delivery', 'emails', 'screens', 'flows', 'dates', 'activity', 'late', 'chats', 'evidence', 'escalation', 'edit'];
+export const ALL_AREAS = ['code', 'server', 'whatsapp', 'tasks', 'translation', 'hindi', 'invites', 'testing', 'team', 'rules', 'inbox', 'chat', 'numbers', 'ai', 'review', 'deletion', 'delivery', 'emails', 'screens', 'flows', 'dates', 'activity', 'late', 'chats', 'evidence', 'escalation', 'edit', 'leaves', 'ask'];
 const SERVER_AREAS = ALL_AREAS.filter((a) => !['screens', 'flows', 'hindi'].includes(a));
 
 /** which files belong to which QA areas: a change there runs the area's other checks too */
@@ -99,6 +108,10 @@ export const AREA_PATHS = [
   [/^supabase\/functions\/(muntej-chat|parse-task|_shared\/(chat|owner-answer))/, ['chat', 'numbers', 'chats', 'whatsapp']],
   // «✏️ عدّل المهمة» (7 Dec 2026): the screen, its button and the chat's edits all save through edit_task
   [/^(app\/(65-task-edit|14-task-detail)\.tsx|src\/features\/(task-edit|review\/ReviewBar|task-detail\/DetailAnswer)|supabase\/functions\/(muntej-chat|_shared\/notify)|scripts\/qa\/task-edit-cases\.mjs)/, ['edit']],
+  // «اللي خلص، يختفي» (backlog 3.00c): the triggers' callers, «يحتاجك», the Decisions cards, the reader, the bell
+  [/^(supabase\/functions\/(_shared\/(intake-core|notify|providers\/google)|intake)|src\/features\/(tasks\/NeedsYou|decisions|review|finished-leaves|notifications|alerts|incoming)|app\/(\(tabs\)\/04-decisions|18-alerts)\.tsx|scripts\/qa\/finished-leaves-cases\.mjs)/, ['leaves']],
+  // «🙋 اطلبها من مديري» (8 Dec 2026): the pickers, the asker's line, the manager's card in the app and on WhatsApp, the chat
+  [/^(src\/features\/(ask-manager|tasks\/(FromTo|NeedsYou)|home\/(MyRequests|SimpleHome)|decisions\/useResolveDecision)|app\/(new-task|65-task-edit|14-task-detail|\(tabs\)\/04-decisions)\.tsx|supabase\/functions\/(whatsapp|muntej-chat|_shared\/wa-actions)|scripts\/qa\/ask-manager-cases\.mjs)/, ['ask']],
   // meetings in Google Calendar (backlog 3.00f): the chat card, its WhatsApp buttons and the calendar reading
   [/^(supabase\/functions\/_shared\/(meetings|gcal)\.ts|scripts\/qa\/calendar-cases\.mjs)$/, ['chat', 'inbox', 'whatsapp']],
   [/^supabase\/functions\/(translate|localize|_shared\/(localize|task-text))/, ['translation', 'hindi']],

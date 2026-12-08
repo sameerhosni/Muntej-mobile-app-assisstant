@@ -480,7 +480,10 @@ function SuggestionRow({
                     ? t('doneBeforeReview')
                     : t('doneBeforeOk')
                   : t('added')
-                : t('ignored')}
+                : // her own reply in the conversation closed it (3.00c), with her words
+                  s.closed_by_reply
+                  ? t('closedByReply', { quote: (s.reply_quote ?? '').slice(0, 80) })
+                  : t('ignored')}
           </AppText>
           {/* sent to the manager and not answered yet: she can take it back */}
           {s.state === 'requested' && !!s.request_id && !!onWithdraw && (

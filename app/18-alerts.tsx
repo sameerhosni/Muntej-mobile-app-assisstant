@@ -109,7 +109,55 @@ const ALERT_STYLE: Record<AlertKind, { Icon: ComponentType<LucideProps>; bg: Col
   kudos_received: { Icon: ThumbsUp, bg: 'orange' },
   tools_found: { Icon: ArrowLeftRight, bg: 'primary' },
   cancel_asked: { Icon: MessageCircleQuestion, bg: 'red' },
+  reply_closed: { Icon: MessageCircle, bg: 'green' },
 };
+
+/** «↩️ رجّعها» on «أحمد رد عليك في المحادثة» (3.00c item 6): the ask his reply closed goes back on his list */
+function BringBack({ alertId }: { alertId: string }) {
+  const { t } = useScreenT(NS);
+  const qc = useQueryClient();
+  const [st, setSt] = useState<'idle' | 'busy' | 'restored' | 'settled' | 'failed'>('idle');
+  const go = async () => {
+    setSt('busy');
+    const { data, error } = await (supabase.rpc as unknown as (fn: string, a: object) => Promise<{ data: string | null; error: unknown }>)('bring_back_reply_closed', { p_alert: alertId });
+    // what the server really did (R133): back, or already settled another way
+    setSt(error ? 'failed' : data === 'restored' ? 'restored' : data === 'moved_on' || data === 'gone' ? 'settled' : 'failed');
+    void qc.invalidateQueries({ queryKey: ['alerts'] });
+  };
+  if (st === 'restored' || st === 'settled')
+    return (
+      <AppText variant="small" weight="bold" color={st === 'restored' ? 'greenText' : 'textMuted'}>
+        {t(st === 'restored' ? 'broughtBack' : 'alreadySettled')}
+      </AppText>
+    );
+  return (
+    <View style={{ gap: 4, alignItems: 'flex-start' }}>
+      <Pressable
+        onPress={go}
+        disabled={st === 'busy'}
+        accessibilityRole="button"
+        style={({ pressed }) => ({
+          minHeight: 44,
+          paddingHorizontal: spacing.lg,
+          borderRadius: radius.pill,
+          borderWidth: 1,
+          borderColor: colors.primary,
+          justifyContent: 'center',
+          opacity: pressed || st === 'busy' ? 0.6 : 1,
+        })}
+      >
+        <AppText variant="small" weight="extrabold" color="primary">
+          {t('bringBack')}
+        </AppText>
+      </Pressable>
+      {st === 'failed' && (
+        <AppText variant="caption" color="red">
+          {t('bringBackFailed')}
+        </AppText>
+      )}
+    </View>
+  );
+}
 
 function RecentAlerts() {
   const { t } = useScreenT(NS);
@@ -181,6 +229,7 @@ function RecentAlerts() {
                   <AppText variant="small" color="textMuted" numberOfLines={2}>
                     {body}
                   </AppText>
+                  {a.kind === 'reply_closed' && (a.dedupe_key ?? '').startsWith('reply_closed:') && <BringBack alertId={a.id} />}
                 </View>
                 <View style={{ alignItems: 'flex-end', gap: 6, paddingTop: 2 }}>
                   <AppText variant="micro" color="textFaint" numberOfLines={1}>

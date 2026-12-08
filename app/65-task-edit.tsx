@@ -17,6 +17,7 @@ import { intlTag } from '@/lib/i18n/locale';
 import { useScreenT } from '@/lib/i18n/register';
 import { useMyProfile, useTeam } from '@/lib/api';
 import { useAssignable } from '@/features/tasks/assignable';
+import { AskManagerOption } from '@/features/ask-manager/AskManager';
 import { invalidateTaskData } from '@/features/chat/api';
 import { featureUsed } from '@/features/launch/launch';
 import { quickDates } from '@/features/task-detail/DetailAnswer';
@@ -251,6 +252,8 @@ export default function TaskEditScreen() {
                   <Chip key={p.id} label={nameOf(p.id)} selected={form.owner_id === p.id} onPress={() => setForm((f) => (f ? { ...f, owner_id: p.id, helper_id: f.helper_id === p.id ? null : f.helper_id } : f))} />
                 ))}
               </View>
+              {/* «🙋 اطلبها من مديري» (owner, 8 Dec 2026): sent at once, on the task as it is saved now */}
+              {base && <AskManagerOption taskId={base.id} ownerId={base.owner_id} assignerId={base.assigner_id} />}
             </View>
 
             <View style={{ gap: spacing.sm }}>

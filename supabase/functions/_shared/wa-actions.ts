@@ -108,6 +108,23 @@ export function whenText(iso: string, ar: boolean) {
   return `${f({ weekday: 'short', day: 'numeric', month: 'short' })} · ${f({ hour: 'numeric', minute: '2-digit' })}`;
 }
 
+type AskDecision = { id: string; task_id: string | null; title: string; title_ar: string | null; details: Record<string, unknown> | null };
+/** «🙋 طلب من أروى: تاخذ «X» (موعدها …)» with «✋ آخذها» / «👤 أعطيها لـ…» / «✖️ لا، مع السبب» (owner, 8 Dec 2026). The taps
+ *  (ma:t|g|n:<decision>) go to answer_manager_ask_as, which re-reads the task first (R133). */
+export function managerAskCard(d: AskDecision, ar: boolean): WaCard {
+  return {
+    kind: 'decision',
+    taskId: d.task_id,
+    decisionId: d.id,
+    body: rtl(ar, `*${(ar && d.title_ar) || d.title}*\n${ar ? 'تقدر تاخذها، تعطيها لأحد، أو تقول لا مع السبب.' : 'Take it, give it to someone, or say no with a reason.'}`),
+    buttons: [
+      { id: `ma:t:${d.id}`, title: ar ? '✋ آخذها' : '✋ I’ll take it' },
+      { id: `ma:g:${d.id}`, title: ar ? '👤 أعطيها لـ…' : '👤 Give it to…' },
+      { id: `ma:n:${d.id}`, title: ar ? '✖️ لا، مع السبب' : '✖️ No, with a reason' },
+    ],
+  };
+}
+
 /** everything waiting on this person, most urgent first */
 export async function needsYouCards(admin: SupabaseClient, meId: string, ar: boolean): Promise<WaCard[]> {
   const now = Date.now();
@@ -156,6 +173,11 @@ export async function needsYouCards(admin: SupabaseClient, meId: string, ar: boo
     // a late-task card (escalation matrix, backlog 3.00b): its own buttons, the same as the app's
     if (det.escalation) {
       cards.push(escalationCard(d as unknown as EscDecision, sug, ar));
+      continue;
+    }
+    // «🙋 طلب من أروى: تاخذ «X»» (owner, 8 Dec 2026): its own three buttons, never a generic yes / no (R200), each its own id
+    if (det.task_ask) {
+      cards.push(managerAskCard(d as unknown as AskDecision, ar));
       continue;
     }
     const rec = ((ar && d.recommendation_ar) || d.recommendation) as string | null;

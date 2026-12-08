@@ -17,6 +17,7 @@ import { supabase } from '@/lib/supabase';
 import type { Profile } from '@/lib/api';
 import { invalidateTaskData } from '@/features/chat/api';
 import { useAssignable } from './assignable';
+import { AskManagerOption } from '@/features/ask-manager/AskManager';
 
 const en = {
   from: 'From',
@@ -219,6 +220,13 @@ export function FromToRow({
                     </AppText>
                   </Pressable>
                 ))}
+              {/* «🙋 اطلبها من مديري» (owner, 8 Dec 2026): you can't give your manager a task, so you ask them */}
+              <AskManagerOption
+                taskId={task.id}
+                ownerId={task.owner_id}
+                assignerId={task.assigner_id}
+                onSent={(r) => (r.result === 'sent' || r.result === 'already') && setTimeout(() => setOpen(false), 1200)}
+              />
             </ScrollView>
           </Pressable>
         </Pressable>

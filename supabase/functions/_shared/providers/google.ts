@@ -15,6 +15,7 @@
 // never added by themselves): see confirmFirst.
 import { tokenRequest, type Fetched, type Provider, type Tokens } from '../connections.ts';
 import { calendarItems, calErrorKind, canWrite, type CalEvent } from '../gcal.ts';
+import { LATER_MARK } from '../intake-core.ts';
 
 // meetings.space.readonly: Google Meet transcripts (Meet REST API; enable "Google Meet REST API" in Google Cloud)
 const SCOPES =
@@ -251,16 +252,31 @@ export const google: Provider = {
           // the thread before this mail, her own sent replies included (inbox reading alone never sees them): context
           // only, so "already done" or "I asked Salman" is understood (Nouran, 10 Nov)
           let earlier: string[] = [];
+          // and what came AFTER it in the thread, her own replies included (3.00c item 5, owner 2 Dec 2026: «يقرأ المحادثة
+          // كلها، من الطرفين»): an ask already answered and finished, or one the asker took back herself, is not added.
+          // Context only; the reader leaves it out unless finished_leaves is on for the person
+          let later: string[] = [];
           if (m.threadId)
             try {
               const th = await api<{ messages?: GMessage[] }>(t, `${GMAIL}/threads/${m.threadId}?format=full`);
-              earlier = (th.messages ?? [])
-                .filter((x) => x.id !== m.id && Number(x.internalDate ?? 0) < Number(m.internalDate ?? 0))
-                .slice(-4)
-                .map((x) => {
-                  const hx = (name: string) => x.payload?.headers?.find((y) => y.name.toLowerCase() === name)?.value ?? '';
-                  return `From: ${hx('from')} · ${x.internalDate ? new Date(Number(x.internalDate)).toISOString() : ''}\n${withoutQuoted(bodyOf(x.payload)).slice(0, 600)}`;
-                });
+              const line = (x: GMessage) => {
+                const hx = (name: string) => x.payload?.headers?.find((y) => y.name.toLowerCase() === name)?.value ?? '';
+                return `From: ${hx('from')} · ${x.internalDate ? new Date(Number(x.internalDate)).toISOString() : ''}\n${withoutQuoted(bodyOf(x.payload)).slice(0, 600)}`;
+              };
+              const others = (th.messages ?? []).filter((x) => x.id !== m.id);
+              // the whole thread up to ~3,000 characters each way, newest earlier ones first kept
+              const fit = (xs: string[]) => {
+                const out: string[] = [];
+                let n = 0;
+                for (const x of xs) {
+                  if (n + x.length > 3000) break;
+                  out.push(x);
+                  n += x.length;
+                }
+                return out;
+              };
+              earlier = fit(others.filter((x) => Number(x.internalDate ?? 0) < Number(m.internalDate ?? 0)).slice(-12).reverse().map(line)).reverse();
+              later = fit(others.filter((x) => Number(x.internalDate ?? 0) > Number(m.internalDate ?? 0)).slice(0, 8).map(line));
             } catch {
               // context is nice to have
             }
@@ -276,10 +292,11 @@ export const google: Provider = {
               ...(m.internalDate ? [`Date: ${new Date(Number(m.internalDate)).toISOString()}`] : []),
               '',
               ...(earlier.length ? [EARLIER_MARK, ...earlier, NEW_MARK] : []),
-              body,
+              body.slice(0, 4000),
+              ...(later.length ? [LATER_MARK, ...later] : []),
             ]
               .join('\n')
-              .slice(0, 8000),
+              .slice(0, 12000),
             sender: from.replace(/\s*<[^>]+>\s*$/, '').replace(/"/g, '') || from,
             subject: subject || null,
             conversation: m.threadId ? `gmail:${m.threadId}` : null,

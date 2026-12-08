@@ -1075,10 +1075,21 @@ serve(async (req) => {
   const mayGive = new Set(await assignableIds(adminClient(), profileId).catch(() => [] as string[]));
   mayGive.add(profileId);
   let refusedName: string | null = null;
+  let askedBoss: { name: string; nameEn: string; again: boolean; task: TaskRow } | null = null;
   if (askedOwnerOf) {
     const ids = isSelfAnswer(message) ? [profileId] : namesOnly(message, team, namedIn(askedOwnerOf.title, team));
     const no = (ids ?? []).find((id) => !mayGive.has(id));
-    if (no) refusedName = (team.find((p) => p.id === no)?.full_name_ar ?? team.find((p) => p.id === no)?.full_name ?? '').split(' ')[0];
+    // «خل فيصل يسويها» when Faisal is your own manager (owner, 8 Dec 2026): the same request as «🙋 اطلبها من مديري»
+    // on this task, not a refusal; the server decides who the manager is and says what it did (R5, R1)
+    if (no && ids?.length === 1 && no === meRow?.manager_id) {
+      const { data: asked, error: askErr } = await db.rpc('request_task_from_manager', { p_task: askedOwnerOf.id, p_base_owner: null });
+      if (askErr) console.error('chat ask manager', askErr.message);
+      const res = (asked as { result?: string } | null)?.result ?? null;
+      if (res === 'sent' || res === 'already') askedBoss = { name: (team.find((p) => p.id === no)?.full_name_ar ?? team.find((p) => p.id === no)?.full_name ?? '').split(' ')[0], nameEn: (team.find((p) => p.id === no)?.full_name ?? '').split(' ')[0], again: res === 'already', task: askedOwnerOf };
+    }
+    if (askedBoss) {
+      // (the line below says it)
+    } else if (no) refusedName = (team.find((p) => p.id === no)?.full_name_ar ?? team.find((p) => p.id === no)?.full_name ?? '').split(' ')[0];
     else if (ids?.length) ownerAnswer = { task: askedOwnerOf, ids: ids.slice(0, 2) };
     else if (isJustAdd(message)) justAdd = askedOwnerOf;
   }
@@ -1141,6 +1152,23 @@ serve(async (req) => {
         proof: null,
       },
     };
+  } else if (askedBoss) {
+    // «خل فيصل يسويها» about your own manager: the request went (or was already waiting); the task stays yours till he answers
+    const b = askedBoss;
+    parsed = quiet(
+      msgLang,
+      msgLang === 'ar'
+        ? b.again
+          ? `طلبت «${b.task.title}» من ${b.name} من قبل ⏳ المهمة باسمك لين يرد.`
+          : `ما تقدر تعطي مديرك مهمة، فأرسلت لـ${b.name} طلب ياخذ «${b.task.title}» ⏳ المهمة باسمك لين يرد، وأبلّغك بجوابه.`
+        : msgLang === 'hi'
+          ? b.again
+            ? `आपने "${b.task.title}" के लिए ${b.nameEn} से पहले ही पूछा है ⏳ जवाब आने तक यह आपके पास है।`
+            : `आप अपने मैनेजर को काम नहीं दे सकते, इसलिए मैंने ${b.nameEn} को "${b.task.title}" लेने का अनुरोध भेजा ⏳ जवाब आने तक यह आपके पास है।`
+          : b.again
+            ? `You already asked ${b.nameEn} about "${b.task.title}" ⏳ It stays yours until they answer.`
+            : `You can't give your manager a task, so I sent ${b.nameEn} a request to take "${b.task.title}" ⏳ It stays yours until they answer, and I'll tell you what they say.`,
+    );
   } else if (refusedName && askedOwnerOf) {
     parsed = quiet(
       msgLang,

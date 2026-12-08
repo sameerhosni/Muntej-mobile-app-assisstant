@@ -19,6 +19,8 @@ import { track } from '@/lib/analytics';
 import { AI_NS } from '@/features/ai-consent/strings';
 import { useAssignable } from '@/features/tasks/assignable';
 import { errorText } from '@/lib/errors';
+import { AskManagerOption } from '@/features/ask-manager/AskManager';
+import { useAskActions, useAskManager } from '@/features/ask-manager/api';
 
 const DAY = 86_400_000;
 type When = 'none' | 'today' | 'tomorrow' | 'in3' | 'week';
@@ -45,6 +47,10 @@ export default function NewTaskScreen() {
   const team = useTeam();
   const [title, setTitle] = useState('');
   const [owner, setOwner] = useState<string | null>(null);
+  // «🙋 اطلبها من مديري» (owner, 8 Dec 2026): saved as yours, then the ask goes to your manager
+  const [askBoss, setAskBoss] = useState(false);
+  const askManager = useAskManager();
+  const asks = useAskActions();
   const [when, setWhen] = useState<When>('tomorrow');
   const [priority, setPriority] = useState<TaskPriority>('medium');
   // N3 (owner, 9 Nov): what happens when it's finished; only for a task given to someone else
@@ -89,6 +95,7 @@ export default function NewTaskScreen() {
     };
     try {
       const id = await createTask(task, 'text');
+      if (askBoss && !owner) await asks.ask(id, meId ?? null).catch((e) => console.error('ask manager failed:', e instanceof Error ? e.message : String(e)));
       if (owner && closesItself) await setClosesItself(id, true);
       track('task_created_by_hand', { assigned: !!owner });
       await invalidateTaskData(qc);
@@ -108,20 +115,21 @@ export default function NewTaskScreen() {
         <AppText variant="titleLg">{t('nTitle')}</AppText>
       </View>
       <TextField label={t('nWhat')} placeholder={t('nWhatPh')} value={title} onChangeText={setTitle} autoFocus />
-      {people.length > 0 && (
+      {(people.length > 0 || !!askManager) && (
         <View style={{ gap: spacing.sm }}>
           <AppText variant="cardTitle">{t('nWho')}</AppText>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-            <Chip label={t('nMe')} selected={!owner} onPress={() => setOwner(null)} />
+            <Chip label={t('nMe')} selected={!owner && !askBoss} onPress={() => (setOwner(null), setAskBoss(false))} />
             {people.map((p) => (
               <Chip
                 key={p.id}
                 label={(lang === 'ar' && p.full_name_ar) || p.full_name}
                 selected={owner === p.id}
-                onPress={() => setOwner(p.id)}
+                onPress={() => (setOwner(p.id), setAskBoss(false))}
               />
             ))}
           </View>
+          <AskManagerOption selected={askBoss} onSelect={() => (setOwner(null), setAskBoss((v) => !v))} />
         </View>
       )}
       <View style={{ gap: spacing.sm }}>

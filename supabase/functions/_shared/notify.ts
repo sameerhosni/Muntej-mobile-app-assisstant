@@ -308,6 +308,13 @@ async function dropClosedLines(admin: SupabaseClient, nowIso: string) {
     .gte('created_at', new Date(Date.parse(nowIso) - 86_400_000).toISOString());
   const gone = ((data ?? []) as unknown as { id: string; task: { status: string } | null }[]).filter((a) => !a.task || ['done', 'submitted', 'cancelled'].includes(a.task.status)).map((a) => a.id);
   if (gone.length) await admin.from('alerts').update({ delivered_at: nowIso, read_at: nowIso }).in('id', gone);
+  // already read before it went out (its request was decided meanwhile — 3.00c): nothing to tell any more
+  await admin
+    .from('alerts')
+    .update({ delivered_at: nowIso, sent_push: false, whatsapp_status: 'read' })
+    .is('delivered_at', null)
+    .not('read_at', 'is', null)
+    .gte('created_at', new Date(Date.parse(nowIso) - 86_400_000).toISOString());
 }
 
 export async function deliverPending(
@@ -480,7 +487,13 @@ export async function deliverPending(
               .join(' · '),
             // one update per line (joined with " · " the directions got mixed)
             body: list.slice(0, 3).map(tTitle).join('\n') + (list.length > 3 ? '\n…' : ''),
-            data: { screen: '/18-alerts', count: list.length } as Record<string, unknown>,
+            // the ids ride along (3.00c item 3): the app takes this notification off the phone once they are all read
+            data: {
+              screen: '/18-alerts',
+              count: list.length,
+              alertIds: list.slice(0, 20).map((a) => a.id),
+              taskIds: [...new Set(list.map((a) => a.task_id).filter((x): x is string => !!x))].slice(0, 20),
+            } as Record<string, unknown>,
           },
         ]
       : list.map((a) => ({

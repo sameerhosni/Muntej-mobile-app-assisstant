@@ -184,6 +184,12 @@ serve(async (req) => {
       // the manager's «no» is theirs: only her own ignore or her own withdraw comes back (R144)
       if (s.request_answer === 'declined') throw new HttpError(409, 'Not yours to bring back');
       s.state = 'new';
+      // closed by her own reply (3.00c item 4): back on the list, and the asker's «↩️ رجّعها» line has nothing left to do
+      if (s.closed_by_reply) {
+        delete s.closed_by_reply;
+        delete s.reply_quote;
+        await admin.from('alerts').update({ read_at: new Date().toISOString() }).like('dedupe_key', `reply_closed:${item.id}:${Number(body.index)}:%`).is('read_at', null);
+      }
       // a fresh start: no trace of the old request (reviewer, 11 Nov)
       delete s.request_answer;
       delete s.answered_by;

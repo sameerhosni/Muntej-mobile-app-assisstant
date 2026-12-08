@@ -5,6 +5,7 @@ import { TabBar } from '@/features/navigation/TabBar';
 import { useNeedsYou } from '@/features/tasks/NeedsYou';
 import { SCREENS } from '@/features/screens/registry';
 import { LadderCelebrations } from '@/features/ladder/Journey';
+import { useClearFinishedNotifications } from '@/features/notifications/clearFinished';
 
 // All role tabs live in one navigator; TabBar shows only the signed-in role's tabs.
 export default function TabsLayout() {
@@ -15,6 +16,8 @@ export default function TabsLayout() {
   // (no number until the shared list is in: never a partial count)
   const pending = needs.oneOn ? (needs.counting ? 0 : needs.count) : decisionsOnly;
   const role = me?.role === 'employee' ? 'employee' : 'manager';
+  // «اللي خلص، يختفي» (3.00c): a phone notification about something already settled leaves the phone
+  useClearFinishedNotifications();
 
   return (
     <>

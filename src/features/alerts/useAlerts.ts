@@ -38,7 +38,9 @@ export type AlertKind =
   | 'task_comment'
   | 'kudos_received'
   | 'tools_found'
-  | 'cancel_asked';
+  | 'cancel_asked'
+  /** «أحمد رد عليك في المحادثة» (3.00c): your ask was closed by his own reply; in the app only, with «↩️ رجّعها» */
+  | 'reply_closed';
 
 export type AlertItem = {
   id: string;
@@ -50,6 +52,8 @@ export type AlertItem = {
   body_ar: string | null;
   read_at: string | null;
   created_at: string;
+  /** what it is about, by kind (reply_closed:<item>:<index>:<asker> carries «↩️ رجّعها») */
+  dedupe_key?: string | null;
 };
 
 export const RISK_KINDS: AlertKind[] = ['task_late', 'task_at_risk', 'overload', 'objective_at_risk', 'objective_missed', 'no_reply', 'escalated'];
@@ -66,7 +70,7 @@ type AlertsTable = {
 };
 const alertsTable = () => (supabase as unknown as { from: (t: 'alerts') => AlertsTable }).from('alerts');
 
-const COLS = 'id, kind, task_id, title, body, title_ar, body_ar, read_at, created_at';
+const COLS = 'id, kind, task_id, title, body, title_ar, body_ar, read_at, created_at, dedupe_key';
 const key = (profileId: string | undefined) => ['alerts', profileId ?? ''] as const;
 const unreadKey = (profileId: string | undefined) => ['alerts', 'unread', profileId ?? ''] as const;
 

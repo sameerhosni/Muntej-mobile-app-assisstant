@@ -56,7 +56,8 @@ export function useDecideReview() {
       );
     },
     onSettled: () => {
-      for (const key of ['task', 'tasks', 'activity', 'homeStats']) qc.invalidateQueries({ queryKey: [key] });
+      // the work leaves «يحتاجك» and its «خلّص» alert is read (reviews_leave, 3.00c): those lists refresh too
+      for (const key of ['task', 'tasks', 'activity', 'homeStats', 'needsYouItems', 'needsYouAsks', 'decisions', 'alerts']) qc.invalidateQueries({ queryKey: [key] });
     },
   });
 }

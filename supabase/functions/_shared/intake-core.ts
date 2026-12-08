@@ -106,6 +106,7 @@ Rules:
 - user_is_manager = true: the user runs a team, and a request reaching their inbox / chat / meeting is not automatically theirs. This holds even when the message says "you" / "can you…" / "تقدر" to the user: a manager hands such work on. Work someone on the team can do (prepare, check, test, review a file, fill in a form, write a report, data entry, follow up with a client, design, build) → owner_id = the teammate whose title, then skills, fit it best (a test / QA job → the tester; marketing work → the marketer). The user is the owner ONLY for what needs them personally: approve, decide, sign, attend a meeting they're invited to, reply as themselves, or when the message says they will do it. No teammate fits → null, not the user.
 - When only_users_work = true — ONLY THE USER'S WORK (owner, 10 Nov: "we need only the ones addressed to me, and only me"): a task is kept only when it is asked of the user (asked_of_user = true), or the user themself asks someone for it (asked_by_user = true, owner = that person). Work other people ask each other, teammates included, is NOT a task here: read it as context (who already answered, who took it), never list it.
 - Lines under "--- Earlier in this conversation (context only…) ---" were read before: NEVER a task from them. Use them only to understand the new messages (who asked whom, who already answered or took it).
+- read_whole = true: read the WHOLE conversation, both sides, before listing anything: the earlier lines, the new ones and the lines under "--- Later in this conversation (context only…) ---" (never a task from those either). Work that a later line shows answered and finished (the question was answered, the file was sent, the thing was done, by anyone) is NOT a task (show_done below still applies to the user's own done work). When the person who asked then says they will do it themself, it is their own work, not a request for the user: no task for the user. Not finished, or not clear → list it as usual.
 - waiting_here lists work from this same conversation still waiting (numbered). When the new messages show one is already handled, put its number in answered (with the exact words that show it in answered_evidence), and don't list it again as a task.
 - show_done = true: work asked of the user that a later line of the SAME message already shows done by them ("sent it", "أرسلتها", "تم") is still listed as a task (the next step shows it as already done with those words, so the user can record it): this overrides the "already done / already answered" exclusions above for that work only. show_done = false: leave it out.
 - When only_users_work = true — sent by the user (sent_by_user = true, or the sender is one of user_emails / user_name): this is the ONE case where work not asked of the user is still listed (it is handed to the people it's sent to, so "only what is asked of the user" does not drop it): list every concrete ask in it, one task each; everything asked there is asked_by_user = true and asked_of_user = false: it is the other person's work, never the user's.
@@ -139,6 +140,8 @@ export type Suggestion = FoundTask & {
   auto?: boolean;
   /** left the list by itself: a later message in the conversation showed it already handled */
   closed_by_reply?: boolean;
+  /** the user's own words in the same conversation that closed it (3.00c, closed_by_reply) */
+  reply_quote?: string;
   /** «خلصتها قبل»: added as already done */
   done_before?: boolean;
   /** how «خلصتها قبل» closed it: 'done', or 'submitted' (gone to the manager to approve) */
@@ -653,6 +656,111 @@ async function closeAnswered(admin: SupabaseClient, profileId: string, list: Wai
   );
 }
 
+/** the line a reader puts before what came AFTER the message in its conversation (3.00c item 5): context only */
+export const LATER_MARK = '--- Later in this conversation (context only: never a new task) ---';
+const NEW_LINE = '--- New messages ---';
+
+/** «ردّك في المحادثة يقفل الطلب» (3.00c item 4): were these words written by the user? Read in code from the message
+ *  itself (R5), never from the model's «said_by»: a chat line's own speaker («[time] Name: …» / «Name: …»), else the
+ *  nearest «From:» above the words, else the message's sender. Every line that holds the words must be the user's. */
+export function saidByUser(body: string, quote: string, names: string[], addrs: string[], fromUser: boolean): boolean {
+  const lines = body.split('\n');
+  const hits = lines.map((l, i) => (quoteIn(l, quote) ? i : -1)).filter((i) => i >= 0);
+  if (!hits.length) return false;
+  const isMe = (who: string) => {
+    const w = who.toLowerCase();
+    if (addrs.some((a) => w.includes(a))) return true;
+    const name = who.replace(/<[^>]*>/g, '').split('·')[0].replace(/"/g, '').trim();
+    return !!name && names.some((n) => !!n && sameName(n, name));
+  };
+  return hits.every((i) => {
+    const line = lines[i];
+    const chat = /^\[[^\]]*\]\s*([^:\n]{2,60}):\s/.exec(line) ?? /^([^:\n[\]]{2,40}):\s/.exec(line);
+    if (chat) return isMe(chat[1].trim());
+    for (let j = i - 1; j >= 0; j--) {
+      if (lines[j].trim() === NEW_LINE) return fromUser;
+      const from = /^From: (.+)$/.exec(lines[j]);
+      if (from) return isMe(from[1]);
+    }
+    return fromUser;
+  });
+}
+
+/** 3.00c item 4 (owner, 2 Dec 2026): the user's OWN reply in the same conversation answered a found request still
+ *  waiting on their list → it leaves the list with no notification, logged with the words. «↩️ رجّعها» brings it back:
+ *  the user's own from the folded «اللي شلتها» list (intake 'restore'), the asker's from their alert
+ *  (bring_back_reply_closed). The asker, when a Muntej teammate, gets one line in the app only (delivered_at set: never
+ *  pushed). Someone else's «تم» keeps the 3.00n note (noteAnswered). */
+async function closeMine(
+  admin: SupabaseClient,
+  profileId: string,
+  list: { w: Waiting; quote: string }[],
+  me: { full_name?: string | null; full_name_ar?: string | null } | null,
+  team: Person[],
+) {
+  const byItem = new Map<string, typeof list>();
+  for (const x of list) byItem.set(x.w.item_id, [...(byItem.get(x.w.item_id) ?? []), x]);
+  const closed: { itemId: string; index: number; title: string; quote: string; requestedBy: string | null }[] = [];
+  for (const [itemId, xs] of byItem) {
+    const { data: it } = await admin.from('incoming_items').select('*').eq('id', itemId).maybeSingle();
+    if (!it) continue;
+    const item = it as Item;
+    for (const { w, quote } of xs) {
+      const s = item.suggestions[w.index];
+      if (!s || s.state !== 'new') continue;
+      s.state = 'ignored';
+      s.closed_by_reply = true;
+      s.reply_quote = quote.slice(0, 200);
+      closed.push({ itemId, index: w.index, title: s.title, quote: s.reply_quote, requestedBy: s.requested_by ?? null });
+    }
+    item.status = item.suggestions.some((x) => x.state === 'new') ? 'new' : item.suggestions.some((x) => x.state === 'accepted') ? 'done' : 'nothing';
+    await saveItem(admin, item);
+  }
+  if (!closed.length) return;
+  await admin.from('activity_log').insert(
+    closed.map((c) => ({
+      actor_type: 'muntej',
+      subject_id: profileId,
+      task_id: null,
+      action: 'closed_by_reply',
+      summary: `Took "${c.title}" off your list: you answered it in the conversation`,
+      summary_ar: `شلت «${c.title}» من قائمتك: رديت عليها في المحادثة`,
+      reason: c.quote,
+      undoable: false,
+      undo_payload: { incoming_item: c.itemId, index: c.index },
+    })),
+  );
+  // the person who asked, when they are on the team (never the user, never another seat of the user's login — R34)
+  const { data: mine } = await admin.from('profiles').select('user_id').eq('id', profileId).maybeSingle();
+  const first = (n: string | null | undefined) => (n ?? '').trim().split(/\s+/)[0] || null;
+  const who = first(me?.full_name) ?? 'Someone';
+  const whoAr = first(me?.full_name_ar) ?? who;
+  const now = new Date().toISOString();
+  for (const c of closed) {
+    const asker = c.requestedBy ? teammateByName(c.requestedBy, team.filter((p) => p.id !== profileId)) : null;
+    if (!asker) continue;
+    const { data: ap } = await admin.from('profiles').select('user_id').eq('id', asker).maybeSingle();
+    if (!ap || (mine?.user_id && ap.user_id === mine.user_id)) continue;
+    const q = c.quote.length > 90 ? `${c.quote.slice(0, 88)}…` : c.quote;
+    const { error } = await admin.from('alerts').upsert(
+      {
+        profile_id: asker,
+        kind: 'reply_closed',
+        subject_id: profileId,
+        task_id: null,
+        title: `${who} answered you in the conversation: “${q}”`.slice(0, 200),
+        body: `About “${c.title}”. If it isn't finished, bring it back to their list.`,
+        title_ar: `${whoAr} رد عليك في المحادثة: «${q}»`.slice(0, 200),
+        body_ar: `على «${c.title}». لو ما انتهت، رجّعها لقائمته.`,
+        dedupe_key: `reply_closed:${c.itemId}:${c.index}:${asker}`,
+        delivered_at: now,
+      },
+      { onConflict: 'dedupe_key', ignoreDuplicates: true },
+    );
+    if (error) console.warn('reply_closed alert', error.message);
+  }
+}
+
 /** a calendar meeting that took place with no notes (backlog 3.00f): no task reading at all — only findMeetingHeld, which
  *  raises «يبان إنها خلصت» on the open task to hold it; kept as a «nothing» item (no suggestions, not on any list) so the
  *  same meeting is read once */
@@ -739,6 +847,11 @@ export async function ingestMessage(admin: SupabaseClient, input: IngestInput): 
   const waiting = !st && onlyUsersWork && !input.rereadId ? await waitingHere(admin, input) : [];
   // «✓ يبان إنها خلصت» is on for this person (testers first): already-done work is listed so it can be shown with its words
   const evidence = !st && !input.rereadId && (!!input.connectionId || input.source === 'whatsapp') ? await evidenceOn(admin, input.profileId) : false;
+  // «اللي خلص، يختفي» (3.00c, testers first): the whole conversation is read (the lines after this message too), and the
+  // user's own reply closes a found request; off → the later lines are left out, as before
+  const leavesOn =
+    !st && (!!input.connectionId || input.source === 'whatsapp') && (await admin.rpc('feature_on_for', { p_key: 'finished_leaves', p_profile: input.profileId })).data === true;
+  const readText = leavesOn ? body : body.split(LATER_MARK)[0].trimEnd();
   const found: z.infer<typeof Found> = st
     ? {
         language: /[؀-ۿ]/.test(st.title) ? 'ar' : 'en',
@@ -770,7 +883,7 @@ export async function ingestMessage(admin: SupabaseClient, input: IngestInput): 
         answered: [],
         answered_evidence: [],
       }
-    : await extract(body, {
+    : await extract(readText, {
         current_time_riyadh: `${new Intl.DateTimeFormat('en-GB', {
           timeZone: 'Asia/Riyadh',
           weekday: 'long',
@@ -799,9 +912,25 @@ export async function ingestMessage(admin: SupabaseClient, input: IngestInput): 
         earlier_request: input.earlier ?? null,
         waiting_here: waiting.map((w, i) => ({ number: i + 1, title: w.title })),
         show_done: evidence,
+        read_whole: leavesOn,
       });
   // what the new messages show already handled: closed by itself, logged (and undoable for a task)
-  const answeredNow = (found.answered ?? []).map((n) => waiting[n - 1]).filter(Boolean);
+  let answeredNow = (found.answered ?? []).map((n) => waiting[n - 1]).filter(Boolean);
+  // 3.00c item 4: the user's OWN words in this conversation answered a found request still waiting → it leaves the list
+  // (no notification, «↩️ رجّعها» for both). Who wrote them is read from the message in code (R5); an open task still
+  // gets the 3.00n note (R191), and someone else's «تم» too
+  if (leavesOn && answeredNow.length) {
+    const said = new Map((found.answered_evidence ?? []).map((e) => [e.number, e]));
+    const userNames = [me?.full_name, me?.full_name_ar].filter((x): x is string => !!x);
+    const mine = (found.answered ?? [])
+      .map((n) => ({ w: waiting[n - 1], e: said.get(n) }))
+      .filter((x) => !!x.w && !x.w.task_id && !!x.e && quoteIn(readText, x.e.quote) && saidByUser(readText, x.e.quote, userNames, myAddrs, fromUser))
+      .map((x) => ({ w: x.w, quote: x.e!.quote.trim() }));
+    if (mine.length) {
+      await closeMine(admin, input.profileId, mine, me, input.team);
+      answeredNow = answeredNow.filter((w) => !mine.some((m) => m.w === w));
+    }
+  }
   // «✓ يبان إنها خلصت» (owner, 4 Dec 2026, option B, testers first): the same-thread «تم» raises a note with the words
   // instead of closing; then any of the person's other open tasks this message shows finished (not only this thread)
   const msgAt = input.receivedAt && !Number.isNaN(Date.parse(input.receivedAt)) ? input.receivedAt : now.toISOString();
@@ -811,7 +940,7 @@ export async function ingestMessage(admin: SupabaseClient, input: IngestInput): 
     const words = new Map((found.answered_evidence ?? []).map((e) => [e.number, e]));
     const withQuote = (found.answered ?? [])
       .map((n) => ({ w: waiting[n - 1], e: words.get(n) }))
-      .filter((x) => !!x.w && !!x.e && quoteIn(body, x.e.quote))
+      .filter((x) => !!x.w && answeredNow.includes(x.w) && !!x.e && quoteIn(readText, x.e.quote))
       .map((x) => ({ w: x.w, quote: x.e!.quote.trim(), by: x.e!.said_by?.trim() || input.sender || null }));
     noted = await noteAnswered(admin, input.profileId, withQuote, { source: input.source, at: msgAt, key: msgKey, ref: input.conversation ?? null });
   } else if (answeredNow.length) await closeAnswered(admin, input.profileId, answeredNow, found.summary);
@@ -819,7 +948,7 @@ export async function ingestMessage(admin: SupabaseClient, input: IngestInput): 
     await findDoneEvidence(
       admin,
       input.profileId,
-      { source: input.source, text: body, key: msgKey, sender: input.sender ?? null, at: msgAt, ref: input.conversation ?? null },
+      { source: input.source, text: readText, key: msgKey, sender: input.sender ?? null, at: msgAt, ref: input.conversation ?? null },
       [...noted, ...answeredNow.map((w) => w.task_id).filter((x): x is string => !!x)],
     );
   // a calendar meeting that took place (an ended Google / Outlook calendar item, never an invite or an upcoming one with
@@ -845,7 +974,7 @@ export async function ingestMessage(admin: SupabaseClient, input: IngestInput): 
   // a chat line nobody in the team owns is someone else's conversation (owner: "it's only chats, not tasks")
   const isChat = ['google_chat', 'slack', 'teams'].includes(input.source);
   // and in a chat a teammate gets work only when the chat names them (not as the only one in the team)
-  const lower = body.toLowerCase();
+  const lower = readText.toLowerCase();
   const named = (id: string) => {
     const p = input.team.find((x) => x.id === id);
     return !!p && [p.full_name, p.full_name_ar].some((n) => n && n.split(' ')[0].length > 1 && lower.includes(n.split(' ')[0].toLowerCase()));
@@ -873,7 +1002,7 @@ export async function ingestMessage(admin: SupabaseClient, input: IngestInput): 
   const calendarSrc = input.source === 'calendar' || input.source === 'outlook_calendar';
   const meeting =
     input.source === 'meet' || /^Google Meet meeting/m.test(body)
-      ? meetingPeople(body, myNames)
+      ? meetingPeople(readText, myNames)
       : calendarSrc && !st && /^(?:Organiser|Invited):/m.test(body.split('\n\n')[0])
         ? meetingPeople(body.split('\n\n')[0], myNames)
         : null;
@@ -979,7 +1108,7 @@ export async function ingestMessage(admin: SupabaseClient, input: IngestInput): 
   let checked = '';
   if (suggestions.length && !st && !input.delegating) {
     try {
-      checked = await review(admin, input, body, suggestions, now);
+      checked = await review(admin, input, readText, suggestions, now);
     } catch (e) {
       console.warn('review failed, keeping the list as read', (e as Error).message);
     }

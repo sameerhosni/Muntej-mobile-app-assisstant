@@ -20,6 +20,10 @@ type Props = {
   onResolve: (outcome: Outcome, moveTo?: Person) => void;
   /** «✓ خلصت أصلاً» is switched on for this person (testers first) */
   canFinish?: boolean;
+  /** «اللي خلص، يختفي» (3.00c): the answer is being saved («… أحفظها»); the card leaves once it went through */
+  saving?: boolean;
+  /** the last save failed: «ما انحفظت · حاول مرة ثانية», the buttons stay */
+  failed?: boolean;
 };
 
 const chipTone: Record<ChipVM['tone'], { bg: ColorToken; fg: ColorToken }> = {
@@ -35,7 +39,7 @@ const badgeTone = {
   primary: { bg: 'primaryTint', fg: 'primary' },
 } as const;
 
-export function DecisionCard({ card, outcome, raised, candidates, onResolve, canFinish = false }: Props) {
+export function DecisionCard({ card, outcome, raised, candidates, onResolve, canFinish = false, saving = false, failed = false }: Props) {
   const { t } = useScreenT(NS);
   const { lang } = useDirection();
   const [voiceHint, setVoiceHint] = useState(false);
@@ -162,7 +166,20 @@ export function DecisionCard({ card, outcome, raised, candidates, onResolve, can
         </AppText>
       </View>
 
-      {outcome ? (
+      {failed && !saving && !outcome && (
+        <View style={{ borderRadius: radius.pill, backgroundColor: colors.redTint, paddingVertical: spacing.xs, alignItems: 'center' }}>
+          <AppText variant="small" weight="bold" color="red">
+            {t('failedRetry')}
+          </AppText>
+        </View>
+      )}
+      {saving && !outcome ? (
+        <View style={{ minHeight: 48, borderRadius: radius.pill, backgroundColor: colors.chip, alignItems: 'center', justifyContent: 'center' }}>
+          <AppText variant="cardTitle" weight="bold" color="textMuted">
+            {t('saving')}
+          </AppText>
+        </View>
+      ) : outcome ? (
         <View style={{ minHeight: 48, borderRadius: radius.pill, backgroundColor: outcome === 'declined' ? colors.chip : colors.greenTint, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg }}>
           <Check color={outcome === 'declined' ? colors.textMuted : colors.green} size={18} strokeWidth={2.2} />
           <AppText variant="cardTitle" weight="bold" color={outcome === 'declined' ? 'textMuted' : 'greenText'} numberOfLines={1}>

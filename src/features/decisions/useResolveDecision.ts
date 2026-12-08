@@ -29,6 +29,8 @@ export function useResolveDecision() {
       // a late-task card (escalation matrix, 3.00b) has its own answers (answer_escalation); a generic yes / no would
       // move its date or owner the wrong way (R92), and the database refuses it too
       if ((d.details as { escalation?: unknown } | null)?.escalation) throw new Error('late-task card: answer it with its own buttons');
+      // «🙋 اطلبها من مديري»: its own answers move the same task (answer_manager_ask); the database refuses this path too (R200)
+      if ((d.details as { task_ask?: unknown } | null)?.task_ask) throw new Error('a request to take a task: answer it with its own buttons');
       const now = new Date().toISOString();
       const taskTitle = d.task?.title ?? d.title;
       // an ask someone couldn't give directly (owner, 11 Nov): yes makes it yours (or the person you pick, by your own
@@ -87,7 +89,8 @@ export function useResolveDecision() {
       );
     },
     onSettled: () => {
-      for (const key of ['decisions', 'tasks', 'task', 'activity', 'homeStats', 'needsYouItems']) qc.invalidateQueries({ queryKey: [key] });
+      // its alerts are marked read on the server (decisions_leave, 3.00c): the bell and «يحتاجك» refresh too
+      for (const key of ['decisions', 'tasks', 'task', 'activity', 'homeStats', 'needsYouItems', 'needsYouAsks', 'alerts']) qc.invalidateQueries({ queryKey: [key] });
     },
   });
 }

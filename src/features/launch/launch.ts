@@ -91,6 +91,10 @@ export const FEATURE_PLACES: Record<string, { href?: Href; spot?: string }> = {
   restore_date: { href: '/38-tasks?filter=late' as Href },
   // «✏️ عدّل المهمة» (7 Dec 2026): on a task you gave (LaunchCard opens one), next to «✨ عدّلها بالكلام»
   task_edit: { href: '/38-tasks', spot: 'task.edit' },
+  // «اللي خلص، يختفي» (backlog 3.00c, 8 Dec 2026): what waits on you in «يحتاجك», where an answered row now leaves
+  finished_leaves: { href: '/04-decisions', spot: 'needs.leaves' },
+  // «🙋 اطلبها من مديري» (8 Dec 2026): the line under «مين يسويها؟» when you make a task by hand
+  ask_manager_picker: { href: '/new-task' as Href, spot: 'task.askManager' },
 };
 
 /** "later" asks again after this long, at most twice */

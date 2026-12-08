@@ -48,6 +48,10 @@ export type Suggestion = {
   done_status?: string;
   /** «✓ يبان إنها خلصت» (owner, 4 Dec 2026): a later line shows it finished; the words, who, when and where */
   looks_done?: { quote: string; by: string | null; at: string | null; source: string } | null;
+  /** 3.00c: it left the list because your own reply in the same conversation answered it; «رجّعها» brings it back */
+  closed_by_reply?: boolean;
+  /** those words of yours */
+  reply_quote?: string;
 };
 
 /** a found task's new choices (already done, a date in Edit, «رجّعها»): testers first (feature found_task_choices) */
