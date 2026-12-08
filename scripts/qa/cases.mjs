@@ -242,6 +242,12 @@ export async function cases({ check, expect, fn, sql, jwt, jwtFor, rpc, ids, ref
         const [row] = await sql(`select suggestions from public.incoming_items where owner_id = '${QA_BOSS}' and body like '${head.replace(/'/g, "''")}%' order by received_at limit 1`);
         const s0 = row.suggestions.find((x) => x.owner_id === QA_BOSS);
         const taskSt = s0?.task_id ? (await sql(`select status from public.tasks where id = '${s0.task_id}'`))[0]?.status : null;
+        // 3.00c item 4 (owner, 2 Dec, approved): YOUR OWN reply answering a request still waiting (no task yet) takes it
+        // off the list, with your words and «↩️ رجّعها»; never a guess, never a task closed (9 Dec: this case predated it)
+        if (!s0?.task_id && s0?.closed_by_reply) {
+          expect(s0.state === 'ignored' && !!s0.reply_quote, `left the list without your words: ${s0.state}`);
+          return `your own reply took it off the list, with «${s0.reply_quote}»`;
+        }
         expect(!s0?.closed_by_reply && s0?.state !== 'ignored' && taskSt !== 'done' && taskSt !== 'submitted', `closed by itself: ${s0?.state}${taskSt ? ` (task ${taskSt})` : ''}`);
         const [ev] = s0?.task_id ? await sql(`select quote from public.done_evidence where task_id = '${s0.task_id}' and state = 'open'`) : [];
         const words = s0?.looks_done?.quote ?? ev?.quote;

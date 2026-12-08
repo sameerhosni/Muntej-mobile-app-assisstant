@@ -755,7 +755,12 @@ async function server() {
   await check('whatsapp', 'Messages near «المتأخر» / «الأدوات» that ask something else still reach Saree3', async () => {
     for (const q of ['ليش المهمة متأخرة؟', 'انا متأخر شوي على الاجتماع', 'وش أحسن طريقة أرد على الإيميل؟']) {
       const msgs = await wa(q);
-      const shortcut = msgs.some((m) => m.interactive?.type === 'list' && m.interactive.action.sections.some((s) => s.rows.some((r) => /^(bc|tc):/.test(r.id))));
+      // Saree3's own answer may carry the brief's list (bc: rows) too, so the list alone doesn't tell them apart (9 Dec:
+      // «ليش المهمة متأخرة؟» got Saree3's brief): the «المتأخر» shortcut's cards are saved under source 'wa-late'
+      const rows = msgs.flatMap((m) => (m.interactive?.type === 'list' ? m.interactive.action.sections.flatMap((s) => s.rows.map((r) => r.id)) : []));
+      const keys = rows.filter((id) => id.startsWith('bc:')).map((id) => id.split(':')[1]);
+      const late = keys.length ? await sql(`select 1 from public.wa_pending where key in (${[...new Set(keys)].map((k) => `'${k.replace(/'/g, "''")}'`).join(',')}) and body->'brief_cards'->>'source_id' = 'wa-late'`) : [];
+      const shortcut = late.length > 0 || rows.some((id) => id.startsWith('tc:'));
       expect(!shortcut, `«${q}» opened a list instead of reaching Saree3`);
     }
     return '3 messages reached Saree3';
