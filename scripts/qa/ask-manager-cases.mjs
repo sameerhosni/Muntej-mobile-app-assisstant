@@ -6,7 +6,7 @@
 // Here: Abdullah (under Faisal) asks Faisal; Ahmed is Faisal's manager (never offered). Judged in the database; every
 // date is made from now (R190); every check cleans up after itself (R146).
 
-export async function askManagerCases({ check, expect, sql, rpc, jwt, jwtFor, ids }) {
+export async function askManagerCases({ check, expect, sql, rpc, fn, jwt, jwtFor, ids }) {
   const { QA_ACCOUNT, QA_BOSS } = ids;
   const FAISAL = 'a0000000-0000-4000-b000-000000000011';
   const ABDULLAH = 'a0000000-0000-4000-b000-000000000012';
@@ -115,6 +115,50 @@ export async function askManagerCases({ check, expect, sql, rpc, jwt, jwtFor, id
       const [{ news }] = await sql(`select count(*)::int news from public.alerts where dedupe_key = 'request_done:${r.id}'`);
       expect(news === 0, 'the undone ask still sent «done» news');
       return back.title_ar;
+    });
+
+    // R98/R99/R100: one number, two seats. The ask goes to Ahmed (Faisal's manager); his number also holds a seat in the
+    // demo company, which has a NEWER waiting row, so typing is picked for that seat. His typed reason must still reach
+    // the ask he tapped «✖️ لا، مع السبب» on.
+    await check('ask', 'Ask my manager on WhatsApp: the typed reason reaches the ask, even with the other seat picked for typing', async () => {
+      const DEMO = 'c0000000-0000-4000-b000-000000000001';
+      const OTHER = 'c0000000-0000-4000-b000-000000000011';
+      const PHONE = ids.QA_PHONE;
+      const [{ tester: faisalTester }] = await sql(`select tester from public.profiles where id = '${FAISAL}'`);
+      const [{ phone: bossPhone }] = await sql(`select phone from public.profiles where id = '${QA_BOSS}'`);
+      const [{ phone: otherPhone }] = await sql(`select phone from public.profiles where id = '${OTHER}'`);
+      const newer = `qa${Date.now().toString(36)}`;
+      const t = (await sql(`insert into public.tasks (title, owner_id, assigner_id, status, due_at, priority, created_at)
+        values ('QA سبب واتساب ${Date.now() % 100000}', '${FAISAL}', '${FAISAL}', 'assigned', '${inDays(3)}', 'medium', now() - interval '1 hour') returning id, title`))[0];
+      made.push(t.id);
+      // the second seat needs a login to be found on WhatsApp (R100)
+      await jwtFor(OTHER, DEMO);
+      await sql(`update public.profiles set tester = true where id = '${FAISAL}'`);
+      await sql(`update public.profiles set phone = '${PHONE}' where id in ('${QA_BOSS}', '${OTHER}')`);
+      try {
+        const r = await rpc('request_task_from_manager', { p_task: t.id, p_base_owner: FAISAL }, await asFaisal());
+        expect(r?.result === 'sent' && r.id, `the ask said ${JSON.stringify(r)}`);
+        const [{ s: secret }] = await sql("select decrypted_secret as s from vault.decrypted_secrets where name='cron_secret'");
+        const wa = async (m) => ((await fn('whatsapp', { simulate: { from: PHONE, ...m } }, null, { 'x-cron-secret': secret })).sent ?? []);
+        await wa({ tap: `ma:n:${r.id}` });
+        const [{ n }] = await sql(`select count(*)::int n from public.wa_pending where key = 'mano:${QA_BOSS}'`);
+        expect(n === 1, 'the tap didn’t wait for the reason on the seat it went to');
+        // the other seat has something newer waiting: typing goes to it (the competing state, R99)
+        await sql(`insert into public.wa_pending (key, profile_id, body, created_at) values ('${newer}', '${OTHER}', '{}', now() + interval '1 second')`);
+        const why = `QA مشغول بالتدقيق ${Date.now() % 1000}`;
+        const said = (await wa({ text: why })).map((m) => m.text?.body ?? m.interactive?.body?.text ?? '').join(' | ');
+        const [d] = await sql(`select status, details from public.decisions where id = '${r.id}'`);
+        expect(d.status === 'declined' && d.details?.reason === why, `the ask is ${d.status} (${JSON.stringify(d.details?.reason)}): «${said.slice(0, 140)}»`);
+        const [left] = await sql(`select count(*)::int n from public.wa_pending where key = 'mano:${QA_BOSS}'`);
+        expect(left.n === 0, 'the waiting row was not cleared');
+        expect((await row(t.id)).owner_id === FAISAL, 'the task moved');
+        return said.slice(0, 80);
+      } finally {
+        await sql(`update public.profiles set tester = ${faisalTester ? 'true' : 'false'} where id = '${FAISAL}'`);
+        await sql(`update public.profiles set phone = ${bossPhone ? `'${bossPhone}'` : 'null'} where id = '${QA_BOSS}'`);
+        await sql(`update public.profiles set phone = ${otherPhone ? `'${otherPhone}'` : 'null'} where id = '${OTHER}'`);
+        await sql(`delete from public.wa_pending where key in ('${newer}', 'mano:${QA_BOSS}')`);
+      }
     });
 
     await check('ask', 'Ask my manager: «لا، مع السبب» sends her his words and the task doesn’t change', async () => {

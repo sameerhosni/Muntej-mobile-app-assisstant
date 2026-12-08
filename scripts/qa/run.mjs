@@ -1979,7 +1979,7 @@ if (JWT && (want('server') || want('cases') || want('tasks'))) {
   // «✏️ عدّل المهمة» (owner, 7 Dec 2026): one path, one line to the doer, the doer can't edit, closed tasks don't change
   await taskEditCases({ check, expect, sql, rpc, insert, jwt: JWT, jwtFor, ids: { QA_ACCOUNT, QA_BOSS } });
   // «🙋 اطلبها من مديري» (owner, 8 Dec 2026): one request on the same task, his own answers move it, she hears back
-  await askManagerCases({ check, expect, sql, rpc, jwt: JWT, jwtFor, ids: { QA_ACCOUNT, QA_BOSS } });
+  await askManagerCases({ check, expect, sql, rpc, fn, jwt: JWT, jwtFor, ids: { QA_ACCOUNT, QA_BOSS, QA_PHONE } });
   // «اللي خلص، يختفي» (backlog 3.00c, 8 Dec 2026): answered things leave, read wherever answered; your reply closes your ask
   await finishedLeavesCases({ check, expect, fn, sql, rpc, jwt: JWT, jwtFor, ids: { QA_ACCOUNT, QA_BOSS } });
 }
