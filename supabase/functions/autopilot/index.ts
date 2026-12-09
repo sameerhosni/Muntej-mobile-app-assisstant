@@ -131,6 +131,20 @@ function selfChaseText(n: number, due: string, from: string | null) {
 
 // ─── run ──────────────────────────────────────────────────────────────────────
 
+const PAGE = 1000; // PostgREST never returns more than this in one read
+/** every row of a query, page by page (the query must be ordered, so pages never overlap or skip) */
+// deno-lint-ignore no-explicit-any
+async function readAll(make: () => any): Promise<{ data: any[]; error: unknown }> {
+  const out: unknown[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await make().range(from, from + PAGE - 1);
+    if (error) return { data: out, error };
+    out.push(...(data ?? []));
+    if (!data || data.length < PAGE) return { data: out, error: null };
+  }
+}
+
+
 type Action = { kind: string; key: string; detail: string };
 
 async function run(admin: SupabaseClient, dry: boolean) {
@@ -138,17 +152,22 @@ async function run(admin: SupabaseClient, dry: boolean) {
   const nowIso = new Date(now).toISOString();
   const actions: Action[] = [];
 
+  // every list is read in full, 1000 rows at a time: one page only silently dropped the rest (9 Dec 2026, R205: past 1000
+  // "already sent" marks the same late reminder went every 10 minutes, 178 times for one task)
   const [peopleRes, tasksRes, prefsRes, marksRes, decRes, revRes] = await Promise.all([
     // hidden = the super admin's viewing seat in an account: never part of the work
-    admin.from('profiles').select('id, full_name, full_name_ar, role, manager_id, status, locale, weekly_capacity_hours, account_id').neq('status', 'deleted').eq('hidden', false),
-    admin
-      .from('tasks')
-      .select('id, title, owner_id, assigner_id, status, priority, due_at, updated_at, created_at, progress, estimate_hours, external_from')
-      .in('status', [...ACTIVE, 'draft', 'submitted']),
-    admin.from('autopilot_prefs').select('profile_id, rules, chase_reminders, auto_approve_days'),
-    admin.from('autopilot_marks').select('key, created_at').gte('created_at', new Date(now - 60 * DAY).toISOString()),
-    admin.from('decisions').select('task_id').eq('status', 'pending'),
-    admin.from('reviews').select('id, task_id, reviewer_id, created_at, auto_approve_at, ai_check').is('decision', null),
+    readAll(() => admin.from('profiles').select('id, full_name, full_name_ar, role, manager_id, status, locale, weekly_capacity_hours, account_id').neq('status', 'deleted').eq('hidden', false).order('id')),
+    readAll(() =>
+      admin
+        .from('tasks')
+        .select('id, title, owner_id, assigner_id, status, priority, due_at, updated_at, created_at, progress, estimate_hours, external_from')
+        .in('status', [...ACTIVE, 'draft', 'submitted'])
+        .order('id'),
+    ),
+    readAll(() => admin.from('autopilot_prefs').select('profile_id, rules, chase_reminders, auto_approve_days').order('profile_id')),
+    readAll(() => admin.from('autopilot_marks').select('key, created_at').gte('created_at', new Date(now - 60 * DAY).toISOString()).order('key')),
+    readAll(() => admin.from('decisions').select('id, task_id').eq('status', 'pending').order('id')),
+    readAll(() => admin.from('reviews').select('id, task_id, reviewer_id, created_at, auto_approve_at, ai_check').is('decision', null).order('id')),
   ]);
   for (const r of [peopleRes, tasksRes, prefsRes, marksRes, decRes, revRes]) if (r.error) throw r.error;
 
@@ -186,6 +205,18 @@ async function run(admin: SupabaseClient, dry: boolean) {
   const mark = async (key: string, taskId: string | null, profileId: string | null) => {
     marks.set(key, now);
     if (!dry) await admin.from('autopilot_marks').insert({ key, task_id: taskId, profile_id: profileId });
+  };
+  /** the safety net for reminders (R205): write the mark FIRST and send only when this run is the one that wrote it. A
+   * mark already there (missed by the read, or written by a run at the same moment) means it already went: no send */
+  const claim = async (key: string, taskId: string | null, profileId: string | null) => {
+    marks.set(key, now);
+    if (dry) return true;
+    const { data, error } = await admin
+      .from('autopilot_marks')
+      .upsert({ key, task_id: taskId, profile_id: profileId }, { onConflict: 'key', ignoreDuplicates: true })
+      .select('key');
+    if (error) throw error;
+    return (data ?? []).length > 0;
   };
   const followup = async (taskId: string, to: string, text: { message: string; message_ar: string }) => {
     if (!dry) await admin.from('followups').insert({ task_id: taskId, recipient_id: to, scheduled_at: nowIso, channel: 'push', status: 'scheduled', ...text });
@@ -282,8 +313,8 @@ async function run(admin: SupabaseClient, dry: boolean) {
       if (since !== null && now < nextWorkingMorning(since)) continue;
       if (sent.length >= 2) continue;
       const n = sent.length + 1;
+      if (!(await claim(`${base}:${n}`, t.id, owner.id))) continue;
       await followup(t.id, owner.id, selfChaseText(n, t.due_at, t.external_from));
-      await mark(`${base}:${n}`, t.id, owner.id);
       actions.push({ kind: 'self_chase', key: `${base}:${n}`, detail: `${first(owner)} · ${t.title} (${n}/2)` });
       continue;
     }
@@ -333,8 +364,8 @@ async function run(admin: SupabaseClient, dry: boolean) {
         txt.message += ` Next step: ${next.title}.`;
         txt.message_ar += ` الخطوة الجاية: ${next.title}.`;
       }
+      if (!(await claim(`${base}:${n}`, t.id, owner.id))) continue;
       await followup(t.id, owner.id, txt);
-      await mark(`${base}:${n}`, t.id, owner.id);
       actions.push({ kind: 'chase', key: `${base}:${n}`, detail: `${first(owner)} · ${t.title} (${n}/${limit})` });
       continue;
     }
@@ -400,11 +431,11 @@ async function run(admin: SupabaseClient, dry: boolean) {
     if (!on(manager?.id, 'help_blocked')) continue;
     const key = `blocked:${t.id}:${t.updated_at}`;
     if (marks.has(key)) continue;
+    if (!(await claim(key, t.id, owner.id))) continue;
     await followup(t.id, owner.id, {
       message: `"${t.title}" is marked blocked. What's in the way? Tell me who or what you're waiting for, and I'll chase it.`,
       message_ar: `«${t.title}» واقفة. وش اللي موقفها؟ قل لي مين أو وش تنتظر وأنا ألاحقه.`,
     });
-    await mark(key, t.id, owner.id);
     actions.push({ kind: 'blocked', key, detail: `${first(owner)} · ${t.title}` });
   }
 
@@ -420,11 +451,11 @@ async function run(admin: SupabaseClient, dry: boolean) {
     const sent = [1, 2, 3].map((i) => marks.get(`step:${s.id}:${i}`)).filter((x): x is number => x !== undefined);
     if (sent.length >= 3) continue;
     if (sent.length && now < nextWorkingMorning(Math.max(...sent))) continue;
+    if (!(await claim(`step:${s.id}:${sent.length + 1}`, t.id, who.id))) continue;
     await followup(t.id, who.id, {
       message: `The step "${s.title}" (for "${t.title}") was due ${whenText(s.due_at, false)}. Done? Tick it in Muntej, or tell me what you need.`,
       message_ar: `الخطوة «${s.title}» (في «${t.title}») كان موعدها ${whenText(s.due_at, true)}. خلصت؟ علّمها في منتج، أو قل لي وش تحتاج.`,
     });
-    await mark(`step:${s.id}:${sent.length + 1}`, t.id, who.id);
     actions.push({ kind: 'step_chase', key: `step:${s.id}:${sent.length + 1}`, detail: `${first(who)} · ${s.title}` });
   }
 

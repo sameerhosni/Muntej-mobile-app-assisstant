@@ -62,18 +62,23 @@ async function inTheirLanguage(phone: string, message: any): Promise<Record<stri
   return m;
 }
 
+/** Meta's answer to the last send that failed in this run ('' after a send that went): kept with the reminder (9 Dec 2026) */
+let lastError = '';
+export const waLastError = () => lastError;
+
 async function send(phone: string, raw: Record<string, unknown>): Promise<boolean> {
   const message = await inTheirLanguage(phone, raw);
   if (capture.on) return (capture.out.push(message), true);
   const token = Deno.env.get('WHATSAPP_TOKEN');
   const phoneId = Deno.env.get('WHATSAPP_PHONE_ID');
-  if (!token || !phoneId) return false;
+  if (!token || !phoneId) return ((lastError = 'not configured'), false);
   const res = await fetch(`${GRAPH}/${phoneId}/messages`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ messaging_product: 'whatsapp', ...(phone ? { to: phone.replace(/\D/g, '') } : {}), ...message }),
   });
-  if (!res.ok) console.error('WhatsApp send error', message.type, res.status, (await res.text()).slice(0, 300));
+  lastError = res.ok ? '' : `${message.type} ${res.status} ${(await res.text()).slice(0, 400)}`;
+  if (!res.ok) console.error('WhatsApp send error', lastError);
   return res.ok;
 }
 

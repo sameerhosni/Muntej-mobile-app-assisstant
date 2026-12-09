@@ -10,7 +10,7 @@ import { getCaller, HttpError, json, serve } from '../_shared/http.ts';
 import { adminClient, companyTags, consoleSeats, sendPush } from '../_shared/push.ts';
 import { titleIn, translationPending } from '../_shared/task-text.ts';
 import { deliverPending, followupHold, loadPrefs, quietUntil } from '../_shared/notify.ts';
-import { ACTION_TEMPLATE, inWindow, pend, rtl, waConfigured, waList, waTemplate } from '../_shared/wa.ts';
+import { ACTION_TEMPLATE, inWindow, pend, rtl, waConfigured, waLastError, waList, waTemplate } from '../_shared/wa.ts';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { arTasks, dueText, giverLine, lateCardWa, lateNowText, planLateNow } from '../_shared/late-now.ts';
 import { shortTitle } from '../_shared/wa-actions.ts';
@@ -366,6 +366,7 @@ async function sendLate(admin: SupabaseClient, to: string, items: LateItem[], wa
   const pushOff = items[0].pushOff;
   let pushed = false;
   let wa = 'off';
+  let waError: string | null = null;
   const many = items.length > 1;
   if (!many) {
     const it = items[0];
@@ -373,12 +374,14 @@ async function sendLate(admin: SupabaseClient, to: string, items: LateItem[], wa
     const snooze = !it.self && ((await admin.rpc('snooze_state_for', { p_task: it.taskId, p_profile: to })).data as { allowed?: boolean } | null)?.allowed === true;
     pushed = !pushOff && (await sendPush([to], { title: it.title, body: it.text, data: { taskId: it.taskId, checkin: true }, ...(it.self ? {} : { categoryId: snooze ? 'late_snooze' : 'checkin' }) }, admin)) > 0;
     if (waOn) wa = await lateOnWhatsApp(admin, to, items, ar, undefined, snooze);
+    if (wa === 'error') waError = waLastError() || null;
   } else {
     const names = items.map((x) => `«${x.title}»`).join(ar ? '، ' : ', ');
     const title = ar ? `⏰ عندك ${arTasks(items.length)} فات موعدها` : `⏰ ${items.length} of your tasks passed their due time`;
     const body = ar ? `${names}. افتحها وقل لي: خلصت، تبي وقت، ولا تحتاج مساعدة؟` : `${names}. Open them and tell me: done, need time, or need help?`;
     pushed = !pushOff && (await sendPush([to], { title, body, data: { url: `/38-tasks?ids=${items.map((x) => x.taskId).join(',')}` } }, admin)) > 0;
     if (waOn) wa = await lateOnWhatsApp(admin, to, items, ar, title);
+    if (wa === 'error') waError = waLastError() || null;
   }
   const delivered = pushed || wa === 'sent';
   // why it reached nobody, in the giver's words (never "no app" when push was only switched off)
@@ -404,7 +407,8 @@ async function sendLate(admin: SupabaseClient, to: string, items: LateItem[], wa
     });
     await admin
       .from('followups')
-      .update(delivered ? { status: 'sent', sent_at: now.toISOString() } : { status: 'skipped', skip_reason: `${pushOff ? 'push_off' : 'no_device'},whatsapp_${wa}` })
+      // Meta's reason for a WhatsApp that didn't go is kept even when the push reached them (9 Dec 2026)
+      .update(delivered ? { status: 'sent', sent_at: now.toISOString(), wa_error: waError } : { status: 'skipped', skip_reason: `${pushOff ? 'push_off' : 'no_device'},whatsapp_${wa}`, wa_error: waError })
       .eq('id', it.id);
     // the giver's line goes out now, in this run, saying what happened (one update: nothing can send it in between)
     if (delivered)
@@ -465,6 +469,7 @@ async function lateOnWhatsApp(admin: SupabaseClient, profileId: string, items: L
     return (await waList(p.phone as string, body, ar ? 'المهام المتأخرة' : 'Late tasks', rows)) ? 'sent' : 'error';
   } catch (e) {
     console.error('late whatsapp', String(e));
+    // (a throw is the reason too: send-followups keeps it with the reminder)
     return 'error';
   }
 }

@@ -29,6 +29,29 @@ export async function dateCases({ check, expect, fn, sql, jwt, jwtFor, ids, rpc 
       return 'reminded, date kept';
     });
 
+    // The owner, 9 Dec 2026 (screenshot of «أكد الحضور لاجتماع 9 ديسمبر» pushes): "I received this message for the same
+    // task many times today, more than 10 or 11 times". The autopilot read only the first 1000 "already sent" marks; past
+    // 1000 it missed this task's and sent the same reminder every 10 minutes (178 times). R205.
+    await check('late', 'A late task already reminded twice gets no third reminder, past 1000 marks', async () => {
+      const [{ n }] = await sql(`select count(*)::int as n from public.autopilot_marks where created_at > now() - interval '60 days'`);
+      // the case only means something past one page of 1000
+      const filler = Math.max(0, 1001 - n);
+      if (filler) await sql(`insert into public.autopilot_marks (key) select 'qa_filler:' || g || ':' || ${Date.now()} from generate_series(1, ${filler}) g`);
+      try {
+        const due = new Date(Date.now() - 3 * 86_400_000).toISOString();
+        const t = await task({ title: `QA reminded twice ${Date.now()}`, owner_id: QA_BOSS, assigner_id: QA_BOSS, status: 'in_progress', priority: 'high', due_at: due });
+        // both reminders went yesterday (with more than 1000 marks, a read of one page alone can miss them)
+        for (const i of [1, 2])
+          await sql(`insert into public.autopilot_marks (key, task_id, profile_id, created_at) values ('chase:${t.id}:${t.due_at}:${i}', '${t.id}', '${QA_BOSS}', now() - interval '1 day')`);
+        const r = await fn('autopilot', { dry: true }, jwt);
+        const mine = (r?.actions ?? []).filter((a) => a.key?.includes(t.id));
+        expect(!mine.length, `Saree3 would remind again: ${JSON.stringify(mine)}`);
+        return `no 3rd reminder (${Math.max(n, 1001)} marks)`;
+      } finally {
+        if (filler) await sql(`delete from public.autopilot_marks where key like 'qa_filler:%'`);
+      }
+    });
+
     await check('dates', 'A date Saree3 moved before goes back to the first one with one tap', async () => {
       const first = new Date(Date.now() - 4 * 86_400_000).toISOString();
       const t = await task({ title: `QA moved ${Date.now()}`, owner_id: QA_BOSS, assigner_id: QA_BOSS, status: 'in_progress', due_at: new Date(Date.now() + 86_400_000).toISOString() });
