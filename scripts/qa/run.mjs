@@ -258,13 +258,17 @@ if (!args.includes('--fresh') && !only && !rest)
     if (area === 'code' ? files.length : areasFor(files).has(area) || qaScriptAreas(rec.commit, files).has(area)) continue;
     reused.set(area, rec);
   }
+// --name <words>: only the checks whose name has them (with the sign-in ones), to dry-run a new check against the server
+const nameOnly = args.includes('--name') ? args[args.indexOf('--name') + 1] : null;
 const runs = (area, name, site = '') =>
   isAlways(name) ||
+  (nameOnly ? name.includes(nameOnly) : false) ||
+  (!nameOnly &&
   (gate
     ? !reused.has(area) && (isCore(name) || touchedSet.has(`${site}|${area}`))
     : rest
       ? changedAreas.has(area) || touchedSet.has(`${site}|${area}`)
-      : !reused.has(area) && (full || !since || isCore(name) || changedAreas.has(area)));
+      : !reused.has(area) && (full || !since || isCore(name) || changedAreas.has(area))));
 const skipped = [];
 const reusedChecks = [];
 const secondTry = [];
@@ -2062,7 +2066,7 @@ const ranAreas = [...new Set(results.map((r) => r.area))].filter((a) => !reused.
 const failedAreas = [...new Set(failed.map((r) => r.area))];
 // what failed on the first try, kept for the second try's report (R80: every check that passed only on a second try)
 const firstFailed = second ? (state.last?.failed ?? []) : [];
-if (clean && !only && !crashed && !rest) {
+if (clean && !only && !nameOnly && !crashed && !rest) {
   for (const a of ranAreas) {
     if (results.filter((r) => r.area === a).every((r) => r.pass)) {
       // an area that was all green before at "all" keeps "all" when this run only needed its core (same commit)
@@ -2074,7 +2078,7 @@ if (clean && !only && !crashed && !rest) {
 }
 // the second-try streak, from clean whole runs only: an area that failed the first try and passed the second needed it
 // once more in a row; one that passed its first try starts over (reviewer, 20 Nov: only the areas that failed count)
-if (clean && !only && !crashed) {
+if (clean && !only && !nameOnly && !crashed) {
   const firstAreas = new Set(firstFailed.map((f) => f.area));
   for (const a of ranAreas) {
     if (failedAreas.includes(a)) continue;

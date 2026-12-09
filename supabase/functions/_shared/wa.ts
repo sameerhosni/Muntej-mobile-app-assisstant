@@ -67,6 +67,7 @@ let lastError = '';
 export const waLastError = () => lastError;
 
 async function send(phone: string, raw: Record<string, unknown>): Promise<boolean> {
+  lastError = ''; // never an earlier person's error
   const message = await inTheirLanguage(phone, raw);
   if (capture.on) return (capture.out.push(message), true);
   const token = Deno.env.get('WHATSAPP_TOKEN');

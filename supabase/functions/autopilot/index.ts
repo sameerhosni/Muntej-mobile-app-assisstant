@@ -12,6 +12,7 @@
 // The switches live in autopilot_prefs (the manager's row governs their team; missing = on). Messages go out through
 // the follow-up / alert pipeline, so quiet hours, prayer times and Fridays are respected; every action is logged.
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
+import { chunks, readAll } from '../_shared/read-all.ts';
 import { getCaller, HttpError, json, serve } from '../_shared/http.ts';
 import { adminClient } from '../_shared/push.ts';
 import { deliverPending } from '../_shared/notify.ts';
@@ -131,19 +132,6 @@ function selfChaseText(n: number, due: string, from: string | null) {
 
 // ─── run ──────────────────────────────────────────────────────────────────────
 
-const PAGE = 1000; // PostgREST never returns more than this in one read
-/** every row of a query, page by page (the query must be ordered, so pages never overlap or skip) */
-// deno-lint-ignore no-explicit-any
-async function readAll(make: () => any): Promise<{ data: any[]; error: unknown }> {
-  const out: unknown[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await make().range(from, from + PAGE - 1);
-    if (error) return { data: out, error };
-    out.push(...(data ?? []));
-    if (!data || data.length < PAGE) return { data: out, error: null };
-  }
-}
-
 
 type Action = { kind: string; key: string; detail: string };
 
@@ -215,11 +203,20 @@ async function run(admin: SupabaseClient, dry: boolean) {
       .from('autopilot_marks')
       .upsert({ key, task_id: taskId, profile_id: profileId }, { onConflict: 'key', ignoreDuplicates: true })
       .select('key');
-    if (error) throw error;
+    // a database hiccup skips this one reminder (the next run tries again), never the rest of the run
+    if (error) return (console.error('autopilot claim', key, error), false);
     return (data ?? []).length > 0;
   };
-  const followup = async (taskId: string, to: string, text: { message: string; message_ar: string }) => {
-    if (!dry) await admin.from('followups').insert({ task_id: taskId, recipient_id: to, scheduled_at: nowIso, channel: 'push', status: 'scheduled', ...text });
+  /** a claimed reminder: queued, or the claim is given back so the next run sends it (a reminder is never lost) */
+  const remind = async (key: string, taskId: string, to: string, text: { message: string; message_ar: string }) => {
+    if (!(await claim(key, taskId, to))) return false;
+    if (dry) return true;
+    const { error } = await admin.from('followups').insert({ task_id: taskId, recipient_id: to, scheduled_at: nowIso, channel: 'push', status: 'scheduled', ...text });
+    if (!error) return true;
+    console.error('autopilot followup', key, error);
+    await admin.from('autopilot_marks').delete().eq('key', key);
+    marks.delete(key);
+    return false;
   };
   const log = async (row: { subject: string | null; task: string | null; action: string; en: string; ar: string; why: string }) => {
     if (!dry)
@@ -281,15 +278,17 @@ async function run(admin: SupabaseClient, dry: boolean) {
   };
 
   // open steps of open tasks (next-step hints, late steps)
-  const { data: stepRows } = await admin
-    .from('subtasks')
-    .select('id, task_id, title, owner_id, due_at, position')
-    .eq('done', false)
-    .in('task_id', tasks.map((t) => t.id).slice(0, 500));
-  const openSteps = (stepRows ?? []) as { id: string; task_id: string; title: string; owner_id: string | null; due_at: string | null; position: number }[];
+  const stepRows: unknown[] = [];
+  for (const ids of chunks(tasks.map((t) => t.id))) {
+    const r = await readAll(() => admin.from('subtasks').select('id, task_id, title, owner_id, due_at, position').eq('done', false).in('task_id', ids).order('id'));
+    if (r.error) throw r.error;
+    stepRows.push(...r.data);
+  }
+  const openSteps = stepRows as { id: string; task_id: string; title: string; owner_id: string | null; due_at: string | null; position: number }[];
   // «🔕 ذكّرني بعدين» (escalation matrix): a snooze's own reminder stands in for the next morning one
   const ladderOn = new Map<string, boolean>();
-  const { data: snz } = await admin.from('task_snoozes').select('task_id, until').gte('until', new Date(now - DAY).toISOString());
+  const { data: snz, error: snzErr } = await readAll(() => admin.from('task_snoozes').select('id, task_id, until').gte('until', new Date(now - DAY).toISOString()).order('id'));
+  if (snzErr) throw snzErr;
   const snoozedUntil = new Map<string, number>();
   for (const s of (snz ?? []) as { task_id: string; until: string }[]) snoozedUntil.set(s.task_id, Math.max(snoozedUntil.get(s.task_id) ?? 0, Date.parse(s.until)));
 
@@ -306,15 +305,16 @@ async function run(admin: SupabaseClient, dry: boolean) {
       // (the due-time reminder already went: the next one waits for the morning, high priority too)
       if ((!(t.priority === 'high' || t.priority === 'urgent') || marks.has(`late:${t.id}:${t.due_at}`)) && now < nextWorkingMorning(due)) continue;
       const base = `chase:${t.id}:${t.due_at}`;
+      // the due-time reminder counts: at most 2 in all (owner, 9 Dec 2026: "maximum 1 or 2 times")
+      const atDue = marks.has(`late:${t.id}:${t.due_at}`) ? 1 : 0;
       const sent = [1, 2].map((i) => marks.get(`${base}:${i}`)).filter((x): x is number => x !== undefined);
       const last = sent.length ? Math.max(...sent) : null;
       const moved = Date.parse(t.updated_at);
       const since = last !== null ? Math.max(last, moved > last + 5 * MIN ? moved : last) : null;
       if (since !== null && now < nextWorkingMorning(since)) continue;
-      if (sent.length >= 2) continue;
+      if (sent.length + atDue >= 2) continue;
       const n = sent.length + 1;
-      if (!(await claim(`${base}:${n}`, t.id, owner.id))) continue;
-      await followup(t.id, owner.id, selfChaseText(n, t.due_at, t.external_from));
+      if (!(await remind(`${base}:${n}`, t.id, owner.id, selfChaseText(n + atDue, t.due_at, t.external_from)))) continue;
       actions.push({ kind: 'self_chase', key: `${base}:${n}`, detail: `${first(owner)} · ${t.title} (${n}/2)` });
       continue;
     }
@@ -330,16 +330,18 @@ async function run(admin: SupabaseClient, dry: boolean) {
     // (the due-time reminder already went: the next one waits for the morning, high priority too)
     if ((!(t.priority === 'high' || t.priority === 'urgent') || marks.has(`late:${t.id}:${t.due_at}`)) && now < nextWorkingMorning(due)) continue;
     const base = `chase:${t.id}:${t.due_at}`;
+    // the due-time reminder counts: at most 2 in all (owner, 9 Dec 2026: "maximum 1 or 2 times")
+    const atDue = marks.has(`late:${t.id}:${t.due_at}`) ? 1 : 0;
     const sent = [...Array(limit).keys()].map((i) => marks.get(`${base}:${i + 1}`)).filter((x): x is number => x !== undefined);
     const last = sent.length ? Math.max(...sent) : null;
     // the owner answered (anything moved on the task since the last reminder): wait until the next working morning
     const moved = Date.parse(t.updated_at);
     const since = last !== null ? Math.max(last, moved > last + 5 * MIN ? moved : last) : null;
     if (since !== null && now < nextWorkingMorning(since)) continue;
-    if (sent.length < limit) {
+    if (sent.length + atDue < limit) {
       const n = sent.length + 1;
       // first reminder · the ones in between · the last one (says the manager decides next)
-      const tone = n === limit && limit > 1 ? 2 : n === 1 ? 0 : 1;
+      const tone = n + atDue === limit && limit > 1 ? 2 : n + atDue === 1 ? 0 : 1;
       const txt = chaseText(tone, t.title, t.due_at, first(manager), first(manager, true));
       if (ladder && !dry) {
         // «لو ما رديت، بعد يومين أبلّغ سعد»: the person Level 2 goes to, and when (the company's days, Fri/Sat not counted)
@@ -349,7 +351,7 @@ async function run(admin: SupabaseClient, dry: boolean) {
         // from the 2nd one: how late it is now, in working days, and what the answers do (owner, 5 Dec: clear to anyone)
         const late = workingMornings(due, now);
         const lead =
-          n === 1 || late < 1
+          n + atDue === 1 || late < 1
             ? chaseText(0, t.title, t.due_at, '', '')
             : {
                 message: `It is ${enWorkDays(late)} late now (it was due ${whenText(t.due_at, false)}). Done, need more time, or need help? Tell me`,
@@ -364,8 +366,7 @@ async function run(admin: SupabaseClient, dry: boolean) {
         txt.message += ` Next step: ${next.title}.`;
         txt.message_ar += ` الخطوة الجاية: ${next.title}.`;
       }
-      if (!(await claim(`${base}:${n}`, t.id, owner.id))) continue;
-      await followup(t.id, owner.id, txt);
+      if (!(await remind(`${base}:${n}`, t.id, owner.id, txt))) continue;
       actions.push({ kind: 'chase', key: `${base}:${n}`, detail: `${first(owner)} · ${t.title} (${n}/${limit})` });
       continue;
     }
@@ -431,11 +432,10 @@ async function run(admin: SupabaseClient, dry: boolean) {
     if (!on(manager?.id, 'help_blocked')) continue;
     const key = `blocked:${t.id}:${t.updated_at}`;
     if (marks.has(key)) continue;
-    if (!(await claim(key, t.id, owner.id))) continue;
-    await followup(t.id, owner.id, {
+    if (!(await remind(key, t.id, owner.id, {
       message: `"${t.title}" is marked blocked. What's in the way? Tell me who or what you're waiting for, and I'll chase it.`,
       message_ar: `«${t.title}» واقفة. وش اللي موقفها؟ قل لي مين أو وش تنتظر وأنا ألاحقه.`,
-    });
+    }))) continue;
     actions.push({ kind: 'blocked', key, detail: `${first(owner)} · ${t.title}` });
   }
 
@@ -451,11 +451,10 @@ async function run(admin: SupabaseClient, dry: boolean) {
     const sent = [1, 2, 3].map((i) => marks.get(`step:${s.id}:${i}`)).filter((x): x is number => x !== undefined);
     if (sent.length >= 3) continue;
     if (sent.length && now < nextWorkingMorning(Math.max(...sent))) continue;
-    if (!(await claim(`step:${s.id}:${sent.length + 1}`, t.id, who.id))) continue;
-    await followup(t.id, who.id, {
+    if (!(await remind(`step:${s.id}:${sent.length + 1}`, t.id, who.id, {
       message: `The step "${s.title}" (for "${t.title}") was due ${whenText(s.due_at, false)}. Done? Tick it in Muntej, or tell me what you need.`,
       message_ar: `الخطوة «${s.title}» (في «${t.title}») كان موعدها ${whenText(s.due_at, true)}. خلصت؟ علّمها في منتج، أو قل لي وش تحتاج.`,
-    });
+    }))) continue;
     actions.push({ kind: 'step_chase', key: `step:${s.id}:${sent.length + 1}`, detail: `${first(who)} · ${s.title}` });
   }
 

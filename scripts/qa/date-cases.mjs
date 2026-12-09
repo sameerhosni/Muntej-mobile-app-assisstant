@@ -41,8 +41,10 @@ export async function dateCases({ check, expect, fn, sql, jwt, jwtFor, ids, rpc 
         const due = new Date(Date.now() - 3 * 86_400_000).toISOString();
         const t = await task({ title: `QA reminded twice ${Date.now()}`, owner_id: QA_BOSS, assigner_id: QA_BOSS, status: 'in_progress', priority: 'high', due_at: due });
         // both reminders went yesterday (with more than 1000 marks, a read of one page alone can miss them)
-        for (const i of [1, 2])
-          await sql(`insert into public.autopilot_marks (key, task_id, profile_id, created_at) values ('chase:${t.id}:${t.due_at}:${i}', '${t.id}', '${QA_BOSS}', now() - interval '1 day')`);
+        // (the key in PostgREST's ISO form, as the autopilot writes it: sql() returns timestamps in Postgres text form)
+        await sql(`insert into public.autopilot_marks (key, task_id, profile_id, created_at)
+          select 'chase:' || id || ':' || (to_jsonb(due_at) #>> '{}') || ':' || i, id, '${QA_BOSS}', now() - interval '1 day'
+          from public.tasks, generate_series(1, 2) i where id = '${t.id}'`);
         const r = await fn('autopilot', { dry: true }, jwt);
         const mine = (r?.actions ?? []).filter((a) => a.key?.includes(t.id));
         expect(!mine.length, `Saree3 would remind again: ${JSON.stringify(mine)}`);
