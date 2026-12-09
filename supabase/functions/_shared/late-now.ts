@@ -3,7 +3,7 @@
 // send-followups: a task whose due time passed in the last LOOKBACK minutes gets ONE reminder for the person doing
 // it (a followup row, sent in the same run on push + WhatsApp) and ONE line for whoever gave it (alert task_late,
 // worded before the outcome is known; send-followups corrects it when the reminder reached nobody).
-// Key `late:<task>:<due>` in autopilot_marks, so it's once per due date; the autopilot's 2 morning reminders and the
+// Key `late:<task>:<due>` in autopilot_marks, so it's once per due date, and it is the first of at most 2 (owner, 9 Dec 2026); the autopilot's morning reminder and the
 // manager decision after them stay (they use their own `chase:` keys, and wait for the morning once this one went).
 // Only tasks that went late in the last LOOKBACK minutes: turning this on never sends a burst for old late work.
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';

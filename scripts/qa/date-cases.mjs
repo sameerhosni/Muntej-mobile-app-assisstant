@@ -48,7 +48,17 @@ export async function dateCases({ check, expect, fn, sql, jwt, jwtFor, ids, rpc 
         const r = await fn('autopilot', { dry: true }, jwt);
         const mine = (r?.actions ?? []).filter((a) => a.key?.includes(t.id));
         expect(!mine.length, `Saree3 would remind again: ${JSON.stringify(mine)}`);
-        return `no 3rd reminder (${Math.max(n, 1001)} marks)`;
+        // "maximum 1 or 2 times": the due-time reminder + one morning one is all; the task page says so (late_reminders)
+        const t2 = await task({ title: `QA due-time + 1 ${Date.now()}`, owner_id: QA_BOSS, assigner_id: QA_BOSS, status: 'in_progress', priority: 'high', due_at: due });
+        await sql(`insert into public.autopilot_marks (key, task_id, profile_id, created_at)
+          select k || id || ':' || (to_jsonb(due_at) #>> '{}') || s, id, '${QA_BOSS}', now() - interval '1 day'
+          from public.tasks, (values ('late:', ''), ('chase:', ':1')) v(k, s) where id = '${t2.id}'`);
+        const r2 = await fn('autopilot', { dry: true }, jwt);
+        const more = (r2?.actions ?? []).filter((a) => a.key?.includes(t2.id));
+        expect(!more.length, `a 3rd reminder after the due-time one and a morning one: ${JSON.stringify(more)}`);
+        const said = await rpc('late_reminders', { p_task: t2.id }, jwt);
+        expect(said?.sent === 2, `the task page would still promise one: ${JSON.stringify(said)}`);
+        return `no 3rd reminder (${Math.max(n, 1001)} marks), due-time one counted`;
       } finally {
         if (filler) await sql(`delete from public.autopilot_marks where key like 'qa_filler:%'`);
       }
