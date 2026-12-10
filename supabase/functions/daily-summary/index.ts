@@ -110,6 +110,7 @@ const W = {
     notReached: '{n} tasks you gave haven’t reached their person (no notifications, no WhatsApp): open one and send them a link',
     unreached: '📭 Didn’t reach anyone',
     late: '"{title}" · {name} · was due {when}',
+    lateDone: '"{title}" · {name} · was due {when}, but it looks done ({where}, {day}). Close it?',
     blocked: '"{title}" · {name} · stuck, needs help',
     dueToday: '"{title}" · {name} · due today, not started',
     won: '"{title}" · {name}',
@@ -167,6 +168,7 @@ const W = {
     notReached: '{n} مهام عطيتها ما وصلت لأصحابها (ما عندهم تنبيهات ولا واتساب): افتح وحدة وأرسل لهم رابط',
     unreached: '📭 ما وصلت لأحد',
     late: '«{title}» · {name} · كانت {when}',
+    lateDone: '«{title}» · {name} · كانت {when}، بس يبان إنها خلصت ({where}، {day}). نقفّلها؟',
     blocked: '«{title}» · {name} · واقفة ويحتاج مساعدة',
     dueToday: '«{title}» · {name} · مطلوبة اليوم وما بدأ فيها',
     won: '«{title}» · {name}',
@@ -232,6 +234,8 @@ type World = {
   reviews: { task_id: string; reviewer_id: string | null }[];
   /** suggestions found in each person's tools still waiting for their OK */
   toolsWaiting: Map<string, number>;
+  /** late tasks Muntej found proof of being done (the open note: where and when — owner, 10 Dec 2026) */
+  looksDone: Map<string, { where_en: string; where_ar: string; day_en: string; day_ar: string }>;
   /** what Saree3 did quietly in the last day (quiet Saree3: it shows here instead of as pushes) */
   quiet: { movedFor: Map<string, number>; nudgedFor: Map<string, number> };
   /** open tasks each person gave that their doer hasn't opened and can't be reached (no push, no WhatsApp) */
@@ -273,7 +277,13 @@ function managerReport(me: Person, w: World, now: Date, lang: Lang, kind: Kind, 
   const tools = w.toolsWaiting.get(me.id) ?? 0;
 
   const risks = [
-    ...late.map((x) => say(lang, 'late', { title: titleIn(x, lang), name: name(x.owner_id), when: when(x.due_at!, lang) })),
+    ...late.map((x) => {
+      const ld = w.looksDone.get(x.id);
+      const ar = lang === 'ar';
+      return ld
+        ? say(lang, 'lateDone', { title: titleIn(x, lang), name: name(x.owner_id), when: when(x.due_at!, lang), where: ar ? ld.where_ar : ld.where_en, day: ar ? ld.day_ar : ld.day_en }).replace(/[,،] \)/, ')')
+        : say(lang, 'late', { title: titleIn(x, lang), name: name(x.owner_id), when: when(x.due_at!, lang) });
+    }),
     ...blocked.map((x) => say(lang, 'blocked', { title: titleIn(x, lang), name: name(x.owner_id) })),
     ...notStarted.map((x) => say(lang, 'dueToday', { title: titleIn(x, lang), name: name(x.owner_id) })),
   ];
@@ -536,6 +546,20 @@ async function loadWorld(admin: SupabaseClient): Promise<World> {
     admin.from('incoming_items').select('owner_id, suggestions').eq('status', 'new').gte('received_at', since),
     admin.from('tasks').select('owner_id, assigner_id').in('status', OPEN).is('seen_at', null).not('owner_id', 'is', null).not('assigner_id', 'is', null).lt('created_at', dayAgo),
   ]);
+  const looksDone = new Map<string, { where_en: string; where_ar: string; day_en: string; day_ar: string }>();
+  {
+    // (a short list: only the notes still open)
+    const { data: notes, error: nErr } = await admin.from('done_evidence').select('task_id, source, said_at, created_at').eq('state', 'open').order('created_at', { ascending: false }).limit(1000);
+    if (nErr) console.error('looksDone skipped', nErr.message);
+    for (const n of (notes ?? []) as { task_id: string; source: string; said_at: string | null }[]) {
+      if (looksDone.has(n.task_id)) continue;
+      const email = ['gmail', 'outlook', 'email'].includes(n.source);
+      const wa = n.source === 'whatsapp';
+      const d = n.said_at ? new Date(n.said_at) : null;
+      const day = (ar: boolean) => (d ? new Intl.DateTimeFormat(ar ? 'ar-SA-u-nu-latn-ca-gregory' : 'en-GB', { weekday: 'long', timeZone: 'Asia/Riyadh' }).format(d) : '');
+      looksDone.set(n.task_id, { where_en: email ? 'email' : wa ? 'WhatsApp' : 'a message', where_ar: email ? 'الإيميل' : wa ? 'الواتساب' : 'رسالة', day_en: day(false), day_ar: day(true) });
+    }
+  }
   const notReached = await unreachedByGiver(admin, unseenRes).catch((e) => {
     // a failed read never claims a task "didn't reach" someone (reviewer, 30 Nov 2026): the line is left out
     console.error('notReached skipped', String(e));
@@ -553,6 +577,7 @@ async function loadWorld(admin: SupabaseClient): Promise<World> {
     decisions: decRes.data ?? [],
     reviews: revRes.data ?? [],
     toolsWaiting,
+    looksDone,
     notReached,
     quiet: {
       movedFor: count(((movedRes.data ?? []) as { subject_id: string | null }[]).map((r) => r.subject_id)),

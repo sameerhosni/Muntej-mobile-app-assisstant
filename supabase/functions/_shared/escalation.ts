@@ -499,7 +499,7 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
           recommendation_ar: recAr,
           recommendation_reason: lineEn,
         })
-        .select('id')
+        .select('id, details')
         .single();
       if (decErr) {
         // no card, no claim: the next run tries again
@@ -533,9 +533,22 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
           bodyAr: isDoer ? `متأخرة ${arWorkDays(days)}. لو خلصت أو تحتاج وقت زيادة، قل لي.` : `متأخرة ${arWorkDays(days)}، و${nameAr} يقدر الحين يقرر وش يسوي فيها.`,
         });
       }
+      const ev = ((dec as { details?: { evidence?: { line_en?: string; line_ar?: string } } | null }).details?.evidence ?? null) as { line_en: string; line_ar: string } | null;
       cards.set(toId, [
         ...(cards.get(toId) ?? []),
-        { decisionId: dec.id as string, taskId: t.id, doer: t.owner_id, level, en: title, ar: titleAr, lineEn: `"${t.title}" · ${enWorkDays(days)} late`, lineAr: `«${t.title}» · متأخرة ${arWorkDays(days)}`, bodyEn: `${lineEn} ${rec}.`.trim(), bodyAr: `${lineAr} ${recAr}.`.trim() },
+        {
+          decisionId: dec.id as string,
+          taskId: t.id,
+          doer: t.owner_id,
+          level,
+          en: title,
+          ar: titleAr,
+          // the proof Muntej found rides on the card (late_card_close_cancel): the alert says so too (owner, 10 Dec 2026)
+          lineEn: `"${t.title}" · ${enWorkDays(days)} late${ev ? ' · looks done ✓' : ''}`,
+          lineAr: `«${t.title}» · متأخرة ${arWorkDays(days)}${ev ? ' · يبان إنها خلصت ✓' : ''}`,
+          bodyEn: ev ? `It's ${enWorkDays(days)} late, but it looks done: ${ev.line_en}. Close it?` : `${lineEn} ${rec}.`.trim(),
+          bodyAr: ev ? `متأخرة ${arWorkDays(days)}، بس يبان إنها خلصت: ${ev.line_ar}. نقفّلها؟` : `${lineAr} ${recAr}.`.trim(),
+        },
       ]);
       await admin.from('activity_log').insert({
         actor_type: 'muntej',

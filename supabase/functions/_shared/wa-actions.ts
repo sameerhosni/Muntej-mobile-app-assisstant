@@ -28,6 +28,8 @@ export type WaCard = {
   /** a late-task card: its decision, its task's name and one line about it (a row of the WhatsApp list) */
   decisionId?: string;
   taskTitle?: string | null;
+  /** a late-task card's answers that didn't fit in WhatsApp's 3 buttons: the «المزيد…» list (owner, 10 Dec 2026) */
+  more?: WaButton[];
 };
 
 /** "اليوم 4:02م" / "أمس" / "الأحد 8 نوفمبر": short, Riyadh time (owner, 10 Nov: the full date on every line was noise) */
@@ -697,11 +699,15 @@ export function escalationCard(d: EscDecision, sug: { full_name: string; full_na
   const rec = ((ar && d.recommendation_ar) || d.recommendation) as string | null;
   const sugName = sug ? ((ar && sug.full_name_ar) || sug.full_name).split(' ')[0] : null;
   const move = sugName && d.task_id ? [{ id: `es:mv:${d.id}`, title: ar ? fit(`🔁 انقلها لـ${sugName}`, `🔁 لـ${sugName}`) : fit(`🔁 Move to ${sugName}`, `🔁 To ${sugName}`) }] : [];
-  const buttons: WaButton[] =
+  // the proof Muntej found (owner, 10 Dec 2026): the close leads; without it, «✓ خلصت» and «✕ ألغها» wait in «المزيد…»
+  const ev = det.evidence && typeof det.evidence === 'object' ? (det.evidence as Record<string, unknown>) : null;
+  const evQuote = ev && typeof ev.quote === 'string' ? ev.quote : '';
+  const close = { id: `es:cl:${d.id}`, title: ar ? (evQuote ? '✓ خلصت، قفّلها' : '✓ خلصت') : evQuote ? '✓ Done, close it' : '✓ It’s done' };
+  const cancel = level === 1 && d.task_id ? [{ id: `es:cn:${d.id}`, title: ar ? '✕ ألغ المهمة' : '✕ Cancel the task' }] : [];
+  const own: WaButton[] =
     level === 1
       ? [
           { id: `es:mt:${d.id}`, title: ar ? '⏳ أعطه يومين زيادة' : '⏳ Give 2 more days' },
-          ...move,
           { id: `es:up:${d.id}`, title:
               esc.next_ar && ar
                 ? fit(...(esc.next_role === 'manager' ? [`⬆️ بلّغ مديره ${esc.next_ar}`] : []), `⬆️ بلّغ ${esc.next_ar}`)
@@ -711,11 +717,26 @@ export function escalationCard(d: EscDecision, sug: { full_name: string; full_na
                     ? '⬆️ بلّغ اللي فوقه'
                     : '⬆️ Tell the one above',
           },
+          ...move,
         ]
       : [{ id: `es:me:${d.id}`, title: ar ? '✋ أتابعها بنفسي' : "✋ I'll follow it up" }, { id: `es:ak:${d.id}`, title: ar ? '💬 اسأله وين وصلت' : '💬 Ask where it is' }, ...move];
-  // (R123: never two buttons with one id)
-  const unique = buttons.filter((b, i, all) => all.findIndex((x) => x.id === b.id) === i);
+  const all = (evQuote ? [close, ...own, ...cancel] : [...own, close, ...cancel]).filter((b, i, xs) => xs.findIndex((x) => x.id === b.id) === i);
+  // WhatsApp allows 3 buttons: 2 and «المزيد…» when there are more (R123: never two buttons with one id)
+  const unique = all.length <= 3 ? all : [...all.slice(0, 2), { id: `es:mo:${d.id}`, title: ar ? '📋 المزيد…' : '📋 More…' }];
+  const more = all.length <= 3 ? [] : all.slice(2);
   const days = Number(det.overdue ?? 0);
+  const evWho = ev && typeof ev.said_by === 'string' && ev.said_by.trim() ? ev.said_by.trim() : '';
+  const evWhere = ev ? String((ar ? ev.where_ar : ev.where_en) ?? '') : '';
+  const evDay = ev ? String((ar ? ev.day_ar : ev.day_en) ?? '') : '';
+  const evLines = evQuote
+    ? [
+        ar ? '✅ *يبان إنها خلصت · ننصح تقفّلها*' : '✅ *Looks done · we suggest closing it*',
+        (evWho
+          ? ar ? `ردّ ${evWho} في ${evWhere}: «${evQuote}»` : `${evWho} replied in ${evWhere}: “${evQuote}”`
+          : ar ? `الرد في ${evWhere}: «${evQuote}»` : `The reply in ${evWhere}: “${evQuote}”`) + (evDay ? ` (${evDay})` : ''),
+        ...(typeof ev?.link === 'string' && ev.link ? [String(ev.link)] : []),
+      ]
+    : [];
   return {
     kind: 'decision',
     taskId: d.task_id,
@@ -729,11 +750,12 @@ export function escalationCard(d: EscDecision, sug: { full_name: string; full_na
         `${level === 1 ? '⏰ ' : ''}*${(ar && d.title_ar) || d.title}*`,
         // what the reminders did, in the reader's language (built from the data by the runner, R160)
         ...(ar ? (typeof det.reason_ar === 'string' && det.reason_ar ? [det.reason_ar] : []) : d.recommendation_reason ? [d.recommendation_reason] : []),
-        // (the line says itself what it is: «اقتراحي: …» for the giver, «تقدر …» above)
-        ...(rec ? [`💡 ${rec}`] : []),
+        // (the line says itself what it is: «اقتراحي: …» for the giver, «تقدر …» above); the proof replaces it
+        ...(evLines.length ? ['', ...evLines] : rec ? [`💡 ${rec}`] : []),
       ].join('\n'),
     ),
     buttons: unique,
+    more,
   };
 }
 

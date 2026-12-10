@@ -1855,10 +1855,31 @@ async function handle(m: WaMessage, dry = false) {
    *  answer_escalation the app calls, which re-reads the card and the task first (R133); the reply says what the server
    *  really did (R1) */
   async function answerEscalation(code: string, decisionId: string) {
-    const CHOICE: Record<string, string> = { mt: 'more_time', mv: 'move', up: 'escalate', me: 'mine', ak: 'ask' };
+    const CHOICE: Record<string, string> = { mt: 'more_time', mv: 'move', up: 'escalate', me: 'mine', ak: 'ask', cl: 'close', cy: 'cancel' };
+    const seats = (people ?? [me]).map((p) => p.id);
+    // «📋 المزيد…»: the card's other answers as one list (WhatsApp allows 3 buttons — owner, 10 Dec 2026)
+    if (code === 'mo') {
+      const [c] = await escalationCardsFor(admin, [decisionId], seats, ar);
+      if (!c) return void (await say(ar ? 'هالمهمة المتأخرة انجاوبت أو خلصت ✓' : 'That late task is already answered or done ✓'));
+      const rows = (c.more ?? []).map((b) => ({ id: b.id, title: b.title.slice(0, 24) }));
+      if (!rows.length) return void (await waButtons(from, c.body, c.buttons));
+      return void (await waList(from, rtl(ar ? `وش تبي في ${c.taskTitle ? `«${c.taskTitle}»` : 'هالمهمة'}؟` : `What should I do with ${c.taskTitle ? `"${c.taskTitle}"` : 'this task'}?`), ar ? '📋 الخيارات' : '📋 Options', rows));
+    }
+    // «✕ ألغ المهمة» asks first (as the app does): [إيه، ألغها] [لا، خلّها]
+    if (code === 'cn' || code === 'ck') {
+      const { data: d0 } = await admin.from('decisions').select('id, manager_id, status, task:tasks(title, translations)').eq('id', decisionId).maybeSingle();
+      if (!d0 || !seats.includes(d0.manager_id as string)) return void (await say(ar ? 'ما لقيت هالبطاقة عندك 🤔' : 'I couldn’t find that card for you 🤔'));
+      const tk0 = (d0 as { task?: unknown }).task;
+      const q0 = tk0 ? (ar ? `«${titleIn(tk0 as never, 'ar')}»` : `"${titleIn(tk0 as never, 'en')}"`) : ar ? 'هالمهمة' : 'this task';
+      if (code === 'ck') return void (await say(ar ? `تمام 👍 ${q0} باقية.` : `OK 👍 ${q0} stays.`));
+      if (d0.status !== 'pending') return void (await say(ar ? `البطاقة عن ${q0} انجاوبت من قبل ✓` : `The card about ${q0} was already answered ✓`));
+      return void (await waButtons(from, rtl(ar ? `تلغي ${q0}؟ تطلع من القوائم وتوقف متابعتها.` : `Cancel ${q0}? It leaves the lists and the follow-ups stop.`), [
+        { id: `es:cy:${decisionId}`, title: ar ? '✕ إيه، ألغها' : '✕ Yes, cancel it' },
+        { id: `es:ck:${decisionId}`, title: ar ? 'لا، خلّها' : 'No, keep it' },
+      ]));
+    }
     const choice = CHOICE[code];
     if (!choice) return void (await say(ar ? 'ما فهمت هالزر 🤔' : 'I didn’t get that button 🤔'));
-    const seats = (people ?? [me]).map((p) => p.id);
     const { data: d } = await admin.from('decisions').select('id, manager_id, task:tasks(title, translations)').eq('id', decisionId).maybeSingle();
     if (!d || !seats.includes(d.manager_id as string)) return void (await say(ar ? 'ما لقيت هالبطاقة عندك 🤔' : 'I couldn’t find that card for you 🤔'));
     // every reply names the task (owner, 5 Dec 2026: clear for anyone reading)
@@ -1869,7 +1890,27 @@ async function handle(m: WaMessage, dry = false) {
       console.error('whatsapp escalation', error.message);
       return void (await say(ar ? 'ما قدرت أحفظها الحين 😕 جرّب من منتج ← يحتاجك' : 'I couldn’t save it right now 😕 Try in Muntej → Needs you'));
     }
-    const r = (data ?? {}) as { result?: string; due_at?: string; to?: string | null; at?: string; alert_id?: string | null };
+    const r = (data ?? {}) as { result?: string; due_at?: string; to?: string | null; at?: string; alert_id?: string | null; log_id?: string | null; told?: boolean };
+    // «✓ خلصت، قفّلها» / «✕ إيه، ألغها»: the result names the task and who was told (only when really told, R1), then
+    // «↩️ تراجع» / «↩️ رجّعها» as THIS seat (R160, R162)
+    if (r.result === 'closed_now' || r.result === 'review' || r.result === 'cancelled') {
+      const { data: dd } = await admin.from('decisions').select('task_id, details').eq('id', decisionId).maybeSingle();
+      const ownerId = String(((dd?.details as Record<string, unknown> | null)?.escalation as Record<string, unknown> | undefined)?.owner_id ?? '');
+      const { data: op } = ownerId ? await admin.from('profiles').select('full_name, full_name_ar').eq('id', ownerId).maybeSingle() : { data: null };
+      const doer = op ? (((ar && op.full_name_ar) || op.full_name) as string).split(' ')[0] : '';
+      const title = tk ? titleIn(tk as never, ar ? 'ar' : 'en') : '';
+      const line =
+        r.result === 'cancelled'
+          ? ar ? `تم ✕ ألغيت ${q} ووقفت متابعتها${doer ? `، وبلّغت ${doer}` : ''}.` : `Done ✕ ${q} is cancelled and its follow-ups stopped${doer ? `; ${doer} is told` : ''}.`
+          : r.result === 'review'
+            ? ar ? `تم ✓ ${q} راحت للمراجعة والإثبات مرفق معها.` : `Done ✓ ${q} went for review with the proof attached.`
+            : ar ? `تم ✓ قفّلت ${q}${r.told && doer ? ` وبلّغت ${doer}` : ''}.` : `Done ✓ ${q} is closed${r.told && doer ? ` and ${doer} is told` : ''}.`;
+      const back =
+        r.result === 'cancelled'
+          ? dd?.task_id ? { id: `c:${await pend(admin, me.id, { brief_restore: dd.task_id })}`, title: ar ? '↩️ رجّعها' : '↩️ Bring it back' } : null
+          : r.log_id ? { id: `c:${await pend(admin, me.id, { undo_close: r.log_id, title })}`, title: ar ? '↩️ تراجع' : '↩️ Undo' } : null;
+      return void (back ? await waButtons(from, rtl(line), [back]) : await say(line));
+    }
     // «💬 اسأله عني»: the question goes out now, and the reply says what really reached them (R1, R171)
     if (r.result === 'asked') {
       if (r.alert_id) await deliverPending(admin, { only: [r.alert_id] }).catch((e) => console.error('ask delivery', String(e)));

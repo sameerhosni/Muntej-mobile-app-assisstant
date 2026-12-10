@@ -17,8 +17,15 @@ export function escalationOf(d: { details?: unknown } | null | undefined): Escal
   return e && typeof e === 'object' && [1, 2, 3].includes(Number(e.level)) ? { ...e, level: Number(e.level) as 1 | 2 | 3 } : null;
 }
 
-export type EscalationChoice = 'more_time' | 'move' | 'escalate' | 'mine' | 'ask';
-export type EscalationResult = { result: string; due_at?: string; to?: string | null; at?: string; alert_id?: string | null };
+export type EscalationChoice = 'more_time' | 'move' | 'escalate' | 'mine' | 'ask' | 'close' | 'cancel';
+export type EscalationResult = { result: string; due_at?: string; to?: string | null; at?: string; alert_id?: string | null; log_id?: string | null; told?: boolean };
+
+/** the proof Muntej found that the task is done (the open note, on the card itself — owner, 10 Dec 2026) */
+export type CardEvidence = { id: string; source: string; quote: string; said_by: string | null; said_at: string | null; link: string | null; where_ar: string; where_en: string; day_ar: string; day_en: string };
+export function evidenceOf(d: { details?: unknown } | null | undefined): CardEvidence | null {
+  const e = (d?.details as { evidence?: CardEvidence } | null | undefined)?.evidence;
+  return e && typeof e === 'object' && typeof e.quote === 'string' && e.quote ? e : null;
+}
 
 export function useEscalationActions() {
   const qc = useQueryClient();
@@ -29,17 +36,30 @@ export function useEscalationActions() {
         const { data, error } = await untyped.rpc('answer_escalation', { p_decision: decisionId, p_choice: choice, p_owner: owner ?? null });
         if (error) throw new Error(error.message);
         const r = (data ?? { result: '' }) as EscalationResult;
-        if (['more_time', 'moved', 'escalate', 'mine', 'asked'].includes(r.result)) featureUsed('escalation');
+        if (['more_time', 'moved', 'escalate', 'mine', 'asked', 'closed_now', 'review', 'cancelled'].includes(r.result)) featureUsed('escalation');
         return r;
       } catch (e) {
         console.error('escalation answer failed:', e instanceof Error ? e.message : String(e));
         throw e;
       } finally {
         // the card shows what happened at once (R165); it leaves the lists a moment later, so the line can be read
+        // (a close or a cancel stays 8 s, long enough for its «تراجع» / «رجّعها», as the cancel line elsewhere)
         setTimeout(() => {
-          for (const key of ['decisions', 'needsYouItems', 'taskLadder']) void qc.invalidateQueries({ queryKey: [key] });
+          for (const key of ['decisions', 'needsYouItems', 'taskLadder', 'doneEvidence']) void qc.invalidateQueries({ queryKey: [key] });
           void invalidateTaskData(qc);
-        }, 3500);
+        }, choice === 'close' || choice === 'cancel' ? 8000 : 3500);
+      }
+    },
+    /** «تراجع» after the card's close (7 days, only while nobody acted since) or «رجّعها» after its cancel: the card comes back */
+    undo: async (what: { log?: string | null; cancelledTask?: string | null }) => {
+      try {
+        const { error } = what.log
+          ? await untyped.rpc('undo_task_changes', { p_log: what.log })
+          : await untyped.rpc('restore_task', { p_task: what.cancelledTask });
+        if (error) throw new Error(error.message);
+      } finally {
+        for (const key of ['decisions', 'needsYouItems', 'taskLadder', 'doneEvidence']) void qc.invalidateQueries({ queryKey: [key] });
+        void invalidateTaskData(qc);
       }
     },
     /** «🔕 ذكّرني بعدين»: 2 hours or the next working morning 8:00 */
