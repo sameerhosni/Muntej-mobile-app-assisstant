@@ -149,6 +149,17 @@ export async function saveEscalationSettings(s: { l2: number; l3: number; max: n
   return data as EscalationSettings;
 }
 
+/** the late card's proof and «✓ خلصت، قفّلها» / «✕ ألغ المهمة» (testers first until the live release, R69) */
+export function useLateCardCloseOn() {
+  return (
+    useQuery({
+      queryKey: ['featureOn', 'late_card_close'],
+      queryFn: async () => (await untyped.rpc('feature_on', { p_key: 'late_card_close' })).data === true,
+      staleTime: 5 * 60_000,
+    }).data === true
+  );
+}
+
 /** is the escalation feature on for me (testers first) */
 export function useEscalationOn() {
   return (

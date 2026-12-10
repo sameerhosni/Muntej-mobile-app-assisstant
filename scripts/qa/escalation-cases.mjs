@@ -518,6 +518,10 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
       expect(l2 && l2.details?.evidence?.quote === 'سلمتها للعميل الظهر', `no Level 2 card with the proof: ${JSON.stringify(cards.map((c) => ({ m: c.manager_id, l: c.details?.escalation?.level, ev: !!c.details?.evidence })))}`);
       const [al] = await sql(`select body_ar, title_ar from public.alerts where profile_id = '${l2.manager_id}' and kind = 'escalation' and dedupe_key like 'escd:%${l2.id}%'`);
       expect(/يبان إنها خلصت/.test(`${al?.body_ar ?? ''} ${al?.title_ar ?? ''}`) && /نقفّلها|يبان/.test(al?.body_ar ?? ''), `the late alert: ${JSON.stringify(al)}`);
+      // testers first (features.late_card_close): the Level 2 holder tests it for this check
+      const [{ tester: wasTester }] = await sql(`select tester from public.profiles where id = '${l2.manager_id}'`);
+      await setTester(l2.manager_id, true);
+      try {
       const holder = await jwtFor(l2.manager_id, QA_ACCOUNT);
       let refused = false;
       try {
@@ -530,14 +534,23 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
       // the report's late line reads the same words (open_evidence_for: evidence_where / evidence_day)
       const [w] = await sql(`select where_ar from public.open_evidence_for(array['${t.id}']::uuid[])`);
       expect(w?.where_ar === 'الإيميل', `the report's words: ${JSON.stringify(w)}`);
-      const pre = await fn('daily-summary', { test: true, kind: 'daily', dry: true }, await jwtFor(QA_BOSS, QA_ACCOUNT));
-      const text = String(pre?.preview ?? '');
-      if (text.includes(t.title)) expect(new RegExp(`${t.title}[^\\n]*يبان إنها خلصت`).test(text), `the report's late line: ${text.slice(text.indexOf(t.title) - 5, text.indexOf(t.title) + 160)}`);
       const r = await rpc('answer_escalation', { p_decision: l2.id, p_choice: 'close' }, holder);
       expect(r?.result === 'closed_now', `Level 2 close: ${JSON.stringify(r)}`);
       const [{ status: st1 }] = await sql(`select status from public.tasks where id = '${t.id}'`);
       expect(st1 === 'done', `task ${st1}`);
-      return `${al.body_ar.slice(0, 80)} · closed by Level 2`;
+      // the morning report: a late task older than every other late one in the company (the report shows the oldest
+      // first), with an open note → its line says «يبان إنها خلصت»
+      const [{ oldest }] = await sql(`select coalesce(min(due_at), now()) - interval '1 day' oldest from public.tasks t join public.profiles p on p.id = t.owner_id where p.account_id = '${QA_ACCOUNT}' and t.status in ('assigned','in_progress','blocked','returned') and t.due_at < now()`);
+      const old = await task('QA تقرير يبان خلصت', KHALID, QA_BOSS, new Date(oldest).toISOString());
+      await sql(`select public.raise_done_evidence('${old.id}', '${KHALID}', 'gmail', 'رفعتها أمس', 'Khalid', now() - interval '1 hour', null, 'qa:rep:${old.id}')`);
+      const pre = await fn('daily-summary', { test: true, kind: 'daily', dry: true }, await jwtFor(QA_BOSS, QA_ACCOUNT));
+      const text = String(pre?.preview ?? '');
+      const at0 = text.indexOf(old.title);
+      expect(at0 >= 0 && /يبان إنها خلصت/.test(text.slice(at0, at0 + 200).split('\n')[0]), `the report's late line: ${at0 >= 0 ? text.slice(at0, at0 + 200) : text.slice(0, 300)}`);
+      return `${al.body_ar.slice(0, 80)} · closed by Level 2 · ${text.slice(at0, at0 + 90)}`;
+      } finally {
+        await setTester(l2.manager_id, !!wasTester);
+      }
     });
 
     await check('escalation', 'WhatsApp late card: with proof «✓ خلصت، قفّلها» leads, «📋 المزيد…» holds the rest, and «✕ ألغ المهمة» asks first, cancels and «رجّعها» brings it back', async () => {

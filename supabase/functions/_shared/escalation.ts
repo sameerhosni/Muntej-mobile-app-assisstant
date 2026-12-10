@@ -533,7 +533,9 @@ export async function runEscalation(admin: SupabaseClient, opts: { now?: number;
           bodyAr: isDoer ? `متأخرة ${arWorkDays(days)}. لو خلصت أو تحتاج وقت زيادة، قل لي.` : `متأخرة ${arWorkDays(days)}، و${nameAr} يقدر الحين يقرر وش يسوي فيها.`,
         });
       }
-      const ev = ((dec as { details?: { evidence?: { line_en?: string; line_ar?: string } } | null }).details?.evidence ?? null) as { line_en: string; line_ar: string } | null;
+      const evRaw = ((dec as { details?: { evidence?: { line_en?: string; line_ar?: string } } | null }).details?.evidence ?? null) as { line_en: string; line_ar: string } | null;
+      // testers first until `ship --live` (features.late_card_close, R69)
+      const ev = evRaw && (await admin.rpc('feature_on_for', { p_key: 'late_card_close', p_profile: toId })).data === true ? evRaw : null;
       cards.set(toId, [
         ...(cards.get(toId) ?? []),
         {

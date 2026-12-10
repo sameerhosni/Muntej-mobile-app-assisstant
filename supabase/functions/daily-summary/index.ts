@@ -236,6 +236,8 @@ type World = {
   toolsWaiting: Map<string, number>;
   /** late tasks Muntej found proof of being done (the open note: where and when — owner, 10 Dec 2026) */
   looksDone: Map<string, { where_en: string; where_ar: string; day_en: string; day_ar: string }>;
+  /** who the late card's proof is on for (features.late_card_close, as feature_on_for): null = everyone */
+  lateCardOn: Set<string> | null;
   /** what Saree3 did quietly in the last day (quiet Saree3: it shows here instead of as pushes) */
   quiet: { movedFor: Map<string, number>; nudgedFor: Map<string, number> };
   /** open tasks each person gave that their doer hasn't opened and can't be reached (no push, no WhatsApp) */
@@ -276,9 +278,11 @@ function managerReport(me: Person, w: World, now: Date, lang: Lang, kind: Kind, 
   const reviews = w.tasks.filter((x) => x.status === 'submitted' && (reviewTaskIds.has(x.id) || x.assigner_id === me.id) && x.owner_id !== me.id);
   const tools = w.toolsWaiting.get(me.id) ?? 0;
 
+  // «يبان إنها خلصت» on a late line: testers first until the live release (features.late_card_close, R69)
+  const lateOn = w.lateCardOn === null || w.lateCardOn.has(me.id);
   const risks = [
     ...late.map((x) => {
-      const ld = w.looksDone.get(x.id);
+      const ld = lateOn ? w.looksDone.get(x.id) : undefined;
       const ar = lang === 'ar';
       return ld
         ? say(lang, 'lateDone', { title: titleIn(x, lang), name: name(x.owner_id), when: when(x.due_at!, lang), where: ar ? ld.where_ar : ld.where_en, day: ar ? ld.day_ar : ld.day_en }).replace(/[,،] \)/, ')')
@@ -560,6 +564,20 @@ async function loadWorld(admin: SupabaseClient): Promise<World> {
       for (const r of (rows ?? []) as { task_id: string; where_en: string; where_ar: string; day_en: string; day_ar: string }[]) looksDone.set(r.task_id, r);
     }
   }
+  // testers first (features.late_card_close): a tester is the login, any of its seats with the flag (feature_on_for)
+  let lateCardOn: Set<string> | null = null;
+  {
+    const { data: fr } = await admin.from('features').select('testing').eq('key', 'late_card_close').maybeSingle();
+    if (fr?.testing) {
+      const { data: tp } = await admin.from('profiles').select('id, user_id').eq('tester', true).neq('status', 'deleted');
+      const users = new Set(((tp ?? []) as { user_id: string | null }[]).map((p) => p.user_id).filter(Boolean));
+      lateCardOn = new Set(((tp ?? []) as { id: string }[]).map((p) => p.id));
+      if (users.size) {
+        const { data: seats } = await admin.from('profiles').select('id').in('user_id', [...users]);
+        for (const s of (seats ?? []) as { id: string }[]) lateCardOn.add(s.id);
+      }
+    }
+  }
   const notReached = await unreachedByGiver(admin, unseenRes).catch((e) => {
     // a failed read never claims a task "didn't reach" someone (reviewer, 30 Nov 2026): the line is left out
     console.error('notReached skipped', String(e));
@@ -578,6 +596,7 @@ async function loadWorld(admin: SupabaseClient): Promise<World> {
     reviews: revRes.data ?? [],
     toolsWaiting,
     looksDone,
+    lateCardOn,
     notReached,
     quiet: {
       movedFor: count(((movedRes.data ?? []) as { subject_id: string | null }[]).map((r) => r.subject_id)),

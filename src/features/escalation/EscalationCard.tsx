@@ -15,7 +15,7 @@ import { useScreenT } from '@/lib/i18n/register';
 import { formatDue } from '@/features/capture/format';
 import { TourTarget } from '@/features/walkthrough/TourTarget';
 import { NS } from './strings';
-import { escalationOf, evidenceOf, useEscalationActions, type EscalationCardRow, type EscalationChoice, type EscalationResult } from './api';
+import { escalationOf, evidenceOf, useEscalationActions, useLateCardCloseOn, type EscalationCardRow, type EscalationChoice, type EscalationResult } from './api';
 
 type Person = { id: string; full_name: string; full_name_ar: string | null };
 
@@ -96,9 +96,11 @@ export function EscalationCard({ card, team, bare = false }: { card: EscalationC
   const [asking, setAsking] = useState(false);
   // what «تراجع» / «رجّعها» brings back
   const [undoable, setUndoable] = useState<{ log?: string | null; cancelledTask?: string | null } | null>(null);
+  const lateOn = useLateCardCloseOn();
   const esc = escalationOf(card);
   if (!esc) return null;
-  const ev = evidenceOf(card);
+  // (off: the card as before — no proof, no close, no cancel)
+  const ev = lateOn ? evidenceOf(card) : null;
   const det = (card.details ?? {}) as Record<string, unknown>;
   const name = (p: Person | undefined) => (p ? ((ar && p.full_name_ar) || p.full_name).split(' ')[0] : '');
   const sug = typeof det.suggested_owner_id === 'string' ? team.find((p) => p.id === det.suggested_owner_id) : undefined;
@@ -188,7 +190,7 @@ export function EscalationCard({ card, team, bare = false }: { card: EscalationC
           { key: 'escalate', label: next ? t(esc.next_role === 'manager' ? 'tellNextManager' : 'tellNext', { name: next }) : t('escalateNow') },
         ]
       : [{ key: 'mine', label: t('mine') }, { key: 'ask', label: doerName ? t('askName', { name: doerName }) : t('ask') }, ...(sug ? [{ key: 'move' as const, label: t('moveTo', { name: name(sug) }) }] : [])];
-  const canCancel = esc.level === 1 && !!card.task_id;
+  const canCancel = lateOn && esc.level === 1 && !!card.task_id;
   const who = ev?.said_by?.trim();
   const where = ev ? (ar ? ev.where_ar : ev.where_en) : '';
   const day = ev ? (ar ? ev.day_ar : ev.day_en) : '';
@@ -253,7 +255,7 @@ export function EscalationCard({ card, team, bare = false }: { card: EscalationC
               <Btn key={b.key} label={b.label} primary={!ev && i === 0} grow busy={busy === b.key} disabled={!!busy && busy !== b.key} onPress={() => void tap(b.key)} />
             ))}
           </View>
-          {(!ev || canCancel) && (
+          {lateOn && (!ev || canCancel) && (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.lg }}>
               {!ev && <Quiet label={t('doneShort')} disabled={!!busy} onPress={() => void tap('close')} />}
               {canCancel && <Quiet label={t('cancelIt')} danger disabled={!!busy} onPress={() => setAsking(true)} />}

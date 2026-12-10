@@ -169,12 +169,16 @@ export async function needsYouCards(admin: SupabaseClient, meId: string, ar: boo
   const mayGive = (decisions ?? []).some((d) => (d as { type?: string }).type === 'task_request')
     ? new Set((((await admin.rpc('assignable_for', { p_actor: meId })).data ?? []) as unknown[]).map((x) => (typeof x === 'string' ? x : (x as Record<string, string>).assignable_for)))
     : new Set<string>();
+  // the late card's proof and close / cancel: testers first until `ship --live` (features.late_card_close, R69)
+  const lateOn = (decisions ?? []).some((d) => !!(d.details as Record<string, unknown> | null)?.escalation)
+    ? (await admin.rpc('feature_on_for', { p_key: 'late_card_close', p_profile: meId })).data === true
+    : false;
   for (const d of decisions ?? []) {
     const det = (d.details ?? {}) as Record<string, unknown>;
     const sug = typeof det.suggested_owner_id === 'string' ? person.get(det.suggested_owner_id) : undefined;
     // a late-task card (escalation matrix, backlog 3.00b): its own buttons, the same as the app's
     if (det.escalation) {
-      cards.push(escalationCard(d as unknown as EscDecision, sug, ar));
+      cards.push(escalationCard(d as unknown as EscDecision, sug, ar, lateOn));
       continue;
     }
     // «🙋 طلب من أروى: تاخذ «X»» (owner, 8 Dec 2026): its own three buttons, never a generic yes / no (R200), each its own id
@@ -696,7 +700,7 @@ type EscDecision = {
 
 /** one late-task card: Level 1 (the giver) ⏳ أعطه يومين زيادة · 🔁 انقلها لـ<name> · ⬆️ بلّغ <name>; Level 2 / 3
  *  ✋ أتابعها بنفسي · 💬 اسأله وين وصلت · 🔁 انقلها لـ<name>. Each button its own id (R123); a tap re-reads the card and the task (R133) */
-export function escalationCard(d: EscDecision, sug: { full_name: string; full_name_ar: string | null } | undefined, ar: boolean): WaCard {
+export function escalationCard(d: EscDecision, sug: { full_name: string; full_name_ar: string | null } | undefined, ar: boolean, lateOn = false): WaCard {
   const det = (d.details ?? {}) as Record<string, unknown>;
   const esc = (det.escalation ?? {}) as { level?: number; next_ar?: string | null; next_en?: string | null; next_role?: string | null };
   const level = Number(esc.level ?? 1);
@@ -704,10 +708,11 @@ export function escalationCard(d: EscDecision, sug: { full_name: string; full_na
   const sugName = sug ? ((ar && sug.full_name_ar) || sug.full_name).split(' ')[0] : null;
   const move = sugName && d.task_id ? [{ id: `es:mv:${d.id}`, title: ar ? fit(`🔁 انقلها لـ${sugName}`, `🔁 لـ${sugName}`) : fit(`🔁 Move to ${sugName}`, `🔁 To ${sugName}`) }] : [];
   // the proof Muntej found (owner, 10 Dec 2026): the close leads; without it, «✓ خلصت» and «✕ ألغها» wait in «المزيد…»
-  const ev = det.evidence && typeof det.evidence === 'object' ? (det.evidence as Record<string, unknown>) : null;
+  // (off: the card as it was before — no proof, no close, no cancel)
+  const ev = lateOn && det.evidence && typeof det.evidence === 'object' ? (det.evidence as Record<string, unknown>) : null;
   const evQuote = ev && typeof ev.quote === 'string' ? ev.quote : '';
   const close = { id: `es:cl:${d.id}`, title: ar ? (evQuote ? '✓ خلصت، قفّلها' : '✓ خلصت') : evQuote ? '✓ Done, close it' : '✓ It’s done' };
-  const cancel = level === 1 && d.task_id ? [{ id: `es:cn:${d.id}`, title: ar ? '✕ ألغ المهمة' : '✕ Cancel the task' }] : [];
+  const cancel = lateOn && level === 1 && d.task_id ? [{ id: `es:cn:${d.id}`, title: ar ? '✕ ألغ المهمة' : '✕ Cancel the task' }] : [];
   const own: WaButton[] =
     level === 1
       ? [
@@ -724,7 +729,7 @@ export function escalationCard(d: EscDecision, sug: { full_name: string; full_na
           ...move,
         ]
       : [{ id: `es:me:${d.id}`, title: ar ? '✋ أتابعها بنفسي' : "✋ I'll follow it up" }, { id: `es:ak:${d.id}`, title: ar ? '💬 اسأله وين وصلت' : '💬 Ask where it is' }, ...move];
-  const all = (evQuote ? [close, ...own, ...cancel] : [...own, close, ...cancel]).filter((b, i, xs) => xs.findIndex((x) => x.id === b.id) === i);
+  const all = (!lateOn ? own : evQuote ? [close, ...own, ...cancel] : [...own, close, ...cancel]).filter((b, i, xs) => xs.findIndex((x) => x.id === b.id) === i);
   // WhatsApp allows 3 buttons: 2 and «المزيد…» when there are more (R123: never two buttons with one id)
   const unique = all.length <= 3 ? all : [...all.slice(0, 2), { id: `es:mo:${d.id}`, title: ar ? '📋 المزيد…' : '📋 More…' }];
   const more = all.length <= 3 ? [] : all.slice(2);
@@ -768,7 +773,7 @@ export async function escalationCardsFor(admin: SupabaseClient, ids: string[], s
   if (!ids.length) return [];
   const { data } = await admin
     .from('decisions')
-    .select('id, task_id, title, title_ar, recommendation, recommendation_ar, recommendation_reason, details, task:tasks(title, translations)')
+    .select('id, manager_id, task_id, title, title_ar, recommendation, recommendation_ar, recommendation_reason, details, task:tasks(title, translations)')
     .in('id', ids)
     .in('manager_id', seats)
     .eq('status', 'pending');
@@ -776,10 +781,14 @@ export async function escalationCardsFor(admin: SupabaseClient, ids: string[], s
   const sugIds = [...new Set(rows.map((d) => (d.details as Record<string, unknown> | null)?.suggested_owner_id).filter((x): x is string => typeof x === 'string'))];
   const { data: ppl } = sugIds.length ? await admin.from('profiles').select('id, full_name, full_name_ar').in('id', sugIds) : { data: [] };
   const person = new Map(((ppl ?? []) as P[]).map((p) => [p.id, p]));
+  // testers first (features.late_card_close): asked once per seat holding one of these cards
+  const holders = [...new Set(rows.map((d) => (d as unknown as { manager_id?: string }).manager_id).filter((x): x is string => !!x))];
+  const on = new Map<string, boolean>();
+  for (const h of holders) on.set(h, (await admin.rpc('feature_on_for', { p_key: 'late_card_close', p_profile: h })).data === true);
   return ids
     .map((id) => rows.find((d) => d.id === id))
     .filter((d): d is EscDecision => !!d)
-    .map((d) => escalationCard(d, person.get(String((d.details as Record<string, unknown> | null)?.suggested_owner_id ?? '')), ar));
+    .map((d) => escalationCard(d, person.get(String((d.details as Record<string, unknown> | null)?.suggested_owner_id ?? '')), ar, on.get(String((d as unknown as { manager_id?: string }).manager_id)) === true));
 }
 /** a grouped late-task message as WhatsApp's list: 9 rows (one per card, its own id — R123, its task's name whole — R134),
  *  then «📋 شوف الباقي (N)» that opens the rest of THIS list from its saved ids (R121, R122); at most 10 rows */
