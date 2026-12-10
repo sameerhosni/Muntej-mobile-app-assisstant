@@ -1,7 +1,6 @@
 {
-  "message": "Late reminders: never the same one twice, at most 2 in all (the due-time one counts); WhatsApp failure reason kept on each reminder",
-  "group": null,
-  "at": "2026-12-09T12:58:13.155Z",
-  "commit": "0446a3d7e0121e517249404e5de6d41649462842",
-  "live_at": "2026-12-09T15:05:39.666Z"
+  "message": "Late card: proof it looks done with the exact words, «✓ خلصت، قفّلها» and «✕ ألغ المهمة» on the same card, with undo",
+  "group": "7955f7d9-b021-4696-8834-32d9e625aa2c",
+  "at": "2026-12-10T08:31:14.903Z",
+  "commit": "38b7d6f2eff42a952e68dfd08dacced1e16e642c"
 }
