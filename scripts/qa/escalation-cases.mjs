@@ -508,6 +508,11 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
     // request item 8: above the giver the card shows the proof and «قفّلها» only; the late alert and the report say it
     await check('escalation', 'Level 2 card: the proof shows, the alert says «يبان إنها خلصت», «قفّلها» works there and cancel is refused', async () => {
       const at = judgeAt();
+      // testers first (features.late_card_close): Khalid's manager Noura (who gets Level 2) tests it for this check, from
+      // before the ladder climbs, so her alert is written with the proof
+      const [{ tester: wasTester }] = await sql(`select tester from public.profiles where id = '${NOURA}'`);
+      await setTester(NOURA, true);
+      try {
       const t = await task('QA متأخرة مستوى ثاني', KHALID, QA_BOSS, dueBefore(at, 3));
       await sql(`insert into public.autopilot_marks (key, task_id, profile_id) values ('chase:${t.id}:${t.due_at}:1', '${t.id}', '${KHALID}')`);
       // found before the ladder climbs: the cards are born with it, and their alerts say so
@@ -518,10 +523,6 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
       expect(l2 && l2.details?.evidence?.quote === 'سلمتها للعميل الظهر', `no Level 2 card with the proof: ${JSON.stringify(cards.map((c) => ({ m: c.manager_id, l: c.details?.escalation?.level, ev: !!c.details?.evidence })))}`);
       const [al] = await sql(`select body_ar, title_ar from public.alerts where profile_id = '${l2.manager_id}' and kind = 'escalation' and dedupe_key like 'escd:%${l2.id}%'`);
       expect(/يبان إنها خلصت/.test(`${al?.body_ar ?? ''} ${al?.title_ar ?? ''}`) && /نقفّلها|يبان/.test(al?.body_ar ?? ''), `the late alert: ${JSON.stringify(al)}`);
-      // testers first (features.late_card_close): the Level 2 holder tests it for this check
-      const [{ tester: wasTester }] = await sql(`select tester from public.profiles where id = '${l2.manager_id}'`);
-      await setTester(l2.manager_id, true);
-      try {
       const holder = await jwtFor(l2.manager_id, QA_ACCOUNT);
       let refused = false;
       try {
@@ -544,12 +545,12 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
       const old = await task('QA تقرير يبان خلصت', KHALID, QA_BOSS, new Date(oldest).toISOString());
       await sql(`select public.raise_done_evidence('${old.id}', '${KHALID}', 'gmail', 'رفعتها أمس', 'Khalid', now() - interval '1 hour', null, 'qa:rep:${old.id}')`);
       const pre = await fn('daily-summary', { test: true, kind: 'daily', dry: true }, await jwtFor(QA_BOSS, QA_ACCOUNT));
-      const text = String(pre?.preview ?? '');
+      const text = String(pre?.plain ?? '') // (the push / email text: WhatsApp's short one has no late lines);
       const at0 = text.indexOf(old.title);
       expect(at0 >= 0 && /يبان إنها خلصت/.test(text.slice(at0, at0 + 200).split('\n')[0]), `the report's late line: ${at0 >= 0 ? text.slice(at0, at0 + 200) : text.slice(0, 300)}`);
       return `${al.body_ar.slice(0, 80)} · closed by Level 2 · ${text.slice(at0, at0 + 90)}`;
       } finally {
-        await setTester(l2.manager_id, !!wasTester);
+        await setTester(NOURA, !!wasTester);
       }
     });
 

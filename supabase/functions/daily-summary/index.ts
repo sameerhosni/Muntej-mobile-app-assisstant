@@ -850,7 +850,7 @@ async function sendOne(
       undoable: false,
     });
   }
-  return { profile: me.id, kind, sent, tried: opts.test ? channels : undefined, preview: opts.test ? (opts.dry ? whatsappText(s, lang) : plainText(s, s.hello, lang)) : undefined };
+  return { profile: me.id, kind, sent, tried: opts.test ? channels : undefined, preview: opts.test ? (opts.dry ? whatsappText(s, lang) : plainText(s, s.hello, lang)) : undefined, plain: opts.test && opts.dry ? plainText(s, s.hello, lang) : undefined };
 }
 
 serve(async (req) => {
