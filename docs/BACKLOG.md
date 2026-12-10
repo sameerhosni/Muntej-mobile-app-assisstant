@@ -207,6 +207,7 @@ Build: `scripts/build-android.ps1` (needs an Expo token in the Terminal).
 
 (move finished items here with the date)
 
+- 2026-12-10 · In testing: Late card: the giver is told again when a close is undone (alert key fix)
 - 2026-12-10 · In testing: Late card: proof it looks done with the exact words, «✓ خلصت، قفّلها» and «✕ ألغ المهمة» on the same card, with undo (server: autopilot, daily-summary, intercom-webhook, muntej-chat, onboarding-nudges, send-followups, sync-sources, team-alerts, whatsapp · Muntej Test update 1.0.0)
 - 2026-12-09 · Live: Late reminders: never the same one twice, at most 2 in all (the due-time one counts); WhatsApp failure reason kept on each reminder
 - 2026-12-09 · In testing: Late reminders: never the same one twice, at most 2 in all (the due-time one counts); WhatsApp failure reason kept on each reminder (server: autopilot, connect, daily-summary, intercom-webhook, invite, muntej-chat, onboarding-nudges, phone-auth, send-followups, sync-sources, team-alerts, whatsapp)
