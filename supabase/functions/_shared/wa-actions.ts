@@ -271,7 +271,8 @@ export async function needsYouCards(admin: SupabaseClient, meId: string, ar: boo
   ]);
   const notes = [...(doing ?? []), ...(foundFor ?? [])];
   const noteTasks = [...new Set((notes as unknown as { task_id: string }[]).map((n) => n.task_id))];
-  const { data: carded } = noteTasks.length
+  // (only where the late card shows the proof: testers first, as needs_you_items — R209)
+  const { data: carded } = lateOn && noteTasks.length
     ? await admin.from('decisions').select('task_id').eq('manager_id', meId).eq('status', 'pending').not('details->escalation', 'is', null).in('task_id', noteTasks)
     : { data: [] };
   const seenNote = new Set<string>(((carded ?? []) as { task_id: string }[]).map((d) => d.task_id));

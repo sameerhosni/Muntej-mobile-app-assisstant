@@ -710,7 +710,9 @@ async function sendOne(
     const both = [...(doing ?? []), ...(foundFor ?? [])] as unknown as { task_id: string; task: { title: string; status: string } }[];
     // a task whose late card waits on me shows its proof on that card (one item per task, as needs_you_items)
     const noteTasks = [...new Set(both.map((n) => n.task_id))];
-    const { data: carded } = noteTasks.length
+    // (only where the late card shows the proof: testers first, as needs_you_items — R209)
+    const cardShowsIt = w.lateCardOn === null || w.lateCardOn.has(me.id);
+    const { data: carded } = cardShowsIt && noteTasks.length
       ? await admin.from('decisions').select('task_id').eq('manager_id', me.id).eq('status', 'pending').not('details->escalation', 'is', null).in('task_id', noteTasks)
       : { data: [] };
     const onCard = new Set(((carded ?? []) as { task_id: string }[]).map((d) => d.task_id));
