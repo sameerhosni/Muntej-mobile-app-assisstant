@@ -51,12 +51,14 @@ export function useEscalationActions() {
       }
     },
     /** «تراجع» after the card's close (7 days, only while nobody acted since) or «رجّعها» after its cancel: the card comes back */
-    undo: async (what: { log?: string | null; cancelledTask?: string | null }) => {
+    /** returns restore_task's status after «رجّعها» ('done' when it had finished meanwhile), else null */
+    undo: async (what: { log?: string | null; cancelledTask?: string | null }): Promise<string | null> => {
       try {
-        const { error } = what.log
+        const { data, error } = what.log
           ? await untyped.rpc('undo_task_changes', { p_log: what.log })
           : await untyped.rpc('restore_task', { p_task: what.cancelledTask });
         if (error) throw new Error(error.message);
+        return what.log ? null : ((data as string | null) ?? null);
       } finally {
         for (const key of ['decisions', 'needsYouItems', 'taskLadder', 'doneEvidence']) void qc.invalidateQueries({ queryKey: [key] });
         void invalidateTaskData(qc);

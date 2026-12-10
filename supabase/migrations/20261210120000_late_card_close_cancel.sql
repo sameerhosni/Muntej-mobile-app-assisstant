@@ -117,10 +117,12 @@ begin
     values (p_profile, 'changed_for_you', p_actor, t.id,
             left(case when by_giver then format('%s closed "%s"', coalesce(who, 'Someone'), t.title)
                       when can_close then format('"%s" is closed', t.title) else format('"%s" went for review', t.title) end, 200),
-            left(ev_en || '. Not right? Open it and undo.', 300),
+            -- only whoever closed it can undo it (undo_task_changes): the doer is pointed at them, never at a button
+            -- that would refuse him (R1)
+            left(ev_en || case when by_giver then format('. Not right? Tell %s.', coalesce(who, 'them')) else '. Not right? Open it and undo.' end, 300),
             left(case when by_giver then format('%s قفّل «%s»', coalesce(who_ar, who, 'أحد'), t.title)
                       when can_close then format('«%s» انقفلت', t.title) else format('«%s» راحت للمراجعة', t.title) end, 200),
-            left(ev_ar || '. مو صحيح؟ افتحها وتراجع.', 300),
+            left(ev_ar || case when by_giver then format('. مو صحيح؟ قل لـ%s.', coalesce(who_ar, who, 'اللي قفّلها')) else '. مو صحيح؟ افتحها وتراجع.' end, 300),
             'closed_by_reply:' || lid)
     on conflict (dedupe_key) do nothing;
   end if;
@@ -319,8 +321,10 @@ as $$
       join public.tasks t on t.id = e.task_id
      where e.state = 'open'
        and t.status in ('assigned', 'in_progress', 'blocked', 'returned')
-       and (t.owner_id = p_profile or e.profile_id = p_profile or t.assigner_id = p_profile)
-       -- one item per task: a late card of mine about it already carries the words (R106)
+       and (t.owner_id = p_profile or e.profile_id = p_profile)
+       -- one item per task: a late card of mine about it already carries the words (R106); every reader of this list
+       -- (the app's rows, WhatsApp's cards, the report) skips the same notes
+       -- (the giver of a note found elsewhere hears it as an alert and answers it on the task page or his late card)
        and not exists (select 1 from public.decisions d
                         where d.task_id = e.task_id and d.manager_id = p_profile and d.status = 'pending' and d.details ? 'escalation')
      order by e.task_id, e.created_at desc
@@ -437,8 +441,13 @@ begin
   -- the late cards this close settled wait again at the same level; the ladder goes on from where it was (owner,
   -- 10 Dec 2026), and nobody is told "done" twice
   perform set_config('muntej.escalation_ok', 'on', true);
+  -- (the note is 'undone' now: the card comes back without the proof, unless another note is open for the task)
   update public.decisions d
-     set status = 'pending', resolved_by = null, resolved_at = null, details = d.details - 'answer' - 'close_log'
+     set status = 'pending', resolved_by = null, resolved_at = null,
+         details = (d.details - 'answer' - 'close_log' - 'evidence')
+                   || coalesce((select jsonb_build_object('evidence', public.evidence_card_json(e))
+                                  from public.done_evidence e where e.task_id = t.id and e.state = 'open'
+                                 order by e.created_at desc limit 1), '{}'::jsonb)
     from public.tasks t
    where t.id = new.task_id and d.task_id = t.id and d.details ? 'escalation'
      and d.status in ('expired', 'finished')
@@ -461,3 +470,28 @@ begin
   return new;
 end;
 $$;
+
+-- ─── the report's late lines: the open note of these tasks, in evidence_where / evidence_day's own words (R75) ──
+create or replace function public.open_evidence_for(p_tasks uuid[])
+returns table (task_id uuid, where_en text, where_ar text, day_en text, day_ar text)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select distinct on (e.task_id) e.task_id,
+         public.evidence_where(e.source, false), public.evidence_where(e.source, true),
+         public.evidence_day(e.said_at, false), public.evidence_day(e.said_at, true)
+    from public.done_evidence e
+   where e.task_id = any (p_tasks) and e.state = 'open'
+   order by e.task_id, e.created_at desc;
+$$;
+revoke all on function public.open_evidence_for(uuid[]) from public, anon, authenticated;
+
+-- ─── Saree3 tells everyone (owner: all companies, not testers first — R69) ─────
+insert into public.features (key, audience, released_at, testing, title, title_ar, benefit, benefit_ar, sort) values
+  ('late_card_close', 'all', now(), false, 'Late but looks done? Close or cancel it from the late card',
+   'متأخرة بس يبان إنها خلصت؟ قفّلها أو ألغها من بطاقة التأخير',
+   'When a late task looks done in an email, chat or WhatsApp, its late card shows the exact words and «✓ Done, close it». The card also has «✕ Cancel the task», and both can be undone.',
+   'إذا مهمة متأخرة يبان من إيميل أو محادثة أو واتساب إنها خلصت، بطاقة التأخير توريك الكلام بنصّه وزر «✓ خلصت، قفّلها». وفي البطاقة «✕ ألغ المهمة»، وتقدر تتراجع عن الاثنين.', -40)
+on conflict (key) do nothing;

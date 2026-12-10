@@ -469,6 +469,15 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
       // one item per task in «يحتاجك» (the card), never the card and the note (R106)
       const items = await sql(`select kind from public.needs_you_items('${QA_BOSS}') where task_id = '${t.id}'`);
       expect(items.length === 1 && items[0].kind === 'request', `«يحتاجك»: ${JSON.stringify(items)}`);
+      // only the card's holder answers it (R25): the doer's own tap is refused and changes nothing
+      let refused = false;
+      try {
+        await rpc('answer_escalation', { p_decision: dec.id, p_choice: 'close' }, await jwtFor(KHALID, QA_ACCOUNT));
+      } catch {
+        refused = true;
+      }
+      const [{ status: st0 }] = await sql(`select status from public.tasks where id = '${t.id}'`);
+      expect(refused && st0 === 'in_progress', `the doer closed the giver's card: refused ${refused}, task ${st0}`);
       const r = await rpc('answer_escalation', { p_decision: dec.id, p_choice: 'close' }, boss);
       expect(r?.result === 'closed_now' && r?.told === true && r?.log_id, `result ${JSON.stringify(r)}`);
       const [{ status: st }] = await sql(`select status from public.tasks where id = '${t.id}'`);
@@ -476,7 +485,8 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
       const [{ state }] = await sql(`select state from public.done_evidence where id = '${noteId}'`);
       expect(state === 'closed', `note ${state}`);
       const [told] = await sql(`select title_ar, body_ar from public.alerts where task_id = '${t.id}' and profile_id = '${KHALID}' and dedupe_key = 'closed_by_reply:${r.log_id}'`);
-      expect(told && /قفّل/.test(told.title_ar) && /أرسلته لهم أمس العصر/.test(told.body_ar) && /تراجع/.test(told.body_ar), `the doer's line: ${JSON.stringify(told)}`);
+      // he can't undo someone else's close, so he is pointed at whoever closed it (R1)
+      expect(told && /قفّل/.test(told.title_ar) && /أرسلته لهم أمس العصر/.test(told.body_ar) && /قل لـ/.test(told.body_ar) && !/افتحها وتراجع/.test(told.body_ar), `the doer's line: ${JSON.stringify(told)}`);
       const [{ left: left1 }] = await sql(`select count(*)::int "left" from public.needs_you_items('${QA_BOSS}') where task_id = '${t.id}'`);
       expect(left1 === 0, 'still in «يحتاجك» after closing');
       // «تراجع»: open again, the card waits again at Level 1, the ladder was not restarted
@@ -488,7 +498,46 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
       expect(steps1 === 1, `${steps1} ladder steps after undo`);
       const [back] = await sql(`select title_ar from public.alerts where task_id = '${t.id}' and profile_id = '${KHALID}' and dedupe_key like 'closed_by_reply_undone:%'`);
       expect(/رجعت مفتوحة/.test(back?.title_ar ?? ''), 'the doer was not told it is open again');
+      // the note was undone: the card that came back no longer claims it looks done
+      const [{ ev: evBack }] = await sql(`select details ? 'evidence' ev from public.decisions where id = '${dec.id}'`);
+      const [{ state: st3 }] = await sql(`select state from public.done_evidence where id = '${noteId}'`);
+      expect(st3 === 'undone' && evBack === false, `after undo: note ${st3}, card still shows the proof: ${evBack}`);
       return `${told.title_ar} · undone`;
+    });
+
+    // request item 8: above the giver the card shows the proof and «قفّلها» only; the late alert and the report say it
+    await check('escalation', 'Level 2 card: the proof shows, the alert says «يبان إنها خلصت», «قفّلها» works there and cancel is refused', async () => {
+      const at = judgeAt();
+      const t = await task('QA متأخرة مستوى ثاني', KHALID, QA_BOSS, dueBefore(at, 3));
+      await sql(`insert into public.autopilot_marks (key, task_id, profile_id) values ('chase:${t.id}:${t.due_at}:1', '${t.id}', '${KHALID}')`);
+      // found before the ladder climbs: the cards are born with it, and their alerts say so
+      await sql(`select public.raise_done_evidence('${t.id}', '${KHALID}', 'gmail', 'سلمتها للعميل الظهر', 'Khalid', now() - interval '30 minutes', null, 'qa:l2:${t.id}')`);
+      await climb([t.id], at);
+      const cards = await cardsOf(t.id);
+      const l2 = cards.find((c) => Number(c.details?.escalation?.level) === 2);
+      expect(l2 && l2.details?.evidence?.quote === 'سلمتها للعميل الظهر', `no Level 2 card with the proof: ${JSON.stringify(cards.map((c) => ({ m: c.manager_id, l: c.details?.escalation?.level, ev: !!c.details?.evidence })))}`);
+      const [al] = await sql(`select body_ar, title_ar from public.alerts where profile_id = '${l2.manager_id}' and kind = 'escalation' and dedupe_key like 'escd:%${l2.id}%'`);
+      expect(/يبان إنها خلصت/.test(`${al?.body_ar ?? ''} ${al?.title_ar ?? ''}`) && /نقفّلها|يبان/.test(al?.body_ar ?? ''), `the late alert: ${JSON.stringify(al)}`);
+      const holder = await jwtFor(l2.manager_id, QA_ACCOUNT);
+      let refused = false;
+      try {
+        await rpc('answer_escalation', { p_decision: l2.id, p_choice: 'cancel' }, holder);
+      } catch {
+        refused = true;
+      }
+      const [{ status: st0 }] = await sql(`select status from public.tasks where id = '${t.id}'`);
+      expect(refused && st0 === 'in_progress', `cancel from Level 2: refused ${refused}, task ${st0}`);
+      // the report's late line reads the same words (open_evidence_for: evidence_where / evidence_day)
+      const [w] = await sql(`select where_ar from public.open_evidence_for(array['${t.id}']::uuid[])`);
+      expect(w?.where_ar === 'الإيميل', `the report's words: ${JSON.stringify(w)}`);
+      const pre = await fn('daily-summary', { test: true, kind: 'daily', dry: true }, await jwtFor(QA_BOSS, QA_ACCOUNT));
+      const text = String(pre?.preview ?? '');
+      if (text.includes(t.title)) expect(new RegExp(`${t.title}[^\\n]*يبان إنها خلصت`).test(text), `the report's late line: ${text.slice(text.indexOf(t.title) - 5, text.indexOf(t.title) + 160)}`);
+      const r = await rpc('answer_escalation', { p_decision: l2.id, p_choice: 'close' }, holder);
+      expect(r?.result === 'closed_now', `Level 2 close: ${JSON.stringify(r)}`);
+      const [{ status: st1 }] = await sql(`select status from public.tasks where id = '${t.id}'`);
+      expect(st1 === 'done', `task ${st1}`);
+      return `${al.body_ar.slice(0, 80)} · closed by Level 2`;
     });
 
     await check('escalation', 'WhatsApp late card: with proof «✓ خلصت، قفّلها» leads, «📋 المزيد…» holds the rest, and «✕ ألغ المهمة» asks first, cancels and «رجّعها» brings it back', async () => {
@@ -504,6 +553,11 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
         await sql(`insert into public.autopilot_marks (key, task_id, profile_id) values ('chase:${t.id}:${t.due_at}:1', '${t.id}', '${KHALID}')`);
         await climb([t.id], at);
         const [dec] = await cardsOf(t.id);
+        // no proof yet: today's two answers, and «✓ خلصت» / «✕ ألغ المهمة» wait in «📋 المزيد…»
+        const plain = idsOf(await tap(`ec:${dec.id}`));
+        expect(plain.length === 3 && plain[0] === `es:mt:${dec.id}` && plain[2] === `es:mo:${dec.id}`, `buttons without proof: ${plain.join(', ')}`);
+        const plainMore = idsOf(await tap(`es:mo:${dec.id}`));
+        expect(plainMore.includes(`es:cl:${dec.id}`) && plainMore.includes(`es:cn:${dec.id}`), `more without proof: ${plainMore.join(', ')}`);
         await sql(`select public.raise_done_evidence('${t.id}', '${KHALID}', 'whatsapp', 'خلصتها وسلمتها', 'Khalid', now() - interval '10 minutes', null, 'qa:wa:${t.id}')`);
         const opened = await tap(`ec:${dec.id}`);
         const btns = idsOf(opened);

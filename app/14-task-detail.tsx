@@ -338,7 +338,7 @@ export default function TaskDetailScreen() {
           {/* the late-work ladder: the doer's «🔕 ذكّرني بعدين», the level and snoozes for the giver, a card waiting on me (3.00b) */}
           {live && d && <TaskLadder task={d} meId={me.data?.id} team={team.data ?? []} />}
           {/* «✓ يبان إنها خلصت»: a later message shows it finished; close it or keep it (owner, 4 Dec 2026) */}
-          {live && d && <TaskDoneNote taskId={d.id} status={d.status} ownerId={d.owner_id} proofNeeded={!!(d as { proof_required?: string | null }).proof_required && (d as { proof_required?: string | null }).proof_required !== 'none'} />}
+          {live && d && <TaskDoneNote taskId={d.id} status={d.status} ownerId={d.owner_id} assignerId={d.assigner_id} proofNeeded={!!(d as { proof_required?: string | null }).proof_required && (d as { proof_required?: string | null }).proof_required !== 'none'} />}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             <MetaChip
               bg="purpleTint"

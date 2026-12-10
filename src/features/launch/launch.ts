@@ -28,6 +28,8 @@ export const FEATURE_PLACES: Record<string, { href?: Href; spot?: string }> = {
   escalation: { href: '/38-tasks?filter=late' as Href, spot: 'task.escalation' },
   // «✓ يبان إنها خلصت» (4 Dec 2026): the notes wait in «يحتاجك»; the task page has it too (task.doneNote)
   done_evidence: { href: '/04-decisions', spot: 'needs.evidence' },
+  // the late card's proof, «✓ خلصت، قفّلها» and «✕ ألغ المهمة» (owner, 10 Dec 2026)
+  late_card_close: { href: '/04-decisions', spot: 'late.close' },
   new_chat: { href: { pathname: '/02-capture', params: { mode: 'text' } } as Href, spot: 'chat.new' },
   // meetings in Google Calendar (backlog 3.00f): the calendar page, «أرسل دعوات عني»
   calendar_meetings: { href: '/55-tool?tool=calendar' as Href, spot: 'tool.calendar.send' },

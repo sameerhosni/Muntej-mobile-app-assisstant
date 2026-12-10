@@ -548,16 +548,16 @@ async function loadWorld(admin: SupabaseClient): Promise<World> {
   ]);
   const looksDone = new Map<string, { where_en: string; where_ar: string; day_en: string; day_ar: string }>();
   {
-    // (a short list: only the notes still open)
-    const { data: notes, error: nErr } = await admin.from('done_evidence').select('task_id, source, said_at, created_at').eq('state', 'open').order('created_at', { ascending: false }).limit(1000);
-    if (nErr) console.error('looksDone skipped', nErr.message);
-    for (const n of (notes ?? []) as { task_id: string; source: string; said_at: string | null }[]) {
-      if (looksDone.has(n.task_id)) continue;
-      const email = ['gmail', 'outlook', 'email'].includes(n.source);
-      const wa = n.source === 'whatsapp';
-      const d = n.said_at ? new Date(n.said_at) : null;
-      const day = (ar: boolean) => (d ? new Intl.DateTimeFormat(ar ? 'ar-SA-u-nu-latn-ca-gregory' : 'en-GB', { weekday: 'long', timeZone: 'Asia/Riyadh' }).format(d) : '');
-      looksDone.set(n.task_id, { where_en: email ? 'email' : wa ? 'WhatsApp' : 'a message', where_ar: email ? 'الإيميل' : wa ? 'الواتساب' : 'رسالة', day_en: day(false), day_ar: day(true) });
+    // only the late open tasks' notes, 200 ids a call, with evidence_where / evidence_day's own words (R205, R75)
+    const now = Date.now();
+    const lateIds = ((tasksRes.data ?? []) as Task[]).filter((x) => OPEN.includes(x.status) && x.due_at && Date.parse(x.due_at) < now).map((x) => x.id);
+    for (let i = 0; i < lateIds.length; i += 200) {
+      const { data: rows, error: nErr } = await admin.rpc('open_evidence_for', { p_tasks: lateIds.slice(i, i + 200) });
+      if (nErr) {
+        console.error('looksDone skipped', nErr.message);
+        break;
+      }
+      for (const r of (rows ?? []) as { task_id: string; where_en: string; where_ar: string; day_en: string; day_ar: string }[]) looksDone.set(r.task_id, r);
     }
   }
   const notReached = await unreachedByGiver(admin, unseenRes).catch((e) => {
@@ -688,8 +688,15 @@ async function sendOne(
     ]);
     const OPEN_NOW = ['assigned', 'in_progress', 'blocked', 'returned'];
     const looks = new Map<string, string>();
-    for (const n of [...(doing ?? []), ...(foundFor ?? [])] as unknown as { task_id: string; task: { title: string; status: string } }[])
-      if (OPEN_NOW.includes(n.task?.status ?? '') && !looks.has(n.task_id)) looks.set(n.task_id, titleIn(n.task as never, lang));
+    const both = [...(doing ?? []), ...(foundFor ?? [])] as unknown as { task_id: string; task: { title: string; status: string } }[];
+    // a task whose late card waits on me shows its proof on that card (one item per task, as needs_you_items)
+    const noteTasks = [...new Set(both.map((n) => n.task_id))];
+    const { data: carded } = noteTasks.length
+      ? await admin.from('decisions').select('task_id').eq('manager_id', me.id).eq('status', 'pending').not('details->escalation', 'is', null).in('task_id', noteTasks)
+      : { data: [] };
+    const onCard = new Set(((carded ?? []) as { task_id: string }[]).map((d) => d.task_id));
+    for (const n of both)
+      if (OPEN_NOW.includes(n.task?.status ?? '') && !looks.has(n.task_id) && !onCard.has(n.task_id)) looks.set(n.task_id, titleIn(n.task as never, lang));
     if (looks.size)
       s.sections.push({
         key: 'evidence',

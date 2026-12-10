@@ -115,7 +115,7 @@ export function FoundNote({
 const OPEN = ['assigned', 'in_progress', 'blocked', 'returned'];
 
 /** the note on the task page (its own status decides whether there is anything left to answer) */
-export function TaskDoneNote({ taskId, status, ownerId, proofNeeded }: { taskId: string; status: string; ownerId: string | null; proofNeeded: boolean }) {
+export function TaskDoneNote({ taskId, status, ownerId, assignerId, proofNeeded }: { taskId: string; status: string; ownerId: string | null; assignerId?: string | null; proofNeeded: boolean }) {
   const { t } = useScreenT(NS);
   const q = useTaskEvidence(taskId);
   const me = useMyProfile();
@@ -126,8 +126,9 @@ export function TaskDoneNote({ taskId, status, ownerId, proofNeeded }: { taskId:
   const [logId, setLogId] = useState<string | null>(null);
   const n: EvidenceNote | null | undefined = q.data;
   if (!n) return null;
-  // the buttons only for whoever may answer it: the seat doing it, or the one it was found for (else read-only — R138)
-  const mine = ownerId === me.data?.id || n.profile_id === me.data?.id;
+  // the buttons only for whoever may answer it: the seat doing it, the one it was found for, or whoever gave it (owner,
+  // 10 Dec 2026: the giver sees and answers it even when it was found in the doer's own email — done_evidence_answer agrees)
+  const mine = ownerId === me.data?.id || n.profile_id === me.data?.id || (!!assignerId && assignerId === me.data?.id);
   const open = n.state === 'open' && OPEN.includes(status) && mine;
   const readOnly = n.state === 'open' && OPEN.includes(status) && !mine;
   // decided: what happened, and «تراجع» while the task is still how the close left it (the server checks the rest)

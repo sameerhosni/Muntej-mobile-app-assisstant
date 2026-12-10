@@ -13,6 +13,7 @@ import { colors, radius, sizes, spacing } from '@/theme/tokens';
 import { useDirection } from '@/lib/i18n';
 import { useScreenT } from '@/lib/i18n/register';
 import { formatDue } from '@/features/capture/format';
+import { TourTarget } from '@/features/walkthrough/TourTarget';
 import { NS } from './strings';
 import { escalationOf, evidenceOf, useEscalationActions, type EscalationCardRow, type EscalationChoice, type EscalationResult } from './api';
 
@@ -130,7 +131,7 @@ export function EscalationCard({ card, team, bare = false }: { card: EscalationC
       case 'review':
         return t('r_review');
       case 'cancelled':
-        return t('r_cancelled', { name: doerName || '…' });
+        return doerName ? t('r_cancelled', { name: doerName }) : t('r_cancelled_quiet');
       case 'closed':
       case 'stale':
       case 'already':
@@ -164,10 +165,12 @@ export function EscalationCard({ card, team, bare = false }: { card: EscalationC
     if (!undoable) return;
     setBusy('undo');
     try {
-      await actions.undo(undoable);
+      // «رجّعها» says what the server really did: a task finished meanwhile stays finished (R133)
+      const back = await actions.undo(undoable);
       setSaid(null);
-      setNote(t('r_back'));
-    } catch {
+      setNote(back === 'done' ? t('r_closed') : t('r_back'));
+    } catch (e) {
+      console.error('late card undo failed:', e instanceof Error ? e.message : String(e));
       setNote(t('undoFailed'));
       setSaid(null);
     } finally {
@@ -243,7 +246,7 @@ export function EscalationCard({ card, team, bare = false }: { card: EscalationC
           </View>
         </View>
       ) : (
-        <View style={{ gap: spacing.sm }}>
+        <TourTarget id="late.close" style={{ gap: spacing.sm }}>
           {!!ev && <Btn label={t('closeIt')} tone="done" busy={busy === 'close'} disabled={!!busy && busy !== 'close'} onPress={() => void tap('close')} />}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
             {rest.map((b, i) => (
@@ -256,7 +259,7 @@ export function EscalationCard({ card, team, bare = false }: { card: EscalationC
               {canCancel && <Quiet label={t('cancelIt')} danger disabled={!!busy} onPress={() => setAsking(true)} />}
             </View>
           )}
-        </View>
+        </TourTarget>
       )}
       {!!note && !said && (
         <AppText variant="small" weight="bold" color="amberStrong">

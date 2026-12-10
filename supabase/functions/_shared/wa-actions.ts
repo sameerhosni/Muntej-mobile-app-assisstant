@@ -266,7 +266,11 @@ export async function needsYouCards(admin: SupabaseClient, meId: string, ar: boo
     admin.from('done_evidence').select(NOTE_COLS).eq('state', 'open').eq('profile_id', meId).order('created_at', { ascending: false }).limit(10),
   ]);
   const notes = [...(doing ?? []), ...(foundFor ?? [])];
-  const seenNote = new Set<string>();
+  const noteTasks = [...new Set((notes as unknown as { task_id: string }[]).map((n) => n.task_id))];
+  const { data: carded } = noteTasks.length
+    ? await admin.from('decisions').select('task_id').eq('manager_id', meId).eq('status', 'pending').not('details->escalation', 'is', null).in('task_id', noteTasks)
+    : { data: [] };
+  const seenNote = new Set<string>(((carded ?? []) as { task_id: string }[]).map((d) => d.task_id));
   for (const n of notes as unknown as { id: string; task_id: string; source: string; quote: string; said_by: string | null; said_at: string | null; task: { title: string; status: string } }[]) {
     if (seenNote.has(n.task_id) || !['assigned', 'in_progress', 'blocked', 'returned'].includes(n.task?.status ?? '')) continue;
     seenNote.add(n.task_id);
