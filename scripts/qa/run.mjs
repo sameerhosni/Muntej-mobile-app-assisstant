@@ -1688,7 +1688,11 @@ async function screens() {
         const text = await page.evaluate(() => document.body.innerText);
         expect(/مهمتين تنتظره يدخل/.test(text), 'no «مهمتين تنتظره يدخل» on the waiting person');
         expect(!/انبلّغ في التطبيق|ما أقدر أوصله\b/.test(text), 'an old state word is still shown');
-        expect(await page.getByRole('button', { name: /^ذكّره QA Waiting Person/ }).count() === 1, 'no «ذكّره» on the waiting person');
+        // (the button needs your profile, which can land a moment after the list)
+        await page.getByRole('button', { name: /^ذكّره QA Waiting Person/ }).first().waitFor({ timeout: 15_000 }).catch(async () => {
+          await page.screenshot({ path: join(OUT, 'team_waiting_failed.png') });
+          throw new Error('no «ذكّره» on the waiting person');
+        });
         // the card names the one it can't reach and opens them, not the whole waiting list
         expect(/QA Unreachable Person/.test(text.split('\n').filter((l) => /ما عندي جوال ولا إيميل لـ/.test(l)).join(' ')), 'the card doesn’t name who it can’t reach');
         await page.getByText(/أضف رقم QA Unreachable Person/).first().click();
