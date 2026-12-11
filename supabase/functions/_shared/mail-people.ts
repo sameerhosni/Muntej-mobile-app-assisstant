@@ -28,10 +28,26 @@ const lower = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
 export const nameKey = (s: string) => `name:${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()}`;
 const domainOf = (email: string) => email.split('@')[1] ?? '';
 /** first and last name, a middle initial or name left out: "Shahd M Frez" and "Shahd Frez" are one (owner, 11 Dec) */
+const nameWords = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
 export const firstLast = (s: string) => {
-  const w = s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
+  const w = nameWords(s);
   return w.length >= 2 ? `${w[0]} ${w[w.length - 1]}` : null;
 };
+/** the same first and last name, and the middle names fit: one left out, or an initial for the name ("Shahd M Frez" =
+ *  "Shahd Frez" = "Shahd Mohammed Frez"), never two different middle names ("Mohammed Ahmed Al-Harbi" and "Mohammed
+ *  Saleh Al-Harbi" are cousins, not one person) */
+export function sameName(a: string, b: string) {
+  if (firstLast(a) === null || firstLast(a) !== firstLast(b)) return false;
+  const [x, y] = [nameWords(a).slice(1, -1), nameWords(b).slice(1, -1)].sort((m, n) => m.length - n.length);
+  const fits = (s: string, w: string) => s === w || (s.length === 1 && w[0] === s) || (w.length === 1 && s[0] === w);
+  const left = [...y];
+  return x.every((s) => {
+    const i = left.findIndex((w) => fits(s, w));
+    if (i < 0) return false;
+    left.splice(i, 1);
+    return true;
+  });
+}
 /** an address that spells a teammate's name ("nouranemira@gmail.com" = Nouran Emira): maybe the same person (owner,
  *  11 Dec: Nouranemira sat under Nouran Emira, herself) */
 const letters = (s: string | null | undefined) => (s ?? '').toLowerCase().replace(/[^a-z]/g, '');
@@ -163,14 +179,14 @@ export async function peopleFromMail(db: SupabaseClient, profileId: string, opts
   }
   // one person known by name (Chat) and by email (Gmail) is the same: keep the one with the email; "Shahd M Frez" and
   // "Shahd Frez" are one too (first and last name), with an email or both without
-  const fl = (s: Seen) => (s.name ? firstLast(s.name) : null);
+  // (the first-and-last joining is testers first, features.team_mail_fixes, R209)
   for (const [key, s] of [...seen]) {
     if (!key.startsWith('name:')) continue;
-    const mine_ = fl(s);
+    const like = (x: Seen) => fixesOn === true && !!s.name && !!x.name && x !== s && sameName(s.name, x.name);
     const twin =
       [...seen.values()].find((x) => x.email && x.name && nameKey(x.name) === key) ??
-      (mine_ ? [...seen.values()].filter((x) => x !== s && x.email && fl(x) === mine_) : []).find((_, __, all) => all.length === 1) ??
-      (mine_ ? [...seen.entries()].find(([k, x]) => k !== key && k.startsWith('name:') && x !== s && fl(x) === mine_)?.[1] : undefined);
+      [...seen.values()].filter((x) => x.email && like(x)).find((_, __, all) => all.length === 1) ??
+      [...seen.entries()].find(([k, x]) => k !== key && k.startsWith('name:') && like(x))?.[1];
     if (twin) {
       s.items.forEach((i) => twin.items.add(i));
       s.talks.forEach((i) => twin.talks.add(i));
@@ -247,14 +263,16 @@ export async function peopleFromMail(db: SupabaseClient, profileId: string, opts
   // Google chat"), one call for everyone; then a search of your Gmail for a few of the rest; then checked against the
   // team again
   const admin_ = adminClient();
-  const dir = await companyDirectory(admin_, profileId).catch(() => ({ state: 'failed' as const, people: [] }));
-  const dirByKey = new Map<string, string | null>();
-  const put = (k: string | null, email: string) => k && dirByKey.set(k, dirByKey.has(k) && dirByKey.get(k) !== email ? null : email);
-  for (const d of dir.people) {
-    put(nameKey(d.name), d.email);
-    put(firstLast(d.name), d.email);
-  }
-  const fromDirectory = (name: string) => dirByKey.get(nameKey(name)) ?? dirByKey.get(firstLast(name) ?? '') ?? null;
+  // (testers first: 'off' for everyone else, so nobody is asked to sign in again for nothing, R209)
+  const dir: { state: 'ok' | 'no_scope' | 'none' | 'failed' | 'off'; people: { name: string; email: string }[] } =
+    fixesOn === true ? await companyDirectory(admin_, profileId).catch(() => ({ state: 'failed' as const, people: [] })) : { state: 'off', people: [] };
+  // the exact name, else the one directory person whose name fits (sameName); two who fit = ask, never guess
+  const fromDirectory = (name: string) => {
+    const exact = dir.people.filter((d) => nameKey(d.name) === nameKey(name));
+    if (exact.length) return new Set(exact.map((d) => d.email)).size === 1 ? exact[0].email : null;
+    const near = dir.people.filter((d) => sameName(d.name, name));
+    return new Set(near.map((d) => d.email)).size === 1 ? near[0].email : null;
+  };
   let looked = 0;
   let fromDir = 0;
   for (const p of out) {

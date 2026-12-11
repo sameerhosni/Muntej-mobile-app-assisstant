@@ -5,7 +5,7 @@
 // was added with no email and nobody could reach her). People outside your company's email domain sit apart and are
 // only added when ticked. Nobody is added, or remembered as "No", without a tap (owner, 8 Nov).
 import { useState, type ReactNode } from 'react';
-import { Modal, Pressable, ScrollView, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, View } from 'react-native';
 import { router, type Href } from 'expo-router';
 import { Check, Pencil } from 'lucide-react-native';
 import { AppText, Button, Card, Chip, TextField } from '@/components/ui';
@@ -40,7 +40,7 @@ export function MailReview({
   team: Boss[];
   meName: string;
   /** the company directory's state for this draft: 'no_scope' asks for a fresh Google sign-in */
-  directory?: 'ok' | 'no_scope' | 'none' | 'failed';
+  directory?: 'ok' | 'no_scope' | 'none' | 'failed' | 'off';
   onChange: (ref: string, patch: Partial<DraftPerson>) => void;
 }) {
   const { t } = useScreenT(TEAM_IMPORT_NS);
@@ -61,15 +61,20 @@ export function MailReview({
   };
   const askDirectory = directory === 'no_scope' && people.some((p) => !p.outside && noContact(p));
 
+  // every add goes through here: someone Muntej can't reach is asked for an email or mobile first (owner, 11 Dec)
+  const add = (p: DraftPerson, patch: Partial<DraftPerson> = {}) => {
+    const q = { ...p, ...patch };
+    if (noContact(q)) {
+      setTyped('');
+      setTypedError(null);
+      return setContact(q);
+    }
+    onChange(p.ref, { ...patch, decided: 'yes' });
+  };
   const tap = (p: DraftPerson) => {
     if (p.decided) return onChange(p.ref, { decided: undefined, is_new: p.maybe?.length ? undefined : p.is_new });
     if (p.maybe?.length && !p.is_new) return setSame(p);
-    if (noContact(p)) {
-      setTyped('');
-      setTypedError(null);
-      return setContact(p);
-    }
-    onChange(p.ref, { decided: 'yes' });
+    add(p);
   };
 
   const row = (p: DraftPerson, last: boolean) => {
@@ -91,6 +96,7 @@ export function MailReview({
           onPress={() => tap(p)}
           accessibilityRole="checkbox"
           accessibilityState={{ checked: on }}
+          aria-checked={on}
           accessibilityLabel={`${p.full_name}. ${sub}`}
           style={({ pressed }) => ({ flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm, paddingStart: spacing.md, opacity: pressed ? 0.8 : p.decided && !on ? 0.55 : 1 })}
         >
@@ -141,23 +147,27 @@ export function MailReview({
 
   const saveContact = (withLink: boolean) => {
     if (!contact) return;
+    // (is_new: a «لا، شخص ثاني» that led here)
     if (withLink) {
-      onChange(contact.ref, { decided: 'yes' });
+      onChange(contact.ref, { decided: 'yes', is_new: contact.is_new });
       return setContact(null);
     }
     const c = contactOf(typed);
     if (!c) return setTypedError(t('mailContactBad'));
-    onChange(contact.ref, { ...c, decided: 'yes', unsure: contact.unsure.filter((u) => u !== 'email') });
+    onChange(contact.ref, { ...c, decided: 'yes', is_new: contact.is_new, unsure: contact.unsure.filter((u) => u !== 'email') });
     setContact(null);
   };
 
   const sheet = (open: boolean, onClose: () => void, body: ReactNode) => (
     <Modal visible={open} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable onPress={onClose} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' }}>
-        <Pressable style={{ backgroundColor: colors.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: spacing.screen, gap: spacing.md, maxHeight: '80%' }}>
-          {body}
+      {/* the keyboard never covers the email / mobile field or its button (R65) */}
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
+        <Pressable onPress={onClose} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' }}>
+          <Pressable style={{ backgroundColor: colors.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: spacing.screen, gap: spacing.md, maxHeight: '80%' }}>
+            {body}
+          </Pressable>
         </Pressable>
-      </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 
@@ -246,8 +256,9 @@ export function MailReview({
             </Pressable>
             <Pressable
               onPress={() => {
-                if (same) onChange(same.ref, { is_new: true, decided: 'yes' });
+                const p = same;
                 setSame(null);
+                if (p) add(p, { is_new: true });
               }}
               accessibilityRole="button"
               style={({ pressed }) => ({ flex: 1, minHeight: sizes.touch + 4, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.borderBlue, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.85 : 1 })}

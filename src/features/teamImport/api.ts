@@ -39,7 +39,7 @@ export type DraftPerson = {
 };
 /** a "maybe" nobody answered yet (the server won't add them either) */
 export const undecided = (p: DraftPerson) => !p.skip && !p.existing_id && !p.is_new && !!p.maybe?.length;
-export type Draft = { id: string; source: string; people: DraftPerson[]; company_name: string | null; status: string; result: (ApplyResult & { directory?: undefined }) | { directory?: 'ok' | 'no_scope' | 'none' | 'failed' } | null };
+export type Draft = { id: string; source: string; people: DraftPerson[]; company_name: string | null; status: string; result: (ApplyResult & { directory?: undefined }) | { directory?: 'ok' | 'no_scope' | 'none' | 'failed' | 'off' } | null };
 /** a mail draft's company-directory state (mail-people.ts): 'no_scope' = Google signed in before it was asked for */
 export const draftDirectory = (d: Draft | undefined) => (d?.result && 'directory' in d.result ? d.result.directory : undefined);
 export type ApplyResult = { created: number; updated: number; failed: { ref: string; name: string; error: string }[]; ids: Record<string, string> };

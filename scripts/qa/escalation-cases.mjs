@@ -608,6 +608,10 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
       const at = judgeAt();
       const bossPhone = '966500000010';
       const [{ tester: wasTester, phone: hadB, wa: waB }] = await sql(`select tester, phone, wa_last_inbound_at wa from public.profiles where id = '${QA_BOSS}'`);
+      // live for everyone since 11 Dec: back in testing for this check only, put back exactly as it was (8 Nov lesson)
+      const [{ testing: wasTesting }] = await sql(`select testing from public.features where key = 'late_card_close'`);
+      await sql(`update public.features set testing = true where key = 'late_card_close'`);
+      try {
       const t = await task('QA الإثبات لغير المختبر', KHALID, QA_BOSS, dueBefore(at, 2));
       await sql(`insert into public.autopilot_marks (key, task_id, profile_id) values ('chase:${t.id}:${t.due_at}:1', '${t.id}', '${KHALID}')`);
       await climb([t.id], at);
@@ -630,6 +634,9 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
       } finally {
         await sql(`delete from public.wa_pending where profile_id = '${QA_BOSS}';
           update public.profiles set tester = ${wasTester ? 'true' : 'false'}, phone = ${hadB ? `'${hadB}'` : 'null'}, wa_last_inbound_at = ${waB ? `'${waB}'` : 'null'} where id = '${QA_BOSS}'`);
+      }
+      } finally {
+        await sql(`update public.features set testing = ${wasTesting === true} where key = 'late_card_close'`);
       }
     });
 

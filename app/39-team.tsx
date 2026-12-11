@@ -9,7 +9,7 @@ import { PullRefreshControl } from '@/components/PullRefreshControl';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronLeft, ListChecks, Share2, Trash2, UserPlus, X } from 'lucide-react-native';
-import { AppText, Button, Card, FilterChips, IconButton, SearchField } from '@/components/ui';
+import { AppText, Button, Card, Chip, FilterChips, IconButton, SearchField } from '@/components/ui';
 import { BuildTeamCard } from '@/features/teamImport/BuildTeamCard';
 import { colors, radius, spacing } from '@/theme/tokens';
 import { useDirection } from '@/lib/i18n';
@@ -64,6 +64,8 @@ export default function TeamScreen() {
   const tasks = useTasks();
   const { data: myProfile } = useMyProfile();
   const [filter, setFilter] = useState<StatusFilter>('all');
+  // «ورّني إياهم»: only the people the card means (owner, 11 Dec: it opened everyone waiting)
+  const [only, setOnly] = useState<string[] | null>(null);
   const [search, setSearch] = useState('');
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -93,7 +95,10 @@ export default function TeamScreen() {
     [people],
   );
 
-  const visible = useMemo(() => people.filter((p) => (filter === 'all' ? p.status !== 'deleted' : p.status === filter)), [people, filter]);
+  const visible = useMemo(
+    () => people.filter((p) => (only ? only.includes(p.id) : filter === 'all' ? p.status !== 'deleted' : p.status === filter)),
+    [people, filter, only],
+  );
   const visibleIds = useMemo(() => new Set(visible.map((p) => p.id)), [visible]);
 
   const query = search.trim().toLowerCase();
@@ -122,16 +127,19 @@ export default function TeamScreen() {
     return {
       label: told.key === 'notTold' ? t('inviteNow') : t('remind'),
       onPress: () => {
-        setReminded((s) => new Set(s).add(p.id));
+        // "Sent ✓" only when it reached them (WhatsApp sent, email invited or told in the app); else say so
+        const failed = (why?: unknown) => {
+          if (why) console.error('remind', why);
+          setNotice({ tone: 'red', text: t('remindFailed', { name: displayName(p, lang) }) });
+        };
         void sendInvites([p.id])
-          .then(() => invites.refetch())
-          .catch(() =>
-            setReminded((s) => {
-              const n = new Set(s);
-              n.delete(p.id);
-              return n;
-            }),
-          );
+          .then((res) => {
+            if (res.some((r) => r.whatsapp === 'sent' || r.email === 'invited' || r.app)) {
+              setReminded((s) => new Set(s).add(p.id));
+              void invites.refetch();
+            } else failed();
+          })
+          .catch(failed);
       },
     };
   };
@@ -321,13 +329,21 @@ export default function TeamScreen() {
         {lead && <BuildTeamCard />}
 
         {/* people who don't know they were added: invite them in one tap, or see who can't be reached */}
-        {lead && !selecting && <NotToldCard people={people} meId={me?.id} onShow={() => setFilter('pending')} onOpen={(id) => setSelectedId(id)} nameOf={(p) => displayName(p as Person, lang)} />}
+        {lead && !selecting && <NotToldCard people={people} meId={me?.id} onShow={(ids) => setOnly(ids)} onOpen={(id) => setSelectedId(id)} nameOf={(p) => displayName(p as Person, lang)} />}
 
         <SearchField value={search} onChangeText={setSearch} placeholder={t('searchPlaceholder')} clearLabel={t('clearSearch')} />
 
         <TourTarget id="team.status">
           <View accessibilityLabel={t('filtersA11y')}>
-            <FilterChips options={FILTERS.map((f) => ({ key: f, label: t(`f_${f}`), count: counts[f] }))} value={filter} onChange={setFilter} />
+            <FilterChips
+              options={FILTERS.map((f) => ({ key: f, label: t(`f_${f}`), count: counts[f] }))}
+              value={filter}
+              onChange={(f) => {
+                setOnly(null);
+                setFilter(f);
+              }}
+            />
+            {!!only && <Chip label={t('onlyThese')} tone="amber" selected onPress={() => setOnly(null)} />}
           </View>
         </TourTarget>
 

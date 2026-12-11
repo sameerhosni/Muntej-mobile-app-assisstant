@@ -31,6 +31,7 @@ const en = {
   invite: 'Invite the {{n}} I can reach',
   cantReach: '{{n}} have no mobile or email. Open each one to share a join link.',
   cantReachNames: 'No mobile or email for: {{names}}.',
+  sep: ', ',
   show: 'Show them',
   openOne: 'Add {{name}}’s mobile / share a link',
   sent: 'Sent ✓ I’ll tell you when they join.',
@@ -44,6 +45,7 @@ const ar: typeof en & Record<string, string> = {
   invite: 'ادعُ اللي أقدر أوصلهم ({{n}})',
   cantReach: 'عدد {{n}} بدون جوال أو إيميل. افتح كل واحد وشارك له رابط الدخول.',
   cantReachNames: 'ما عندي جوال ولا إيميل لـ: {{names}}.',
+  sep: '، ',
   show: 'ورّني إياهم',
   openOne: 'أضف رقم {{name}} / شارك رابط',
   sent: 'انرسلت ✓ وأقولك أول ما يدخلون.',
@@ -51,7 +53,7 @@ const ar: typeof en & Record<string, string> = {
 const NOT_TOLD_NS = registerStrings('notTold', { en, ar });
 
 type Waiting = Reachable & { id: string; status: string; hidden?: boolean | null };
-export function NotToldCard({ people, meId, onShow, onOpen, nameOf }: { people: Waiting[]; meId?: string; onShow: () => void; onOpen?: (id: string) => void; nameOf?: (p: Waiting) => string }) {
+export function NotToldCard({ people, meId, onShow, onOpen, nameOf }: { people: Waiting[]; meId?: string; onShow: (ids: string[]) => void; onOpen?: (id: string) => void; nameOf?: (p: Waiting) => string }) {
   const { t } = useScreenT(NOT_TOLD_NS);
   const { lang } = useDirection();
   const qc = useQueryClient();
@@ -69,7 +71,7 @@ export function NotToldCard({ people, meId, onShow, onOpen, nameOf }: { people: 
   const reach = waiting.filter((p) => p.user_id || p.phone || p.email);
   const cantList = waiting.filter((p) => !(p.user_id || p.phone || p.email));
   const cant = cantList.length;
-  const names = nameOf && cant <= 3 ? cantList.map((p) => nameOf(p).split(' ')[0]).join('، ') : null;
+  const names = nameOf && cant <= 3 ? cantList.map((p) => nameOf(p)).join(t('sep')) : null;
 
   const inviteAll = async () => {
     setBusy(true);
@@ -102,9 +104,9 @@ export function NotToldCard({ people, meId, onShow, onOpen, nameOf }: { people: 
       )}
       {reach.length > 0 && <Button label={t('invite', { n: formatNumber(reach.length, lang) })} size="md" loading={busy} onPress={inviteAll} />}
       {cant === 1 && onOpen && nameOf ? (
-        <Button label={t('openOne', { name: nameOf(cantList[0]).split(' ')[0] })} variant="outline" size="md" onPress={() => onOpen(cantList[0].id)} />
+        <Button label={t('openOne', { name: nameOf(cantList[0]) })} variant="outline" size="md" onPress={() => onOpen(cantList[0].id)} />
       ) : (
-        cant > 0 && <Button label={t('show')} variant="outline" size="md" onPress={onShow} />
+        cant > 0 && <Button label={t('show')} variant="outline" size="md" onPress={() => onShow(cantList.map((p) => p.id))} />
       )}
       {!!note && (
         <AppText variant="caption" color="greenText">

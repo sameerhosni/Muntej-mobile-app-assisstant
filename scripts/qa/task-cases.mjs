@@ -355,8 +355,9 @@ export async function taskCases({ check, expect, fn, sql, jwt, ids, jwtFor, rpc,
     // name; someone only in a chat, with no email anywhere
     await mail('qa-mail-6', `"Hana Qasim" <${HANA}>`, `"Ahmed QA" <qa-manager@qa.muntej.test>`, null, 'The report is attached');
     await mail('qa-mail-7', `"Ahmed QA" <qa-manager@qa.muntej.test>`, `"Hana Qasim" <${HANA}>`, null, 'Thanks Hana');
-    await mail('qa-mail-8', `"Faisal" <${TWIN}>`, `"Ahmed QA" <qa-manager@qa.muntej.test>`, null, 'Sending from my phone');
-    await mail('qa-mail-9', `"Ahmed QA" <qa-manager@qa.muntej.test>`, `"Faisal" <${TWIN}>`, null, 'Got it');
+    // (Faisal QA on both: before the fix the twin address was suggested under Faisal, the one it may be)
+    await mail('qa-mail-8', `"Faisal" <${TWIN}>`, `"Ahmed QA" <qa-manager@qa.muntej.test>`, `"Faisal QA" <qa-faisal@qa.muntej.test>`, 'Sending from my phone');
+    await mail('qa-mail-9', `"Ahmed QA" <qa-manager@qa.muntej.test>`, `"Faisal" <${TWIN}>`, `"Faisal QA" <qa-faisal@qa.muntej.test>`, 'Got it');
     await sql(`insert into public.incoming_items (owner_id, source, external_id, sender, subject, received_at, body, status, suggestions)
          values ('${QA_BOSS}', 'google_chat', 'qa-mail-10', 'Hana Q Qasim', 'QA chat', now(), 'Google Chat · Direct message between: A. QA, Hana Q Qasim\n\n[10:00] Hana Q Qasim: done\n[10:01] A. QA: thanks', 'nothing', '[]'::jsonb),
                 ('${QA_BOSS}', 'google_chat', 'qa-mail-11', 'Ali Kareem QA', 'QA chat', now(), 'Google Chat · Direct message between: A. QA, Ali Kareem QA\n\n[11:00] Ali Kareem QA: on it\n[11:01] A. QA: great', 'nothing', '[]'::jsonb)`);

@@ -180,7 +180,7 @@ export function PersonRow({ person, meId, reports, openTasks, expanded, onToggle
           {!!wait && openTasks > 0 && (
             <View style={{ alignSelf: 'flex-start', backgroundColor: colors.amberTint, borderRadius: radius.sm, paddingHorizontal: spacing.sm, paddingVertical: 3 }}>
               <AppText variant="caption" weight="bold" color="amberText">
-                {openTasks === 1 ? t('waitingTasks_one') : t('waitingTasks', { n: formatNumber(openTasks, lang) })}
+                {t('waitingTasks', { count: openTasks, n: formatNumber(openTasks, lang) })}
               </AppText>
             </View>
           )}

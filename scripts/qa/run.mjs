@@ -1627,33 +1627,76 @@ async function screens() {
       }
     });
 
-    // The owner's screenshot, 8 Nov: "Let's approve or reject one by one and keep emails out of the company domain and
-    // manager confirm or reject": each person from your mail has Add / No, outside people sit apart.
-    await check('screens', 'People from your mail: Add or No on each, outside people apart', async () => {
-      const person = (ref, name, email, outside) =>
-        `jsonb_build_object('ref','${ref}','full_name','${name}','full_name_ar',null,'title',null,'email','${email}','phone',null,'department',null,'manager_ref',null,'manager_id',null,'existing_id',null,'role','employee','confidence',0.7,'unsure','[]'::jsonb,'skip',${outside},'outside',${outside},'is_new',true)`;
-      const [d] = await sql(`insert into public.team_drafts (account_id, created_by, source, people, company_name)
+    // The owner's screenshots, 8 Nov ("approve or reject one by one … emails out of the company domain apart") and 11 Dec
+    // ("45 big cards", Sherouk added with no email, Nouranemira under herself): short rows with a tick, «علّم الكل», a
+    // person with no email is asked for one before being added, «هذا نفس …؟» first, outside people apart
+    await check('screens', 'People from your mail: tick rows, «علّم الكل», no email asks first, «هذا نفس …؟», outside apart', async () => {
+      const person = (ref, name, email, outside, extra = '') =>
+        `jsonb_build_object('ref','${ref}','full_name','${name}','full_name_ar',null,'title',null,'email',${email ? `'${email}'` : 'null'},'phone',null,'department',null,'manager_ref',null,'manager_id',null,'existing_id',null,'role','employee','confidence',0.7,'unsure',${email ? "'[]'::jsonb" : "'[\"email\"]'::jsonb"},'skip',${outside},'outside',${outside}${email && !extra ? ",'is_new',true" : ''}${extra})`;
+      const [d] = await sql(`insert into public.team_drafts (account_id, created_by, source, people, company_name, result)
         values ((select account_id from public.profiles where id = '${QA_BOSS}'), '${QA_BOSS}', 'mail',
-          jsonb_build_array(${person('m1', 'QA Inside Person', 'inside@qa.muntej.test', false)}, ${person('m2', 'QA Client Person', 'buyer@client-co.test', true)}), null) returning id`);
+          jsonb_build_array(${person('m1', 'QA Inside Person', 'inside@qa.muntej.test', false)}, ${person('m5', 'QA Inside Two', 'inside2@qa.muntej.test', false)},
+            ${person('m3', 'QA Chat Person', null, false)},
+            ${person('m4', 'QA Twin Person', 'faisalqa@qa-home.test', false, `,'maybe',jsonb_build_array(jsonb_build_object('id','a0000000-0000-4000-b000-000000000011','name','Faisal QA'))`)},
+            ${person('m2', 'QA Client Person', 'buyer@client-co.test', true)}), null, '{"directory":"off"}'::jsonb) returning id`);
       try {
         await page.goto(`http://localhost:8099/62-team-review?id=${d.id}`, { waitUntil: 'domcontentloaded', timeout: 120_000 });
         await page.getByText('QA Inside Person').first().waitFor({ timeout: 30_000 });
         const text = await page.evaluate(() => document.body.innerText);
         expect(/من برّا شركتك/.test(text), 'no «من برّا شركتك» section');
-        const no = page.getByRole('button', { name: /^لا QA Client Person/ });
-        expect((await page.getByRole('button', { name: /^أضفه QA/ }).count()) === 2, 'not every person has «أضفه»');
-        await no.click();
-        await page.getByText('تراجع').first().waitFor({ timeout: 10_000 });
-        // owner, 8 Nov: "Once added, let's choose under whom": Add asks who they go under, then adds them there
-        await page.getByRole('button', { name: /^أضفه QA Inside Person/ }).click();
-        await page.getByText('أضف QA Inside Person تحت:').first().waitFor({ timeout: 10_000 });
-        // Arabic text carries an invisible direction mark, so not an exact match; the sheet is the last thing drawn
-        await page.getByText(/^\W*فيصل\W*$/).last().click();
-        await page.getByText(/تحت: فيصل/).first().waitFor({ timeout: 10_000 });
+        expect(!/أضفه QA/.test(text), 'still a big «أضفه» card per person');
+        const box = (name) => page.getByRole('checkbox', { name: new RegExp(`^${name}`) });
+        // «علّم الكل» ticks the two plain colleagues, not the ones that need an answer
+        await page.getByText('علّم كل اللي من شركتك').first().click();
+        await page.waitForFunction(() => document.querySelectorAll('[role=checkbox][aria-checked=true]').length === 2, null, { timeout: 10_000 }).catch(async () => {
+          await page.screenshot({ path: join(OUT, 'mail_review_failed.png') });
+          const boxes = await page.evaluate(() => [...document.querySelectorAll('[role=checkbox]')].map((e) => `${(e.getAttribute('aria-label') ?? '').slice(0, 20)}=${e.getAttribute('aria-checked')}`));
+          throw new Error(`«علّم الكل» didn't tick the two: ${boxes.join(' | ') || 'no checkbox rows'}`);
+        });
+        expect((await box('QA Chat Person').getAttribute('aria-checked')) !== 'true', '«علّم الكل» added the person with no email');
+        // no email: asked for one, and the typed mobile adds them
+        await box('QA Chat Person').click();
+        await page.getByText(/عشان أوصل QA Chat Person/).first().waitFor({ timeout: 10_000 });
+        await page.getByRole('textbox').last().fill('0500000917');
+        await page.getByText('أضفه وأرسل له الدعوة').last().click();
+        await page.waitForFunction(() => [...document.querySelectorAll('[role=checkbox]')].some((e) => /^QA Chat Person/.test(e.getAttribute('aria-label') ?? '') && e.getAttribute('aria-checked') === 'true'), null, { timeout: 10_000 });
+        // an address that spells a teammate's name: «هذا نفس …؟» before anything
+        await box('QA Twin Person').click();
+        await page.getByText(/هذا نفس «Faisal QA»/).last().waitFor({ timeout: 10_000 });
+        await page.getByText('✓ إيه، نفسه').last().click();
+        await page.getByText(/نفس Faisal QA/).first().waitFor({ timeout: 10_000 });
+        expect((await box('QA Client Person').getAttribute('aria-checked')) !== 'true', 'the outside client was ticked');
         await page.screenshot({ path: join(OUT, 'mail_review.png') });
-        return 'Add asks under whom, No folds with Undo, outside apart';
+        return '«علّم الكل» 2, no-email asked then added, twin «نفس», outside apart';
       } finally {
         await sql(`delete from public.team_drafts where id = '${d.id}'`);
+      }
+    });
+
+    // The owner's screenshot, 11 Dec (Team, «بالانتظار»): «انبلّغ في التطبيق» said nothing, 148 tasks sat with someone who
+    // hadn't joined, «ورّني إياهم» opened everyone waiting. Each waiting person says what happened and when, the tasks
+    // waiting for them and one button; the card names the one it can't reach and opens them.
+    await check('screens', 'Team: a waiting person says what happened, when, the tasks waiting, and one button', async () => {
+      const [w] = await sql(`insert into public.profiles (account_id, full_name, email, role, manager_id, status) values ('${QA_ACCOUNT}', 'QA Waiting Person', 'qa-waiting@qa.muntej.test', 'employee', '${QA_BOSS}', 'pending') returning id`);
+      const [u] = await sql(`insert into public.profiles (account_id, full_name, role, manager_id, status) values ('${QA_ACCOUNT}', 'QA Unreachable Person', 'employee', '${QA_BOSS}', 'pending') returning id`);
+      await sql(`insert into public.invites (account_id, profile_id, channel, token_hash, status) values ('${QA_ACCOUNT}', '${w.id}', 'email', md5(random()::text), 'sent');
+        insert into public.tasks (title, owner_id, assigner_id, status) values ('QA waiting 1', '${w.id}', '${QA_BOSS}', 'assigned'), ('QA waiting 2', '${w.id}', '${QA_BOSS}', 'assigned');`);
+      try {
+        await page.goto('http://localhost:8099/39-team', { waitUntil: 'domcontentloaded', timeout: 120_000 });
+        await page.getByText('QA Waiting Person').first().waitFor({ timeout: 30_000 });
+        await page.getByText(/انرسلت له دعوة بالإيميل · .+ · ما فتحها/).first().waitFor({ timeout: 15_000 });
+        const text = await page.evaluate(() => document.body.innerText);
+        expect(/مهمتين تنتظره يدخل/.test(text), 'no «مهمتين تنتظره يدخل» on the waiting person');
+        expect(!/انبلّغ في التطبيق|ما أقدر أوصله\b/.test(text), 'an old state word is still shown');
+        expect(await page.getByRole('button', { name: /^ذكّره QA Waiting Person/ }).count() === 1, 'no «ذكّره» on the waiting person');
+        // the card names the one it can't reach and opens them, not the whole waiting list
+        expect(/QA Unreachable Person/.test(text.split('\n').filter((l) => /ما عندي جوال ولا إيميل لـ/.test(l)).join(' ')), 'the card doesn’t name who it can’t reach');
+        await page.getByText(/أضف رقم QA Unreachable Person/).first().click();
+        await page.getByText('شارك رابط الدخول').first().waitFor({ timeout: 10_000 });
+        await page.screenshot({ path: join(OUT, 'team_waiting.png') });
+        return 'line with the date, «مهمتين تنتظره يدخل», «ذكّره», the card opens the one person';
+      } finally {
+        await sql(`delete from public.tasks where owner_id in ('${w.id}', '${u.id}'); delete from public.invites where profile_id in ('${w.id}', '${u.id}'); delete from public.profiles where id in ('${w.id}', '${u.id}')`);
       }
     });
 
