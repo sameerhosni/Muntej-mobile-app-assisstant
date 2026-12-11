@@ -604,14 +604,12 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
 
     // R209 (reviewer, 10 Dec 2026): until the live release, a seat the feature is off for keeps the note in every list,
     // because its old late card doesn't show the proof
-    await check('escalation', 'Late card proof off (not a tester yet): the note stays in «يحتاجك», on WhatsApp and in the report', async () => {
+    // live for everyone since 11 Dec (ship --live): someone who isn't a tester gets the proof on the card, on WhatsApp and in
+    // the report. A QA check never switches a live features row back (R212)
+    await check('escalation', 'Late card proof is live for everyone: a non-tester gets it on the card, on WhatsApp and in the report', async () => {
       const at = judgeAt();
       const bossPhone = '966500000010';
       const [{ tester: wasTester, phone: hadB, wa: waB }] = await sql(`select tester, phone, wa_last_inbound_at wa from public.profiles where id = '${QA_BOSS}'`);
-      // live for everyone since 11 Dec: back in testing for this check only, put back exactly as it was (8 Nov lesson)
-      const [{ testing: wasTesting }] = await sql(`select testing from public.features where key = 'late_card_close'`);
-      await sql(`update public.features set testing = true where key = 'late_card_close'`);
-      try {
       const t = await task('QA الإثبات لغير المختبر', KHALID, QA_BOSS, dueBefore(at, 2));
       await sql(`insert into public.autopilot_marks (key, task_id, profile_id) values ('chase:${t.id}:${t.due_at}:1', '${t.id}', '${KHALID}')`);
       await climb([t.id], at);
@@ -620,13 +618,14 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
       await sql(`update public.profiles set tester = false, phone = '${bossPhone}', wa_last_inbound_at = now() where id = '${QA_BOSS}'`);
       try {
         const kinds = (await sql(`select kind from public.needs_you_items('${QA_BOSS}') where task_id = '${t.id}'`)).map((r) => r.kind).sort();
-        expect(kinds.join(',') === 'evidence,request', `«يحتاجك» for a non-tester: ${kinds.join(',')}`);
+        // the note rides on the late card, so «يحتاجك» holds the card once, not the note beside it
+        expect(kinds.join(',') === 'request', `«يحتاجك» for a non-tester: ${kinds.join(',')}`);
         const sent = (await fn('whatsapp', { simulate: { from: bossPhone, tap: 'act:' } }, null, { 'x-cron-secret': secret })).sent ?? [];
         const ids = sent.flatMap((m) => (m.interactive?.action?.buttons ?? []).map((b) => b.reply?.id)).filter(Boolean);
         const text = sent.map((m) => m.text?.body ?? m.interactive?.body?.text ?? '').join(' | ');
         // (WhatsApp sends 3 cards, then a line for the rest: the note's card must be there unless it was cut off)
-        expect(ids.some((x) => x.endsWith(noteId)) || /غيرها في منتج/.test(text), `WhatsApp «يحتاجك» lost the note: ${ids.join(', ')}`);
-        expect(!ids.some((x) => x.startsWith('es:cl:') || x.startsWith('es:mo:')), `a non-tester got the new late-card buttons: ${ids.join(', ')}`);
+        expect(!ids.some((x) => x.endsWith(noteId)), `WhatsApp shows the note beside its late card: ${ids.join(', ')}`);
+        expect(ids.some((x) => x.startsWith('es:cl:')) || /غيرها في منتج/.test(text), `a non-tester has no «✓ خلصت، قفّلها» on WhatsApp: ${ids.join(', ')}`);
         const pre = await fn('daily-summary', { test: true, kind: 'daily', dry: true }, await jwtFor(QA_BOSS, QA_ACCOUNT));
         const plain = String(pre?.plain ?? '');
         expect(/يبان إنها خلصت/.test(plain), `the report has no «يبان إنها خلصت» part: ${plain.slice(0, 300)}`);
@@ -634,9 +633,6 @@ export async function escalationCases({ check, expect, fn, sql, rpc, jwtFor, ids
       } finally {
         await sql(`delete from public.wa_pending where profile_id = '${QA_BOSS}';
           update public.profiles set tester = ${wasTester ? 'true' : 'false'}, phone = ${hadB ? `'${hadB}'` : 'null'}, wa_last_inbound_at = ${waB ? `'${waB}'` : 'null'} where id = '${QA_BOSS}'`);
-      }
-      } finally {
-        await sql(`update public.features set testing = ${wasTesting === true} where key = 'late_card_close'`);
       }
     });
 

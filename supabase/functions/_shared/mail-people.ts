@@ -183,14 +183,19 @@ export async function peopleFromMail(db: SupabaseClient, profileId: string, opts
   for (const [key, s] of [...seen]) {
     if (!key.startsWith('name:')) continue;
     const like = (x: Seen) => fixesOn === true && !!s.name && !!x.name && x !== s && sameName(s.name, x.name);
+    // only ever ONE that fits: «Mohammed Al-Harbi» next to «Mohammed Ahmed Al-Harbi» and «Mohammed Saleh Al-Harbi» joins
+    // neither (two cousins would become one)
+    const one = (xs: Seen[]) => (xs.length === 1 ? xs[0] : undefined);
     const twin =
       [...seen.values()].find((x) => x.email && x.name && nameKey(x.name) === key) ??
-      [...seen.values()].filter((x) => x.email && like(x)).find((_, __, all) => all.length === 1) ??
-      [...seen.entries()].find(([k, x]) => k !== key && k.startsWith('name:') && like(x))?.[1];
+      one([...seen.values()].filter((x) => x.email && like(x))) ??
+      one([...seen.entries()].filter(([k, x]) => k !== key && k.startsWith('name:') && like(x)).map(([, x]) => x));
     if (twin) {
       s.items.forEach((i) => twin.items.add(i));
       s.talks.forEach((i) => twin.talks.add(i));
       twin.direct ||= s.direct;
+      // the fuller name stays
+      if (s.name && (!twin.name || s.name.length > twin.name.length)) twin.name = s.name;
       seen.delete(key);
     }
   }
