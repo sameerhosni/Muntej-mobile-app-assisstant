@@ -1685,14 +1685,16 @@ async function screens() {
         await page.goto('http://localhost:8099/39-team', { waitUntil: 'domcontentloaded', timeout: 120_000 });
         await page.getByText('QA Waiting Person').first().waitFor({ timeout: 30_000 });
         await page.getByText(/انرسلت له دعوة بالإيميل · .+ · ما فتحها/).first().waitFor({ timeout: 15_000 });
-        const text = await page.evaluate(() => document.body.innerText);
-        expect(/مهمتين تنتظره يدخل/.test(text), 'no «مهمتين تنتظره يدخل» on the waiting person');
-        expect(!/انبلّغ في التطبيق|ما أقدر أوصله\b/.test(text), 'an old state word is still shown');
-        // (the button needs your profile, which can land a moment after the list)
+        // the button and the card need your profile, which can land a moment after the list: wait for both, then read
         await page.getByRole('button', { name: /^ذكّره QA Waiting Person/ }).first().waitFor({ timeout: 15_000 }).catch(async () => {
           await page.screenshot({ path: join(OUT, 'team_waiting_failed.png') });
           throw new Error('no «ذكّره» on the waiting person');
         });
+        await page.getByText(/ما عندي جوال ولا إيميل لـ/).first().waitFor({ timeout: 15_000 });
+        expect((await page.getByRole('button', { name: /^ذكّره QA Waiting Person/ }).count()) === 1, 'not exactly one «ذكّره» on the waiting person');
+        const text = await page.evaluate(() => document.body.innerText);
+        expect(/مهمتين تنتظره يدخل/.test(text), 'no «مهمتين تنتظره يدخل» on the waiting person');
+        expect(!/انبلّغ في التطبيق|ما أقدر أوصله\b/.test(text), 'an old state word is still shown');
         // the card names the one it can't reach and opens them, not the whole waiting list
         expect(/QA Unreachable Person/.test(text.split('\n').filter((l) => /ما عندي جوال ولا إيميل لـ/.test(l)).join(' ')), 'the card doesn’t name who it can’t reach');
         await page.getByText(/أضف رقم QA Unreachable Person/).first().click();
