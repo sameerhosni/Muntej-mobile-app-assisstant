@@ -3,7 +3,7 @@
 Everything started or promised that is **not finished yet**. Pick items from here to run later; when something is
 done, move it to "Done" at the bottom with the date. Anything left unfinished in a session gets added here.
 
-Last updated: 2026-12-10
+Last updated: 2026-12-11
 
 **Kept up to date automatically:** every `npm run ship` adds its release to Done with the date; Claude adds anything left unfinished (and moves finished items to Done) before each release.
 
@@ -207,6 +207,7 @@ Build: `scripts/build-android.ps1` (needs an Expo token in the Terminal).
 
 (move finished items here with the date)
 
+- 2026-12-11 · Live: Late card: proof it looks done with the exact words, «✓ خلصت، قفّلها» and «✕ ألغ المهمة» on the same card, with undo; Late card: the giver is told again when a close is undone (alert key fix) (on for everyone: late_card_close)
 - 2026-12-10 · In testing: Late card: the giver is told again when a close is undone (alert key fix)
 - 2026-12-10 · In testing: Late card: proof it looks done with the exact words, «✓ خلصت، قفّلها» and «✕ ألغ المهمة» on the same card, with undo (server: autopilot, daily-summary, intercom-webhook, muntej-chat, onboarding-nudges, send-followups, sync-sources, team-alerts, whatsapp · Muntej Test update 1.0.0)
 - 2026-12-09 · Live: Late reminders: never the same one twice, at most 2 in all (the due-time one counts); WhatsApp failure reason kept on each reminder
