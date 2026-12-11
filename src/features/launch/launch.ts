@@ -30,6 +30,7 @@ export const FEATURE_PLACES: Record<string, { href?: Href; spot?: string }> = {
   done_evidence: { href: '/04-decisions', spot: 'needs.evidence' },
   // the late card's proof, «✓ خلصت، قفّلها» and «✕ ألغ المهمة» (owner, 10 Dec 2026)
   late_card_close: { href: '/04-decisions', spot: 'late.close' },
+  team_mail_fixes: { href: '/61-build-team', spot: 'build.mail' },
   new_chat: { href: { pathname: '/02-capture', params: { mode: 'text' } } as Href, spot: 'chat.new' },
   // meetings in Google Calendar (backlog 3.00f): the calendar page, «أرسل دعوات عني»
   calendar_meetings: { href: '/55-tool?tool=calendar' as Href, spot: 'tool.calendar.send' },

@@ -30,7 +30,9 @@ const en = {
   title_other: '{{n}} people don’t know they were added',
   invite: 'Invite the {{n}} I can reach',
   cantReach: '{{n}} have no mobile or email. Open each one to share a join link.',
+  cantReachNames: 'No mobile or email for: {{names}}.',
   show: 'Show them',
+  openOne: 'Add {{name}}’s mobile / share a link',
   sent: 'Sent ✓ I’ll tell you when they join.',
 };
 const ar: typeof en & Record<string, string> = {
@@ -41,12 +43,15 @@ const ar: typeof en & Record<string, string> = {
   title_other: '{{n}} ما يدرون إنهم انضافوا',
   invite: 'ادعُ اللي أقدر أوصلهم ({{n}})',
   cantReach: 'عدد {{n}} بدون جوال أو إيميل. افتح كل واحد وشارك له رابط الدخول.',
+  cantReachNames: 'ما عندي جوال ولا إيميل لـ: {{names}}.',
   show: 'ورّني إياهم',
+  openOne: 'أضف رقم {{name}} / شارك رابط',
   sent: 'انرسلت ✓ وأقولك أول ما يدخلون.',
 };
 const NOT_TOLD_NS = registerStrings('notTold', { en, ar });
 
-export function NotToldCard({ people, meId, onShow }: { people: (Reachable & { id: string; status: string; hidden?: boolean | null })[]; meId?: string; onShow: () => void }) {
+type Waiting = Reachable & { id: string; status: string; hidden?: boolean | null };
+export function NotToldCard({ people, meId, onShow, onOpen, nameOf }: { people: Waiting[]; meId?: string; onShow: () => void; onOpen?: (id: string) => void; nameOf?: (p: Waiting) => string }) {
   const { t } = useScreenT(NOT_TOLD_NS);
   const { lang } = useDirection();
   const qc = useQueryClient();
@@ -62,7 +67,9 @@ export function NotToldCard({ people, meId, onShow }: { people: (Reachable & { i
   });
   if (!waiting.length && !note) return null;
   const reach = waiting.filter((p) => p.user_id || p.phone || p.email);
-  const cant = waiting.length - reach.length;
+  const cantList = waiting.filter((p) => !(p.user_id || p.phone || p.email));
+  const cant = cantList.length;
+  const names = nameOf && cant <= 3 ? cantList.map((p) => nameOf(p).split(' ')[0]).join('، ') : null;
 
   const inviteAll = async () => {
     setBusy(true);
@@ -90,11 +97,15 @@ export function NotToldCard({ people, meId, onShow }: { people: (Reachable & { i
       )}
       {cant > 0 && (
         <AppText variant="small" color="textSoft">
-          {t('cantReach', { n: formatNumber(cant, lang) })}
+          {names ? t('cantReachNames', { names }) : t('cantReach', { n: formatNumber(cant, lang) })}
         </AppText>
       )}
       {reach.length > 0 && <Button label={t('invite', { n: formatNumber(reach.length, lang) })} size="md" loading={busy} onPress={inviteAll} />}
-      {cant > 0 && <Button label={t('show')} variant="outline" size="md" onPress={onShow} />}
+      {cant === 1 && onOpen && nameOf ? (
+        <Button label={t('openOne', { name: nameOf(cantList[0]).split(' ')[0] })} variant="outline" size="md" onPress={() => onOpen(cantList[0].id)} />
+      ) : (
+        cant > 0 && <Button label={t('show')} variant="outline" size="md" onPress={onShow} />
+      )}
       {!!note && (
         <AppText variant="caption" color="greenText">
           {note}

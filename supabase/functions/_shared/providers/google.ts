@@ -27,6 +27,32 @@ const SCOPES =
   // the transcripts and "Notes by Gemini" of meetings you only attended (shared with you in Drive): only files Google
   // Meet made, nothing else in Drive (owner, 11 Nov). Needs "Google Drive API" enabled, and a fresh Google sign-in
   ' https://www.googleapis.com/auth/drive.meet.readonly';
+// your company's directory: names and work emails only (owner, 11 Dec: "You got it from Google chat"), so a colleague
+// found in Google Chat comes with their email. Asked on top of SCOPES (moreScopes) while features.team_mail_fixes is
+// on for the person (testers first, R209). Needs "People API" enabled in Google Cloud, and a fresh Google sign-in
+export const DIRECTORY_SCOPE = 'https://www.googleapis.com/auth/directory.readonly';
+
+/** everyone in the person's company directory (Google Workspace), name and work email; one call per 1000 people.
+ *  null when the sign-in doesn't allow it yet (sign in again) */
+export async function directoryPeople(t: Tokens): Promise<{ name: string; email: string }[] | null> {
+  if (!(t.scope ?? '').includes('directory.readonly')) return null;
+  const out: { name: string; email: string }[] = [];
+  let page = '';
+  for (let i = 0; i < 3; i++) {
+    const q = new URLSearchParams({ readMask: 'names,emailAddresses', sources: 'DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE', pageSize: '1000', ...(page ? { pageToken: page } : {}) });
+    const r = await fetch(`https://people.googleapis.com/v1/people:listDirectoryPeople?${q}`, { headers: { Authorization: `Bearer ${t.access_token}` } });
+    if (!r.ok) throw new Error(`directory ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    const j = (await r.json()) as { people?: { names?: { displayName?: string }[]; emailAddresses?: { value?: string }[] }[]; nextPageToken?: string };
+    for (const p of j.people ?? []) {
+      const email = p.emailAddresses?.[0]?.value?.toLowerCase();
+      const name = p.names?.[0]?.displayName?.trim();
+      if (email && name) out.push({ name, email });
+    }
+    if (!j.nextPageToken) break;
+    page = j.nextPageToken;
+  }
+  return out;
+}
 const CHAT = 'https://chat.googleapis.com/v1';
 const MEET = 'https://meet.googleapis.com/v2';
 const FIRST_LOOK_BACK_MS = 7 * 24 * 3_600_000; // the first check reads the last week, not years of history
@@ -177,12 +203,12 @@ export const google: Provider = {
 
   // extraScopes: one more permission on top of what was granted (calendar.events on the first send): only that one is
   // asked, include_granted_scopes keeps the rest; loginHint = the account it is for
-  authorizeUrl: ({ state, redirectUri, challenge, extraScopes, loginHint }) =>
+  authorizeUrl: ({ state, redirectUri, challenge, extraScopes, moreScopes, loginHint }) =>
     `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
       client_id: Deno.env.get('GOOGLE_CLIENT_ID') ?? '',
       response_type: 'code',
       redirect_uri: redirectUri,
-      scope: extraScopes?.length ? `openid email ${extraScopes.join(' ')}` : SCOPES,
+      scope: extraScopes?.length ? `openid email ${extraScopes.join(' ')}` : [SCOPES, ...(moreScopes ?? [])].join(' '),
       ...(loginHint ? { login_hint: loginHint } : {}),
       state,
       code_challenge: challenge,

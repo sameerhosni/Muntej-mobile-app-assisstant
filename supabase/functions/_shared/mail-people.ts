@@ -7,7 +7,7 @@
 //   - you, people already in the team, no-reply senders and anyone you skipped before are left out
 // Read as the caller (RLS: only their own items); a name with no email is looked up in their Gmail (at most 10).
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
-import { emailFromMailbox } from './connections.ts';
+import { companyDirectory, emailFromMailbox } from './connections.ts';
 import { HttpError } from './http.ts';
 import { phCapture } from './posthog.ts';
 import { adminClient } from './push.ts';
@@ -27,6 +27,25 @@ const TALKS = 2;
 const lower = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
 export const nameKey = (s: string) => `name:${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()}`;
 const domainOf = (email: string) => email.split('@')[1] ?? '';
+/** first and last name, a middle initial or name left out: "Shahd M Frez" and "Shahd Frez" are one (owner, 11 Dec) */
+export const firstLast = (s: string) => {
+  const w = s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
+  return w.length >= 2 ? `${w[0]} ${w[w.length - 1]}` : null;
+};
+/** an address that spells a teammate's name ("nouranemira@gmail.com" = Nouran Emira): maybe the same person (owner,
+ *  11 Dec: Nouranemira sat under Nouran Emira, herself) */
+const letters = (s: string | null | undefined) => (s ?? '').toLowerCase().replace(/[^a-z]/g, '');
+export function spellsName(email: string, name: string | null | undefined) {
+  const local = letters(email.split('@')[0]);
+  const w = (name ?? '').toLowerCase().replace(/[^a-z ]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+  if (local.length < 6 || w.length < 2) return false;
+  // the whole name joined ("nouranemira"), or first and last name both in it when each has 3 letters or more
+  return (
+    local === w.join('') ||
+    local === w[0] + w[w.length - 1] ||
+    (w[0].length >= 3 && w[w.length - 1].length >= 3 && local.includes(w[0]) && local.includes(w[w.length - 1]))
+  );
+}
 const clean = (s: string) => s.replace(/^["'\s]+|["'\s]+$/g, '').trim();
 
 /** "A" <a@x>, b@y, "C, D" <c@z> → name + email pairs (a header's value) */
@@ -82,6 +101,8 @@ export async function peopleFromMail(db: SupabaseClient, profileId: string, opts
   // in testing until the owner approves it (features.testing): only testers have it
   const { data: on } = await db.rpc('feature_on', { p_key: 'team_from_mail' });
   if (on === false) throw new HttpError(403, 'Not available yet');
+  // «هذا نفس …؟» on an address, testers first (features.team_mail_fixes, R209)
+  const { data: fixesOn } = await db.rpc('feature_on', { p_key: 'team_mail_fixes' });
   const { data: me } = await db.from('profiles').select('id, account_id, email, role, manager_id, full_name, full_name_ar').eq('id', profileId).single();
   if (!me) throw new HttpError(404, 'No profile');
   const [{ data: team }, { data: items }, { data: skips }, { data: conns }] = await Promise.all([
@@ -140,10 +161,16 @@ export async function peopleFromMail(db: SupabaseClient, profileId: string, opts
       withTeam.set(key, co);
     }
   }
-  // one person known by name (Chat) and by email (Gmail) is the same: keep the one with the email
+  // one person known by name (Chat) and by email (Gmail) is the same: keep the one with the email; "Shahd M Frez" and
+  // "Shahd Frez" are one too (first and last name), with an email or both without
+  const fl = (s: Seen) => (s.name ? firstLast(s.name) : null);
   for (const [key, s] of [...seen]) {
     if (!key.startsWith('name:')) continue;
-    const twin = [...seen.values()].find((x) => x.email && x.name && nameKey(x.name) === key);
+    const mine_ = fl(s);
+    const twin =
+      [...seen.values()].find((x) => x.email && x.name && nameKey(x.name) === key) ??
+      (mine_ ? [...seen.values()].filter((x) => x !== s && x.email && fl(x) === mine_) : []).find((_, __, all) => all.length === 1) ??
+      (mine_ ? [...seen.entries()].find(([k, x]) => k !== key && k.startsWith('name:') && x !== s && fl(x) === mine_)?.[1] : undefined);
     if (twin) {
       s.items.forEach((i) => twin.items.add(i));
       s.talks.forEach((i) => twin.talks.add(i));
@@ -188,13 +215,20 @@ export async function peopleFromMail(db: SupabaseClient, profileId: string, opts
     .map((p, i) => {
       const { key, s } = list[i];
       const outside = !!s.email && !domains.has(domainOf(s.email));
-      const co = [...(withTeam.get(key) ?? new Map<string, number>())].filter(([id]) => allowed.has(id)).sort((a, b) => b[1] - a[1]);
+      // an address that spells a teammate's name: ask «هذي نفس …؟» (owner, 11 Dec), and never suggest them as the boss
+      const twin = s.email && fixesOn === true ? people.find((x) => x.id !== profileId && x.email?.toLowerCase() !== s.email && spellsName(s.email!, x.full_name)) : undefined;
+      const co = [...(withTeam.get(key) ?? new Map<string, number>())].filter(([id]) => allowed.has(id) && id !== twin?.id).sort((a, b) => b[1] - a[1]);
       const boss = co[0]?.[1] ? co[0][0] : null;
       return {
         ...p,
         // the email decides (owner, 8 Nov: "check email first and don't mention duplicates"): an address already in the
         // team was left out above; any other address is someone new, so no "is this the same person?" question
-        ...(s.email ? { maybe: undefined, is_new: true } : {}),
+        // (an address that spells a teammate's name is the exception: «هذي نفس …؟», owner 11 Dec)
+        ...(s.email
+          ? twin
+            ? { maybe: [{ id: twin.id as string, name: twin.full_name_ar ? `${twin.full_name} · ${twin.full_name_ar}` : (twin.full_name as string) }], is_new: undefined }
+            : { maybe: undefined, is_new: true }
+          : {}),
         manager_id: boss,
         outside,
         seen_in: s.items.size,
@@ -209,13 +243,29 @@ export async function peopleFromMail(db: SupabaseClient, profileId: string, opts
 
   if (opts.countOnly) return { count: out.filter((p) => !p.outside).length, outside: out.filter((p) => p.outside).length };
 
-  // a name with no email (Google Chat): their address from your Gmail, then checked against the team again
+  // a name with no email (Google Chat): their address from the company directory (owner, 11 Dec: "You got it from
+  // Google chat"), one call for everyone; then a search of your Gmail for a few of the rest; then checked against the
+  // team again
   const admin_ = adminClient();
+  const dir = await companyDirectory(admin_, profileId).catch(() => ({ state: 'failed' as const, people: [] }));
+  const dirByKey = new Map<string, string | null>();
+  const put = (k: string | null, email: string) => k && dirByKey.set(k, dirByKey.has(k) && dirByKey.get(k) !== email ? null : email);
+  for (const d of dir.people) {
+    put(nameKey(d.name), d.email);
+    put(firstLast(d.name), d.email);
+  }
+  const fromDirectory = (name: string) => dirByKey.get(nameKey(name)) ?? dirByKey.get(firstLast(name) ?? '') ?? null;
   let looked = 0;
+  let fromDir = 0;
   for (const p of out) {
-    if (p.email || p.outside || looked >= LOOKUPS) continue;
-    looked++;
-    const email = await emailFromMailbox(admin_, profileId, p.full_name, me.email).catch(() => null);
+    if (p.email || p.outside) continue;
+    let email = fromDirectory(p.full_name);
+    if (email) fromDir++;
+    else {
+      if (looked >= LOOKUPS) continue;
+      looked++;
+      email = await emailFromMailbox(admin_, profileId, p.full_name, me.email).catch(() => null);
+    }
     if (!email) continue;
     if (teamEmail.has(email) || mine.has(email)) p.existing_id = teamEmail.get(email) ?? profileId;
     else {
@@ -225,10 +275,13 @@ export async function peopleFromMail(db: SupabaseClient, profileId: string, opts
     }
   }
   out = out.filter((p) => !p.existing_id);
+  // the same address twice now (a name from Chat that the directory gave the email of someone listed): keep one
+  const byEmail = new Set<string>();
+  out = out.filter((p) => !p.email || (byEmail.has(p.email) ? false : (byEmail.add(p.email), true)));
 
   const { data: draft, error } = await db
     .from('team_drafts')
-    .insert({ account_id: me.account_id, created_by: profileId, source: 'mail', people: out, company_name: null })
+    .insert({ account_id: me.account_id, created_by: profileId, source: 'mail', people: out, company_name: null, result: { directory: dir.state } })
     .select()
     .single();
   if (error) throw new HttpError(500, error.message);
@@ -242,7 +295,7 @@ export async function peopleFromMail(db: SupabaseClient, profileId: string, opts
     reason: 'People in the mail and chats Muntej read for you who are not in the team yet',
     undoable: false,
   });
-  await phCapture([{ distinctId: profileId, event: 'team_import_read', properties: { source: 'mail', people: out.length, outside: out.filter((p) => p.outside).length, looked_up: looked } }]);
+  await phCapture([{ distinctId: profileId, event: 'team_import_read', properties: { source: 'mail', people: out.length, outside: out.filter((p) => p.outside).length, looked_up: looked, from_directory: fromDir, directory: dir.state } }]);
   return { draft: draft as Draft };
 }
 

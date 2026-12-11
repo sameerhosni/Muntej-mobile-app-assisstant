@@ -38,7 +38,8 @@ import { useWalkthrough } from '@/features/walkthrough/useWalkthrough';
 import { PersonSheet } from '@/features/org/PersonSheet';
 import { PersonForm, type FormMode } from '@/features/org/PersonForm';
 import { QuickAdd } from '@/features/invite/QuickAdd';
-import { NotToldCard } from '@/features/invite/NotToldCard';
+import { NotToldCard, toldState } from '@/features/invite/NotToldCard';
+import { sendInvites, useInviteStates } from '@/features/invite/api';
 import { Munti } from '@/features/munti/Munti';
 import { MUNTI_NS } from '@/features/munti/tips';
 import { NS } from '@/features/org/strings';
@@ -72,6 +73,9 @@ export default function TeamScreen() {
   const [confirming, setConfirming] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
   const del = useDeletePeople();
+  // someone who hasn't joined: Remind / Invite in one tap, or open them to add a mobile (owner, 11 Dec)
+  const invites = useInviteStates();
+  const [reminded, setReminded] = useState<Set<string>>(new Set());
 
   const people = useMemo(() => org.data ?? [], [org.data]);
   const index = useMemo(() => indexOrg(people), [people]);
@@ -110,6 +114,28 @@ export default function TeamScreen() {
   const implied = useMemo(() => new Set(branchBelow([...picked], index).map((p) => p.id)), [picked, index]);
   const pickState = (p: Person): 'yes' | 'no' | 'implied' | 'locked' | undefined =>
     !selecting ? undefined : picked.has(p.id) ? 'yes' : implied.has(p.id) ? 'implied' : pickable(p) ? 'no' : 'locked';
+  const actionFor = (p: Person) => {
+    if (!lead || selecting || p.status !== 'pending' || p.id === me?.id || !invites.data) return undefined;
+    const told = toldState(p, invites.data.get(p.id));
+    if (told.key === 'cantReach') return { label: t('addContact'), onPress: () => setSelectedId(p.id) };
+    if (reminded.has(p.id)) return { label: t('reminded'), onPress: () => undefined, done: true };
+    return {
+      label: told.key === 'notTold' ? t('inviteNow') : t('remind'),
+      onPress: () => {
+        setReminded((s) => new Set(s).add(p.id));
+        void sendInvites([p.id])
+          .then(() => invites.refetch())
+          .catch(() =>
+            setReminded((s) => {
+              const n = new Set(s);
+              n.delete(p.id);
+              return n;
+            }),
+          );
+      },
+    };
+  };
+
   const tap = (p: Person) => {
     if (!selecting) return setSelectedId(p.id);
     if (implied.has(p.id) || !pickable(p)) return;
@@ -197,6 +223,7 @@ export default function TeamScreen() {
           onPress={() => tap(p)}
           subtitle={isRoot && p.manager_id ? pathOf(p) : undefined}
           picked={pickState(p)}
+          action={actionFor(p)}
         />
         {kids.length > 0 && open && (
           <View
@@ -218,7 +245,7 @@ export default function TeamScreen() {
   return (
     <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: colors.bg }}>
       <ScrollView
-        contentContainerStyle={{ paddingHorizontal: spacing.screen, paddingTop: 20, paddingBottom: selecting ? 180 : 40, gap: spacing.lg }}
+        contentContainerStyle={{ paddingHorizontal: spacing.screen, paddingTop: 20, paddingBottom: selecting ? 180 : 150, gap: spacing.lg }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         refreshControl={
@@ -294,7 +321,7 @@ export default function TeamScreen() {
         {lead && <BuildTeamCard />}
 
         {/* people who don't know they were added: invite them in one tap, or see who can't be reached */}
-        {lead && !selecting && <NotToldCard people={people} meId={me?.id} onShow={() => setFilter('pending')} />}
+        {lead && !selecting && <NotToldCard people={people} meId={me?.id} onShow={() => setFilter('pending')} onOpen={(id) => setSelectedId(id)} nameOf={(p) => displayName(p as Person, lang)} />}
 
         <SearchField value={search} onChangeText={setSearch} placeholder={t('searchPlaceholder')} clearLabel={t('clearSearch')} />
 
@@ -331,6 +358,7 @@ export default function TeamScreen() {
                   onPress={() => tap(p)}
                   subtitle={pathOf(p)}
                   picked={pickState(p)}
+                  action={actionFor(p)}
                 />
               ))}
             </View>

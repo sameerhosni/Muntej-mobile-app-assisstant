@@ -33,13 +33,15 @@ export type DraftPerson = {
   /** from your mail: outside your company's email domain (a client, a supplier), so left out unless you add them */
   outside?: boolean;
   /** from your mail: what you said on this person (owner, 8 Nov: "approve or reject one by one") */
-  decided?: 'yes' | 'no';
+  decided?: 'yes' | 'no' | 'same';
   /** not decided yet: left out this time, but asked again next time (never remembered as skipped) */
   pending?: boolean;
 };
 /** a "maybe" nobody answered yet (the server won't add them either) */
 export const undecided = (p: DraftPerson) => !p.skip && !p.existing_id && !p.is_new && !!p.maybe?.length;
-export type Draft = { id: string; source: string; people: DraftPerson[]; company_name: string | null; status: string; result: ApplyResult | null };
+export type Draft = { id: string; source: string; people: DraftPerson[]; company_name: string | null; status: string; result: (ApplyResult & { directory?: undefined }) | { directory?: 'ok' | 'no_scope' | 'none' | 'failed' } | null };
+/** a mail draft's company-directory state (mail-people.ts): 'no_scope' = Google signed in before it was asked for */
+export const draftDirectory = (d: Draft | undefined) => (d?.result && 'directory' in d.result ? d.result.directory : undefined);
 export type ApplyResult = { created: number; updated: number; failed: { ref: string; name: string; error: string }[]; ids: Record<string, string> };
 
 const web = Platform.OS === 'web';

@@ -6,7 +6,7 @@ import { aiAllowed } from './ai-consent.ts';
 import { sendPush } from './push.ts';
 import { ingestMessage, OPEN, type Creator } from './intake-core.ts';
 import { microsoft } from './providers/microsoft.ts';
-import { google, findEmailByName } from './providers/google.ts';
+import { google, findEmailByName, directoryPeople } from './providers/google.ts';
 import { clickup } from './providers/clickup.ts';
 import { jira } from './providers/jira.ts';
 import { trello } from './providers/trello.ts';
@@ -38,7 +38,7 @@ export type Provider = {
   /** the server has this tool's app credentials (client id + secret) */
   configured: () => boolean;
   /** extraScopes: ask only these on top of what was granted (incremental, Google); loginHint: the account it's for */
-  authorizeUrl: (o: { state: string; redirectUri: string; challenge: string; extraScopes?: string[]; loginHint?: string }) => string;
+  authorizeUrl: (o: { state: string; redirectUri: string; challenge: string; extraScopes?: string[]; moreScopes?: string[]; loginHint?: string }) => string;
   exchange: (o: { code: string; redirectUri: string; verifier: string }) => Promise<Tokens>;
   refresh: (t: Tokens) => Promise<Tokens>;
   /** who signed in (shown on the Sources screen) + anything the sync needs to remember about them */
@@ -94,6 +94,24 @@ export async function emailFromMailbox(admin: SupabaseClient, profileId: string,
     }
   }
   return null;
+}
+
+/** the company directory of the person's Google sign-in: 'no_scope' = they signed in before it was asked for (sign in
+ *  again), 'none' = no Google, 'failed' = Google said no (People API off, or not a Workspace account) */
+export async function companyDirectory(admin: SupabaseClient, profileId: string): Promise<{ state: 'ok' | 'no_scope' | 'none' | 'failed'; people: { name: string; email: string }[] }> {
+  const { data: conns } = await admin.from('connections').select('id, provider').eq('profile_id', profileId).eq('provider', 'google');
+  if (!conns?.length) return { state: 'none', people: [] };
+  let state: 'no_scope' | 'failed' = 'no_scope';
+  for (const conn of conns) {
+    try {
+      const people = await directoryPeople(await tokensFor(admin, conn));
+      if (people) return { state: 'ok', people };
+    } catch (e) {
+      state = 'failed';
+      console.warn('company directory', (e as Error).message);
+    }
+  }
+  return { state, people: [] };
 }
 
 /** a connection's tokens, refreshed (and saved) when they are about to run out; throws 'Sign in again' when there are

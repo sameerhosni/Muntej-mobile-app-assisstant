@@ -44,6 +44,7 @@ async function waitForRead(admin: ReturnType<typeof adminClient>, connId: string
 }
 import { directoryAuthorizeUrl, directoryConfigured, directoryDraft, isDirectory } from '../_shared/directory.ts';
 import { canWrite, WRITE_SCOPE } from '../_shared/gcal.ts';
+import { DIRECTORY_SCOPE } from '../_shared/providers/google.ts';
 import { sendAfterGrant } from '../_shared/meetings.ts';
 
 /** the "send invites" permission (calendar.events) link waits longer than a sign-in: it can sit in WhatsApp a while */
@@ -394,7 +395,9 @@ serve(async (req) => {
       const verifier = randomToken(48);
       const { error } = await admin.from('oauth_states').insert({ state, profile_id: profileId, provider: body.provider, redirect, verifier });
       if (error) throw error;
-      return json({ url: provider.authorizeUrl({ state, redirectUri: CALLBACK_URL, challenge: await challengeOf(verifier) }) });
+      // the company directory (colleagues' emails for Build your team), testers first (features.team_mail_fixes, R209)
+      const { data: dirOn } = body.provider === 'google' ? await admin.rpc('feature_on_for', { p_key: 'team_mail_fixes', p_profile: profileId }) : { data: false };
+      return json({ url: provider.authorizeUrl({ state, redirectUri: CALLBACK_URL, challenge: await challengeOf(verifier), ...(dirOn ? { moreScopes: [DIRECTORY_SCOPE] } : {}) }) });
     }
 
     // WhatsApp (Muntej's own number): is it set up on this server, which number, and the caller's own number

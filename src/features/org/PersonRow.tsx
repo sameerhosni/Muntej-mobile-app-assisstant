@@ -6,7 +6,8 @@ import { colors, radius, shadows, sizes, spacing, type ColorToken } from '@/them
 import { useDirection } from '@/lib/i18n';
 import { useScreenT } from '@/lib/i18n/register';
 import { formatNumber } from '@/features/home/value';
-import { useInviteStates } from '@/features/invite/api';
+import { useInviteStates, type InviteState } from '@/features/invite/api';
+import { intlTag } from '@/lib/i18n/locale';
 import { toldState } from '@/features/invite/NotToldCard';
 import { displayName, displayTitle, type Person, type PersonRole, type PersonStatus } from './model';
 import { NS } from './strings';
@@ -37,9 +38,19 @@ type Props = {
   subtitle?: string;
   /** Select mode on the Team screen (undefined = not selecting); 'implied' = goes along with a ticked manager */
   picked?: 'yes' | 'no' | 'implied' | 'locked';
+  /** someone who hasn't joined: one button under the row (Remind / Invite / Add mobile), owner 11 Dec */
+  action?: { label: string; onPress: () => void; done?: boolean };
 };
 
-export function PersonRow({ person, meId, reports, openTasks, expanded, onToggle, onPress, subtitle, picked }: Props) {
+/** what happened with their invite, when (owner, 11 Dec: «انبلّغ في التطبيق» told the manager nothing) */
+export function waitingLine(key: string, invite: InviteState | undefined, lang: string): { key: string; when: string } {
+  const when = invite ? new Date(invite.sent_at).toLocaleDateString(intlTag(lang, 'ar-SA-u-ca-gregory-nu-latn', 'en-GB'), { day: 'numeric', month: 'short' }) : '';
+  const k =
+    key === 'invited' ? (invite?.channel === 'whatsapp' ? 'whatsapp' : 'email') : key === 'app' || key === 'link' || key === 'opened' || key === 'failed' || key === 'notTold' || key === 'cantReach' ? key : 'notTold';
+  return { key: `wait_${k}`, when };
+}
+
+export function PersonRow({ person, meId, reports, openTasks, expanded, onToggle, onPress, subtitle, picked, action }: Props) {
   const { t } = useScreenT(NS);
   const { lang, isRTL } = useDirection();
   const name = displayName(person, lang);
@@ -49,6 +60,8 @@ export function PersonRow({ person, meId, reports, openTasks, expanded, onToggle
   const Chevron = expanded ? ChevronDown : ChevronRight;
   const invites = useInviteStates();
   const told = person.status === 'pending' ? toldState(person, invites.data?.get(person.id)) : null;
+  const wait = told ? waitingLine(told.key, invites.data?.get(person.id), lang) : null;
+  const waitColor: ColorToken = told?.tone === 'red' ? 'red' : told?.tone === 'amber' ? 'amberText' : 'textSoft';
 
   return (
     <View
@@ -141,9 +154,7 @@ export function PersonRow({ person, meId, reports, openTasks, expanded, onToggle
           )}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs }}>
             <Chip label={t(`role_${person.role}`)} tone={ROLE_TONE[person.role]} />
-            {person.status !== 'active' && (
-              <Chip label={told ? t(`told_${told.key}`) : t(`status_${person.status}`)} tone={told?.tone ?? (person.status === 'pending' ? 'amber' : 'neutral')} dot />
-            )}
+            {person.status === 'deleted' && <Chip label={t('status_deleted')} tone="neutral" dot />}
             {reports > 0 && (
               <AppText variant="micro" color="textMuted">
                 {reports === 1 ? t('reports_one') : t('reports', { n: formatNumber(reports, lang) })}
@@ -154,12 +165,37 @@ export function PersonRow({ person, meId, reports, openTasks, expanded, onToggle
                 ·
               </AppText>
             )}
-            {openTasks > 0 && (
+            {openTasks > 0 && !wait && (
               <AppText variant="micro" weight="bold" color="primary">
                 {t('openTasks', { n: formatNumber(openTasks, lang) })}
               </AppText>
             )}
           </View>
+          {/* not joined yet: what happened and when, and the tasks nobody is doing meanwhile */}
+          {!!wait && (
+            <AppText variant="caption" color={waitColor} numberOfLines={2}>
+              {t(wait.key, { when: wait.when })}
+            </AppText>
+          )}
+          {!!wait && openTasks > 0 && (
+            <View style={{ alignSelf: 'flex-start', backgroundColor: colors.amberTint, borderRadius: radius.sm, paddingHorizontal: spacing.sm, paddingVertical: 3 }}>
+              <AppText variant="caption" weight="bold" color="amberText">
+                {openTasks === 1 ? t('waitingTasks_one') : t('waitingTasks', { n: formatNumber(openTasks, lang) })}
+              </AppText>
+            </View>
+          )}
+          {!!action && (
+            <Pressable
+              onPress={action.done ? undefined : action.onPress}
+              accessibilityRole="button"
+              accessibilityLabel={`${action.label} ${name}`}
+              style={({ pressed }) => ({ alignSelf: 'flex-start', minHeight: sizes.touch, justifyContent: 'center', paddingHorizontal: spacing.lg, marginTop: 2, borderRadius: radius.pill, backgroundColor: action.done ? colors.greenTint : colors.primaryTint, opacity: pressed ? 0.85 : 1 })}
+            >
+              <AppText variant="small" weight="bold" color={action.done ? 'greenText' : 'primary'}>
+                {action.label}
+              </AppText>
+            </Pressable>
+          )}
         </View>
         {picked && picked !== 'locked' && (
           <View

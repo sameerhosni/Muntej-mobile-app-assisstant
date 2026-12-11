@@ -24,6 +24,8 @@ export default function BuildTeamScreen() {
   const [busy, setBusy] = useState(false);
   // how long this reading usually takes: a photo ~70 s (careful reading), a file ~40 s, a list ~12 s
   const [expected, setExpected] = useState(12_000);
+  // what's being read: its own words while reading (owner, 11 Dec: mail reading said "drawing your tree" at 42%)
+  const [kind, setKind] = useState<'photo' | 'file' | 'text' | 'mail'>('text');
   const [error, setError] = useState<string | null>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [text, setText] = useState('');
@@ -35,13 +37,14 @@ export default function BuildTeamScreen() {
   useEffect(() => {
     if (mail === '1' && hasGoogle && !started.current) {
       started.current = true;
-      void run(readMail, 25_000);
+      void run(readMail, 25_000, 'mail');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mail, hasGoogle]);
 
-  const run = async (read: () => Promise<Draft | null>, ms = 12_000) => {
+  const run = async (read: () => Promise<Draft | null>, ms = 12_000, what: typeof kind = 'text') => {
     setError(null);
+    setKind(what);
     setExpected(ms);
     setBusy(true);
     try {
@@ -69,23 +72,30 @@ export default function BuildTeamScreen() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
           <Munti size="sm" mood={busy ? 'think' : 'wave'} />
           <AppText color="textSoft" style={{ flex: 1 }}>
-            {busy ? t('reading') : t('sub')}
+            {busy ? (kind === 'mail' ? t('readingMail') : t('reading')) : t('sub')}
           </AppText>
         </View>
-        <TimedProgress active={busy} expectedMs={expected} stages={[t('p_send'), t('p_names'), t('p_lines'), t('p_tree'), t('p_check')]} />
+        <TimedProgress
+          active={busy}
+          expectedMs={expected}
+          stages={kind === 'mail' ? [t('p_mail1'), t('p_mail2'), t('p_mail3'), t('p_mail4')] : [t('p_send'), t('p_names'), t('p_lines'), t('p_tree'), t('p_check')]}
+        />
         {!!error && (
           <AppText variant="small" color="red">
             {error}
           </AppText>
         )}
 
+        {/* while reading, only the reading shows (owner, 11 Dec: the other ways stayed on screen) */}
+        {!busy && (
+          <>
         {canPhoto && (
-          <Way Icon={Camera} bg="primaryTint" fg={colors.primary} title={t('photo')} sub={t('photoSub')} disabled={busy} onPress={() => run(() => readPhoto('camera'), 70_000)}>
-            <Chip label={t('gallery')} onPress={() => run(() => readPhoto('library'), 70_000)} />
+          <Way Icon={Camera} bg="primaryTint" fg={colors.primary} title={t('photo')} sub={t('photoSub')} disabled={busy} onPress={() => run(() => readPhoto('camera'), 70_000, 'photo')}>
+            <Chip label={t('gallery')} onPress={() => run(() => readPhoto('library'), 70_000, 'photo')} />
           </Way>
         )}
         {canFile && (
-          <Way Icon={FileSpreadsheet} bg="greenTint" fg={colors.green} title={t('file')} sub={t('fileSub')} disabled={busy} onPress={() => run(readFile, 40_000)} />
+          <Way Icon={FileSpreadsheet} bg="greenTint" fg={colors.green} title={t('file')} sub={t('fileSub')} disabled={busy} onPress={() => run(readFile, 40_000, 'file')} />
         )}
         <Way Icon={ClipboardPaste} bg="purpleTint" fg={colors.purple} title={t('paste')} sub={t('pasteSub')} disabled={busy} onPress={() => setPasteOpen((o) => !o)}>
           {pasteOpen && (
@@ -97,11 +107,13 @@ export default function BuildTeamScreen() {
         </Way>
         {hasGoogle && (
           <TourTarget id="build.mail">
-            <Way Icon={Mail} bg="greenTint" fg={colors.green} title={t('mail')} sub={t('mailSub')} disabled={busy} onPress={() => run(readMail, 25_000)} />
+            <Way Icon={Mail} bg="greenTint" fg={colors.green} title={t('mail')} sub={t('mailSub')} disabled={busy} onPress={() => run(readMail, 25_000, 'mail')} />
           </TourTarget>
         )}
         <Way Icon={UserPlus} bg="chip" fg={colors.textSoft} title={t('manual')} sub={t('manualSub')} disabled={busy} onPress={() => router.push('/39-team?add=1' as Href)} />
         {!canPhoto && <Way Icon={ImageIcon} bg="chip" fg={colors.textFaint} title={t('photo')} sub={t('photoSub')} disabled badge={t('soon')} onPress={() => {}} />}
+          </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );

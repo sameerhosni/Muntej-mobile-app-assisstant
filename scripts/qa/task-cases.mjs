@@ -327,12 +327,16 @@ export async function taskCases({ check, expect, fn, sql, jwt, ids, jwtFor, rpc,
   });
   const MAIL_IDS = ['qa-mail-1', 'qa-mail-2', 'qa-mail-3', 'qa-mail-4'];
   const REEM = 'qa-reem@qa.muntej.test';
+  // owner, 11 Dec (Build your team screenshots): "Shahd Frez" and "Shahd M Frez" twice; "Nouranemira" (her own Gmail)
+  // suggested under Nouran Emira; Sherouk added from Google Chat with no email, so nobody could reach her
+  const HANA = 'qa-hana@qa.muntej.test';
+  const TWIN = 'faisalqa@qa-home.test';
   const CLIENT = 'buyer@client-co.test';
   const tidyMail = () =>
     sql(`delete from public.incoming_items where owner_id = '${QA_BOSS}' and external_id like 'qa-mail-%';
          delete from public.team_mail_skips where created_by = '${QA_BOSS}';
          delete from public.team_drafts where created_by = '${QA_BOSS}' and source = 'mail';
-         delete from public.profiles where lower(email) = '${REEM}';`);
+         delete from public.profiles where lower(email) in ('${REEM}', '${HANA}') or phone = '966500000917' or full_name = 'Ali Kareem QA';`);
   await tidyMail();
   try {
     const mail = (id, from, to, cc, words) =>
@@ -347,6 +351,15 @@ export async function taskCases({ check, expect, fn, sql, jwt, ids, jwtFor, rpc,
     // «A. QA» is the QA manager ("Ahmed QA") the way «Sameer Hosni» is "S Hosni"
     await sql(`insert into public.incoming_items (owner_id, source, external_id, sender, subject, received_at, body, status, suggestions)
          values ('${QA_BOSS}', 'google_chat', 'qa-mail-5', 'Reem Salem', 'QA chat', now(), 'Direct message between: A. QA, Reem Salem\n\n[10:00] Reem Salem: the sheet is ready\n[10:01] A. QA: thanks', 'nothing', '[]'::jsonb)`);
+    // the same colleague as "Hana Qasim" in mail and "Hana Q Qasim" in a chat; a personal address that spells Faisal QA's
+    // name; someone only in a chat, with no email anywhere
+    await mail('qa-mail-6', `"Hana Qasim" <${HANA}>`, `"Ahmed QA" <qa-manager@qa.muntej.test>`, null, 'The report is attached');
+    await mail('qa-mail-7', `"Ahmed QA" <qa-manager@qa.muntej.test>`, `"Hana Qasim" <${HANA}>`, null, 'Thanks Hana');
+    await mail('qa-mail-8', `"Faisal" <${TWIN}>`, `"Ahmed QA" <qa-manager@qa.muntej.test>`, null, 'Sending from my phone');
+    await mail('qa-mail-9', `"Ahmed QA" <qa-manager@qa.muntej.test>`, `"Faisal" <${TWIN}>`, null, 'Got it');
+    await sql(`insert into public.incoming_items (owner_id, source, external_id, sender, subject, received_at, body, status, suggestions)
+         values ('${QA_BOSS}', 'google_chat', 'qa-mail-10', 'Hana Q Qasim', 'QA chat', now(), 'Google Chat · Direct message between: A. QA, Hana Q Qasim\n\n[10:00] Hana Q Qasim: done\n[10:01] A. QA: thanks', 'nothing', '[]'::jsonb),
+                ('${QA_BOSS}', 'google_chat', 'qa-mail-11', 'Ali Kareem QA', 'QA chat', now(), 'Google Chat · Direct message between: A. QA, Ali Kareem QA\n\n[11:00] Ali Kareem QA: on it\n[11:01] A. QA: great', 'nothing', '[]'::jsonb)`);
     let draft = null;
     let before = null;
     await check('team', 'People found in your mail are suggested for the team', async () => {
@@ -363,9 +376,37 @@ export async function taskCases({ check, expect, fn, sql, jwt, ids, jwtFor, rpc,
       expect(!people.some((p) => /^(a\.? ?qa|ahmed qa)$/i.test((p.full_name ?? '').trim())), 'you were suggested to yourself, by the name a chat gives you');
       return `${people.length} found, Reem under Faisal`;
     });
+    await check('team', 'From your mail: one person once, «هذا نفس …؟» for an address with a teammate’s name, never under themselves', async () => {
+      const people = draft?.people ?? [];
+      const hanas = people.filter((p) => /hana/i.test(p.full_name ?? '') || p.email === HANA);
+      expect(hanas.length === 1 && hanas[0].email === HANA, `Hana shows ${hanas.length} times: ${hanas.map((p) => `${p.full_name} <${p.email}>`).join(', ')}`);
+      const twin = people.find((p) => p.email === TWIN);
+      expect(twin?.maybe?.[0]?.id === QA_FAISAL && !twin.is_new, `the address that spells Faisal QA's name: ${JSON.stringify(twin ? { maybe: twin.maybe, is_new: twin.is_new } : null)}`);
+      expect(twin.manager_id !== QA_FAISAL, 'suggested under the teammate it may be');
+      return `Hana once; ${twin.full_name}: «${twin.maybe[0].name}?»`;
+    });
+    await check('team', 'From your mail: someone with no email is asked for one, and a typed mobile adds and reaches them', async () => {
+      const ali = draft.people.find((p) => p.full_name === 'Ali Kareem QA');
+      expect(ali && !ali.email && ali.unsure.includes('email'), `Ali from the chat: ${JSON.stringify(ali ?? null)}`);
+      // the review's «وش إيميله أو جواله؟» (MailReview contactOf) gives his mobile; «نفس فيصل» is remembered like a No
+      const people = draft.people.map((p) =>
+        p.ref === ali.ref ? { ...p, phone: '966500000917', decided: 'yes', skip: false, pending: false } : p.email === TWIN ? { ...p, decided: 'same', skip: true, pending: false } : { ...p, skip: true, pending: true },
+      );
+      const r = await fn('team-import', { action: 'apply', draft_id: draft.id, people }, jwt);
+      const [p] = await sql(`select id, phone, manager_id from public.profiles where full_name = 'Ali Kareem QA'`);
+      expect(p?.phone === '966500000917', `Ali was added as ${JSON.stringify(p ?? null)} (${JSON.stringify(r.failed).slice(0, 120)})`);
+      const again = await fn('team-import', { action: 'from_mail' }, jwt);
+      expect(!again.draft.people.some((x) => x.email === TWIN), '«نفس فيصل» was asked again');
+      await sql(`delete from public.team_drafts where id = '${again.draft.id}'`);
+      // the count the next check starts from (Ali added, the twin remembered)
+      before = await fn('team-import', { action: 'from_mail', count_only: true }, jwt);
+      return 'asked, added with his mobile; the twin not asked again';
+    });
     // owner, 8 Nov: "approve or reject one by one": Add adds, No is never asked again, and someone you didn't decide on
     // yet is left out now but comes back next time (the app sends them as pending)
     await check('team', 'Add adds them, someone not decided yet comes back next time', async () => {
+      // (the draft above was applied by the no-email check: a fresh one)
+      draft = (await fn('team-import', { action: 'from_mail' }, jwt)).draft;
       const people = draft.people.map((p) =>
         p.email === REEM ? { ...p, is_new: true, decided: 'yes', skip: false, pending: false } : p.decided ? p : { ...p, skip: true, pending: true },
       );

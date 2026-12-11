@@ -18,7 +18,7 @@ import { sendInvites } from '@/features/invite/api';
 import { TeamTree } from '@/features/teamImport/TeamTree';
 import { MailReview } from '@/features/teamImport/MailReview';
 import { useMyProfile } from '@/lib/api/hooks';
-import { applyDraft, draftPhoto, saveDraft, undecided, useDraft, type ApplyResult, type DraftPerson } from '@/features/teamImport/api';
+import { applyDraft, draftDirectory, draftPhoto, saveDraft, undecided, useDraft, type ApplyResult, type DraftPerson } from '@/features/teamImport/api';
 import { TEAM_IMPORT_NS } from '@/features/teamImport/strings';
 import { errorText } from '@/lib/errors';
 
@@ -83,9 +83,25 @@ export default function TeamReviewScreen() {
   const isMail = draft.data?.source === 'mail';
   const mailYes = list.filter((p) => p.decided === 'yes').length;
   const mailLeft = list.filter((p) => !p.decided).length;
+  // «نفس …» is remembered like a No: never suggested again (owner, 11 Dec)
   const forServer = isMail
-    ? list.map((p) => (p.decided === 'yes' ? { ...p, skip: false, pending: false } : p.decided === 'no' ? { ...p, skip: true, pending: false } : { ...p, skip: true, pending: true }))
+    ? list.map((p) => (p.decided === 'yes' ? { ...p, skip: false, pending: false } : p.decided === 'no' || p.decided === 'same' ? { ...p, skip: true, pending: false } : { ...p, skip: true, pending: true }))
     : list;
+  // who they may be under (owner, 11 Dec: the picker offered the whole company, even the person themselves): you and
+  // your branch, admins everyone; never someone deleted
+  const meRow = (org.data ?? []).find((p) => p.id === me.data?.id);
+  const isAdmin = meRow?.role === 'admin' || meRow?.role === 'super_admin';
+  const inBranch = (id: string) => {
+    for (let p = (org.data ?? []).find((x) => x.id === id), hops = 0; p && hops < 30; p = (org.data ?? []).find((x) => x.id === p!.manager_id), hops++)
+      if (p.manager_id === me.data?.id) return true;
+    return false;
+  };
+  const bosses = (org.data ?? [])
+    .filter((p) => p.id !== me.data?.id && p.status !== 'deleted' && (isAdmin || inBranch(p.id)))
+    .map((p) => ({ id: p.id, name: displayName(p, lang) }));
+  const restNo = () => {
+    for (const p of list) if (!p.decided && !p.outside) update(p.ref, { decided: 'no' });
+  };
   const kept = forServer.filter((p) => !p.skip);
   const managers = kept.filter((p) => p.role === 'manager').length;
   const unsure = kept.filter((p) => p.unsure.length).length;
@@ -127,7 +143,7 @@ export default function TeamReviewScreen() {
 
   return (
     <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView contentContainerStyle={{ padding: spacing.screen, gap: spacing.md, paddingBottom: 120 }}>
+      <ScrollView contentContainerStyle={{ padding: spacing.screen, gap: spacing.md, paddingBottom: isMail ? 220 : 120 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
           <IconButton label={t('back')} onPress={back}>
             <ChevronLeft color={colors.text} size={22} strokeWidth={2} style={{ transform: [{ scaleX: isRTL ? -1 : 1 }] }} />
@@ -195,12 +211,7 @@ export default function TeamReviewScreen() {
               </AppText>
             )}
             {isMail ? (
-              <MailReview
-                people={list}
-                team={(org.data ?? []).filter((p) => p.id !== me.data?.id).map((p) => ({ id: p.id, name: displayName(p, lang) }))}
-                meName={t('mailYou')}
-                onChange={update}
-              />
+              <MailReview people={list} team={bosses} meName={t('mailYou')} directory={draftDirectory(draft.data)} onChange={update} />
             ) : (
               <Card style={{ paddingVertical: spacing.sm, gap: 0 }}>
                 <TeamTree
@@ -224,12 +235,10 @@ export default function TeamReviewScreen() {
                 ? t('saving')
                 : isMail
                   ? mailYes
-                    ? mailLeft
-                      ? t('mailAddLeft', { n: n(mailYes), left: n(mailLeft) })
-                      : t('mailAddN', { n: n(mailYes) })
+                    ? t('mailAddN', { n: n(mailYes) })
                     : mailLeft < list.length
                       ? t('mailSave')
-                      : t('mailDecideFirst')
+                      : t('mailTickFirst')
                   : asks
                     ? t('askFirst', { n: n(asks) })
                     : t('confirmN', { n: n(kept.length), count: kept.length })
@@ -238,6 +247,15 @@ export default function TeamReviewScreen() {
             loading={busy}
             disabled={isMail ? mailLeft === list.length : !!asks}
           />
+          {/* the ones not ticked: a clear No in one tap, or they come back next time (owner, 11 Dec) */}
+          {isMail && !busy && mailYes > 0 && list.some((p) => !p.decided && !p.outside) && (
+            <Button label={t('mailRestNo', { n: n(list.filter((p) => !p.decided && !p.outside).length) })} variant="ghost" size="md" onPress={restNo} />
+          )}
+          {isMail && !busy && mailYes > 0 && mailLeft > 0 && (
+            <AppText variant="caption" color="textMuted" style={{ textAlign: 'center' }}>
+              {t('mailRestLater')}
+            </AppText>
+          )}
         </View>
       )}
 
