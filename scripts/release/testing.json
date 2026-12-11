@@ -1,7 +1,6 @@
 {
-  "message": "Late card: proof it looks done with the exact words, «✓ خلصت، قفّلها» and «✕ ألغ المهمة» on the same card, with undo; Late card: the giver is told again when a close is undone (alert key fix)",
-  "group": "7955f7d9-b021-4696-8834-32d9e625aa2c",
-  "at": "2026-12-10T13:27:02.103Z",
-  "commit": "e8b1caa30b0fb85e0a0bbc5a50089b7da4eef7f5",
-  "live_at": "2026-12-11T12:10:33.740Z"
+  "message": "Build your team from mail: tick and add in one go, «هذا نفس …؟», no-email people asked first, emails from the company directory; Team says who hasn't joined and what to do",
+  "group": "96f49e27-f183-4826-87ad-d1658c32ad8f",
+  "at": "2026-12-11T15:14:54.680Z",
+  "commit": "3ab9374a77b6f29845efed4eada9841d8ba191d0"
 }

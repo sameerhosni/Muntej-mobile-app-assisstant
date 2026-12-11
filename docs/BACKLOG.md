@@ -207,6 +207,7 @@ Build: `scripts/build-android.ps1` (needs an Expo token in the Terminal).
 
 (move finished items here with the date)
 
+- 2026-12-11 · In testing: Build your team from mail: tick and add in one go, «هذا نفس …؟», no-email people asked first, emails from the company directory; Team says who hasn't joined and what to do (server: connect, intake, muntej-chat, sync-sources, team-import, whatsapp · Muntej Test update 1.0.0)
 - 2026-12-11 · Live: Late card: proof it looks done with the exact words, «✓ خلصت، قفّلها» and «✕ ألغ المهمة» on the same card, with undo; Late card: the giver is told again when a close is undone (alert key fix) (on for everyone: late_card_close)
 - 2026-12-10 · In testing: Late card: the giver is told again when a close is undone (alert key fix)
 - 2026-12-10 · In testing: Late card: proof it looks done with the exact words, «✓ خلصت، قفّلها» and «✕ ألغ المهمة» on the same card, with undo (server: autopilot, daily-summary, intercom-webhook, muntej-chat, onboarding-nudges, send-followups, sync-sources, team-alerts, whatsapp · Muntej Test update 1.0.0)
