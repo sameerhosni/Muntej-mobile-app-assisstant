@@ -384,6 +384,23 @@ export async function taskCases({ check, expect, fn, sql, jwt, ids, jwtFor, rpc,
       const twin = people.find((p) => p.email === TWIN);
       expect(twin?.maybe?.[0]?.id === QA_FAISAL && !twin.is_new, `the address that spells Faisal QA's name: ${JSON.stringify(twin ? { maybe: twin.maybe, is_new: twin.is_new } : null)}`);
       expect(twin.manager_id !== QA_FAISAL, 'suggested under the teammate it may be');
+      // two cousins and a short name: «Tariq Al-Harbi», «Tariq Ahmed Al-Harbi», «Tariq Saleh Al-Harbi» stay three people,
+      // whichever order they come in (reviewer, 11 Dec: the short name joined one cousin on a guess)
+      const harbi = ['Tariq Al-Harbi', 'Tariq Ahmed Al-Harbi', 'Tariq Saleh Al-Harbi'];
+      for (const order of [harbi, [...harbi].reverse()]) {
+        await sql(`delete from public.incoming_items where owner_id = '${QA_BOSS}' and external_id like 'qa-mail-h%'`);
+        for (const [i, n] of order.entries())
+          await sql(`insert into public.incoming_items (owner_id, source, external_id, sender, subject, received_at, body, status, suggestions)
+               values ('${QA_BOSS}', 'google_chat', 'qa-mail-h${i}', '${n}', 'QA chat', now() - interval '${i} minutes', 'Google Chat · Direct message between: A. QA, ${n}
+
+[10:00] ${n}: ok
+[10:01] A. QA: thanks', 'nothing', '[]'::jsonb)`);
+        const d2 = (await fn('team-import', { action: 'from_mail' }, jwt)).draft;
+        const got = d2.people.filter((p) => /harbi/i.test(p.full_name ?? '')).map((p) => p.full_name).sort();
+        await sql(`delete from public.team_drafts where id = '${d2.id}'`);
+        expect(got.length === 3, `the Al-Harbi names became ${got.length}: ${got.join(' / ')} (order ${order.join(', ')})`);
+      }
+      await sql(`delete from public.incoming_items where owner_id = '${QA_BOSS}' and external_id like 'qa-mail-h%'`);
       return `Hana once; ${twin.full_name}: «${twin.maybe[0].name}?»`;
     });
     await check('team', 'From your mail: someone with no email is asked for one, and a typed mobile adds and reaches them', async () => {

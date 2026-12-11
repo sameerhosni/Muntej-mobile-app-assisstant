@@ -180,24 +180,36 @@ export async function peopleFromMail(db: SupabaseClient, profileId: string, opts
   // one person known by name (Chat) and by email (Gmail) is the same: keep the one with the email; "Shahd M Frez" and
   // "Shahd Frez" are one too (first and last name), with an email or both without
   // (the first-and-last joining is testers first, features.team_mail_fixes, R209)
-  for (const [key, s] of [...seen]) {
-    if (!key.startsWith('name:')) continue;
-    const like = (x: Seen) => fixesOn === true && !!s.name && !!x.name && x !== s && sameName(s.name, x.name);
-    // only ever ONE that fits: «Mohammed Al-Harbi» next to «Mohammed Ahmed Al-Harbi» and «Mohammed Saleh Al-Harbi» joins
-    // neither (two cousins would become one)
-    const one = (xs: Seen[]) => (xs.length === 1 ? xs[0] : undefined);
-    const twin =
-      [...seen.values()].find((x) => x.email && x.name && nameKey(x.name) === key) ??
-      one([...seen.values()].filter((x) => x.email && like(x))) ??
-      one([...seen.entries()].filter(([k, x]) => k !== key && k.startsWith('name:') && like(x)).map(([, x]) => x));
-    if (twin) {
-      s.items.forEach((i) => twin.items.add(i));
-      s.talks.forEach((i) => twin.talks.add(i));
-      twin.direct ||= s.direct;
-      // the fuller name stays
-      if (s.name && (!twin.name || s.name.length > twin.name.length)) twin.name = s.name;
-      seen.delete(key);
-    }
+  // Decided on the list as it was, before any join (reviewer, 11 Dec): two names join only when each fits ONLY the
+  // other, so «Mohammed Al-Harbi» next to «Mohammed Ahmed Al-Harbi» and «Mohammed Saleh Al-Harbi» joins neither, in any
+  // order (two cousins never become one)
+  const before = [...seen.entries()];
+  const fitsOf = (key: string, s: Seen) =>
+    fixesOn === true && s.name ? before.filter(([k, x]) => k !== key && !!x.name && sameName(s.name!, x.name)).map(([k]) => k) : [];
+  const fits = new Map(before.map(([k, s]) => [k, fitsOf(k, s)]));
+  const joins: [string, string][] = [];
+  const taken = new Set<string>();
+  for (const [key, s] of before) {
+    if (!key.startsWith('name:') || taken.has(key)) continue;
+    // the same name with an email (exact) is them, as before
+    const exact = before.find(([k, x]) => k !== key && x.email && x.name && nameKey(x.name) === key)?.[0];
+    const mine = fits.get(key) ?? [];
+    const other = exact ?? (mine.length === 1 && (fits.get(mine[0]) ?? []).length === 1 ? mine[0] : undefined);
+    if (!other || taken.has(other)) continue;
+    // a name-only pair: the one with the email (if any) stays, else the other
+    joins.push([key, other]);
+    taken.add(key);
+    taken.add(other);
+  }
+  for (const [from, into] of joins) {
+    const s = seen.get(from)!;
+    const twin = seen.get(into)!;
+    s.items.forEach((i) => twin.items.add(i));
+    s.talks.forEach((i) => twin.talks.add(i));
+    twin.direct ||= s.direct;
+    // the fuller name stays
+    if (s.name && (!twin.name || s.name.length > twin.name.length)) twin.name = s.name;
+    seen.delete(from);
   }
   // only people you really deal with
   for (const [key, s] of [...seen]) if (!s.direct && s.talks.size < TALKS) seen.delete(key);
